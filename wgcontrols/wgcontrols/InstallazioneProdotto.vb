@@ -60,16 +60,28 @@ Public NotInheritable Class InstallazioneProdotto
                     Dim arrivo As String = Path.GetFullPath(Path.Combine(cartella, relativo))
                     If Not arrivo.StartsWith(radice, StringComparison.OrdinalIgnoreCase) Then Return "Il rilascio di " & nomeVisibile & " non è valido."
                     If File.Exists(arrivo) AndAlso String.Equals(ImprontaFile(arrivo), voce.Impronta, StringComparison.OrdinalIgnoreCase) Then Continue For
-                    Dim dati As Byte()
-                    Using risposta As HttpResponseMessage = client.GetAsync(RilascioFirmato.UrlFile(manifest.UrlBaseFile, voce.Percorso)).GetAwaiter().GetResult()
-                        If Not risposta.IsSuccessStatusCode Then
-                            log.ScriviLog("InstallazioneProdotto: " & voce.Percorso & " risposta " & CInt(risposta.StatusCode).ToString())
-                            Return "Non è stato possibile scaricare " & nomeVisibile & ". Riprova più tardi."
-                        End If
-                        dati = risposta.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
-                    End Using
-                    totale += dati.Length
-                    If totale > DimensioneMassima Then Return "Il rilascio di " & nomeVisibile & " non è valido."
+                    Dim dati As Byte() = Nothing
+                    ' Prima si cerca lo stesso file tra quelli di WinGabriel (stessa impronta del manifest firmato): così librerie, voce
+                    ' eSpeak, tabelle braille, dizionario e suoni non si riscaricano.
+                    Dim locale As String = TrovaInWinGabriel(relativo, arrivo, voce.Impronta)
+                    If locale <> "" Then
+                        Try
+                            dati = File.ReadAllBytes(locale)
+                        Catch
+                            dati = Nothing
+                        End Try
+                    End If
+                    If dati Is Nothing Then
+                        Using risposta As HttpResponseMessage = client.GetAsync(RilascioFirmato.UrlFile(manifest.UrlBaseFile, voce.Percorso)).GetAwaiter().GetResult()
+                            If Not risposta.IsSuccessStatusCode Then
+                                log.ScriviLog("InstallazioneProdotto: " & voce.Percorso & " risposta " & CInt(risposta.StatusCode).ToString())
+                                Return "Non è stato possibile scaricare " & nomeVisibile & ". Riprova più tardi."
+                            End If
+                            dati = risposta.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+                        End Using
+                        totale += dati.Length
+                        If totale > DimensioneMassima Then Return "Il rilascio di " & nomeVisibile & " non è valido."
+                    End If
                     Dim impronta As String
                     Using sha As SHA256 = SHA256.Create()
                         impronta = BitConverter.ToString(sha.ComputeHash(dati)).Replace("-", "").ToLowerInvariant()
@@ -121,6 +133,34 @@ Public NotInheritable Class InstallazioneProdotto
             log.ScriviLog("InstallazioneProdotto.DaAggiornare: " & ex.Message)
             Return False
         End Try
+    End Function
+
+    ''' <summary>
+    ''' Il percorso di un file di WinGabriel uguale a quello del manifest (stessa impronta), da copiare invece di scaricare; "" se non c'è.
+    ''' Si guarda accanto al programma e, per le cartelle dei componenti (suoni, espeak...), nella loro cartella dei dati.
+    ''' </summary>
+    Private Shared Function TrovaInWinGabriel(relativo As String, arrivo As String, impronta As String) As String
+        Try
+            Dim candidati As New List(Of String)()
+            candidati.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, relativo))
+            Dim separatore As Integer = relativo.IndexOf(Path.DirectorySeparatorChar)
+            If separatore > 0 Then
+                Dim primo As String = relativo.Substring(0, separatore)
+                For Each nome As String In WGDb.WGPercorsiApplicazione.Componenti
+                    If String.Equals(nome, primo, StringComparison.OrdinalIgnoreCase) Then
+                        candidati.Add(Path.Combine(WGDb.WGPercorsiApplicazione.CartellaComponente(nome), relativo.Substring(separatore + 1)))
+                        Exit For
+                    End If
+                Next
+            End If
+            For Each c As String In candidati
+                If String.Equals(Path.GetFullPath(c), arrivo, StringComparison.OrdinalIgnoreCase) Then Continue For
+                If File.Exists(c) AndAlso String.Equals(ImprontaFile(c), impronta, StringComparison.OrdinalIgnoreCase) Then Return c
+            Next
+        Catch ex As Exception
+            log.ScriviLog("InstallazioneProdotto.TrovaInWinGabriel: " & ex.Message)
+        End Try
+        Return ""
     End Function
 
     Private Shared Function ImprontaFile(percorso As String) As String

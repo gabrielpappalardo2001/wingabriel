@@ -8,7 +8,6 @@ Software multifunzione per Windows: posta, agenda, note, browser, radio, giochi,
 - `wgcontrols` – le librerie del programma (una per funzione)
 - `WGUpdater` – l'aggiornatore
 - il lettore di schermo WGLettore ha il suo repository: [wglettore](https://github.com/gabrielpappalardo2001/wglettore)
-- WinGabriel Scuola, la versione per la scuola, ha il suo repository: [wingabriel-scuola](https://github.com/gabrielpappalardo2001/wingabriel-scuola). Per compilarla si clona dentro questa cartella, come `WinGabrielScuola`
 - `scripts/server` – i server di chat, giochi e del motore d'attesa, e gli script dei rilasci (`wgrilascia`, `wgpacchetti`)
 
 ## Rilasci
