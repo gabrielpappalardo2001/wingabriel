@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# wgcomponenti - controlla ogni 5 minuti (wgcomponenti.timer) che i componenti di WinGabriel e di WinGabriel Scuola (YouTube, posta,
+# browser, giochi, chat, radio e WebTV, Nel Quotidiano, salute, telefono, media player) abbiano un rilascio e che sia aggiornato.
+# Non tocca niente: il puntatore di un rilascio lo firma il programma di pubblicazione (WGStrumenti) sul computer di chi pubblica, qui
+# non c'è nessuna chiave. Per questo la pubblicazione dei componenti la fa WGStrumenti subito dopo quella di WinGabriel
+# ("WGStrumenti componenti" per rifarla a mano): pubblica solo quelli che mancano o sono cambiati.
+# Scrive nel registro (journal) soltanto quando l'elenco dei problemi cambia; lo stato completo sta in
+# /var/lib/wingabriel-sito/componenti.json. Da riga di comando: "wgcomponenti" stampa i problemi (nessuna riga = tutto a posto).
+import json
+import os
+import sys
+
+RIL = '/var/www/html/wingabriel.net/rilasci'
+STATO = '/var/lib/wingabriel-sito/componenti.json'
+COMPONENTI = ('wgyoutube', 'wgmail', 'wgbrowser', 'wggiochi', 'wgchat', 'wgradiotv', 'wgnelquotidiano', 'wgsalute', 'wgconnessioni', 'wgmediaplayer')
+
+
+def puntatore(prodotto):
+    """La versione e il canale del rilascio attuale (il più recente tra stable e beta), None se non c'è."""
+    migliore = None
+    for canale in ('stable', 'beta'):
+        try:
+            with open('%s/%s/%s.txt' % (RIL, prodotto, canale), 'r', encoding='utf-8') as f:
+                d = json.loads(f.readline())
+        except Exception:
+            continue
+        if migliore is None or int(d.get('sequenza', 0)) > int(migliore.get('sequenza', 0)):
+            migliore = d
+    return migliore
+
+
+def manifest(prodotto, versione):
+    try:
+        with open('%s/%s/v/%s/manifest.json' % (RIL, prodotto, versione), 'rb') as f:
+            return {v['p']: v for v in json.loads(f.read().decode('utf-8')).get('file', [])}
+    except Exception:
+        return None
+
+
+def controlla():
+    problemi = []
+    wg = puntatore('wingabriel')
+    file_wg = manifest('wingabriel', wg['versione']) if wg else None
+    for prodotto in COMPONENTI:
+        p = puntatore(prodotto)
+        if not p:
+            problemi.append('%s: nessun rilascio' % prodotto)
+            continue
+        m = manifest(prodotto, p['versione'])
+        if m is None:
+            problemi.append('%s: il manifest della versione %s non si legge' % (prodotto, p['versione']))
+            continue
+        for rel, voce in m.items():
+            percorso = '%s/%s/v/%s/f/%s' % (RIL, prodotto, p['versione'], rel)
+            if not os.path.isfile(percorso) or os.path.getsize(percorso) != voce['s']:
+                problemi.append('%s: manca o è danneggiato %s' % (prodotto, rel))
+                break
+        if file_wg:
+            indietro = [rel for rel, voce in m.items() if rel in file_wg and file_wg[rel]['h'] != voce['h']]
+            if indietro:
+                problemi.append('%s: %d file diversi da quelli di WinGabriel (per esempio %s): rifare "WGStrumenti componenti"' % (prodotto, len(indietro), indietro[0]))
+    return problemi
+
+
+def main():
+    problemi = controlla()
+    precedenti = []
+    try:
+        with open(STATO, 'r', encoding='utf-8') as f:
+            precedenti = json.load(f).get('problemi', [])
+    except Exception:
+        pass
+    if '--timer' in sys.argv:
+        if problemi != precedenti:
+            for riga in problemi or ['componenti a posto']:
+                print(riga)
+    else:
+        for riga in problemi:
+            print(riga)
+    tmp = STATO + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump({'problemi': problemi}, f, ensure_ascii=False)
+    os.replace(tmp, STATO)
+
+
+if __name__ == '__main__':
+    main()

@@ -39,6 +39,10 @@ PRODOTTI = ('wingabriel', 'wglettore', 'wgscuola', 'wgyoutube', 'wgmail', 'wgbro
 CANALI = ('stable', 'beta')
 # I due prodotti che condividono i file (si copiano dall'uno all'altro invece di caricarli di nuovo)
 PARTNER = {'wingabriel': 'wgscuola', 'wgscuola': 'wingabriel'}
+# I componenti (menu Componenti di WinGabriel e della scuola): i loro file uguali a quelli di WinGabriel si prendono dal suo rilascio
+COMPONENTI = ('wgyoutube', 'wgmail', 'wgbrowser', 'wggiochi', 'wgchat', 'wgradiotv', 'wgnelquotidiano', 'wgsalute', 'wgconnessioni', 'wgmediaplayer')
+for _c in COMPONENTI:
+    PARTNER[_c] = 'wingabriel'
 
 # Nella cartella del rilascio non entrano i file del server del vecchio sistema.
 ESCLUSI_NOMI = {'downloadfile.php', 'downloadfile.php.bak-etag', '.htaccess', 'web.config', 'logwingabriel.txt', '.user.ini', 'downloadfile.aspx', 'global.asax'}
