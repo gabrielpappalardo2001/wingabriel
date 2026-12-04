@@ -1,0 +1,14 @@
+#!/bin/bash
+# Stampa il numero degli utenti registrati ai giochi di WinGabriel: solo il numero, senza nomi.
+# Ogni utente è un file u_*.json in /var/lib/wingabriel-giochi (i nomi non si leggono: il nome del file è un'impronta).
+# Si installa con installa-giochi.sh in /usr/local/bin e si lancia da ssh con: utentigiochi
+DATI=/var/lib/wingabriel-giochi
+if [ ! -d "$DATI" ]; then
+  echo "0"
+  exit 0
+fi
+if [ ! -r "$DATI" ]; then
+  echo "Non posso leggere $DATI: lancia il comando come root." >&2
+  exit 1
+fi
+find "$DATI" -maxdepth 1 -type f -name 'u_*.json' | wc -l | tr -d ' '

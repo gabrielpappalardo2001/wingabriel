@@ -77,13 +77,6 @@ Public Class YoutubeChapter
     Public Property EndSeconds As Double
 End Class
 
-Public Class YoutubeSponsorSegment
-    Public Property Category As String
-    Public Property Title As String
-    Public Property StartSeconds As Double
-    Public Property EndSeconds As Double
-End Class
-
 Public Class YoutubeComment
     Public Property Author As String
     Public Property Text As String
@@ -1728,16 +1721,11 @@ Public Class YtdlpClient
         End Try
     End Function
 
-    Public Function GetCapitoli(url As String, includiSponsorBlock As Boolean) As (Capitoli As List(Of YoutubeChapter), Sponsor As List(Of YoutubeSponsorSegment))
+    ''' <summary>I capitoli di un video, letti con yt-dlp; elenco vuoto se non ce ne sono o la lettura non riesce.</summary>
+    Public Function GetCapitoli(url As String) As List(Of YoutubeChapter)
         Dim capitoli As New List(Of YoutubeChapter)
-        Dim sponsor As New List(Of YoutubeSponsorSegment)
         Try
-            Dim argomentoSponsorBlock As String = ""
-            If includiSponsorBlock Then
-                argomentoSponsorBlock = " --sponsorblock-mark all"
-            End If
-
-            Dim arguments As String = $"-J --skip-download --ignore-errors{argomentoSponsorBlock} {COMMON_ARGS} -- {VirgolettaArgomento(url)}"
+            Dim arguments As String = $"-J --skip-download --ignore-errors {COMMON_ARGS} -- {VirgolettaArgomento(url)}"
             Dim jsonToken As JToken = RunYtdlpJson(arguments)
 
             Dim capitoliToken = jsonToken.SelectToken("chapters")
@@ -1759,33 +1747,10 @@ Public Class YtdlpClient
                     End Try
                 Next
             End If
-
-            If includiSponsorBlock Then
-                Dim sponsorToken = jsonToken.SelectToken("sponsorblock_chapters")
-                If sponsorToken IsNot Nothing AndAlso sponsorToken.Type = JTokenType.Array Then
-                    For Each entry As JToken In sponsorToken
-                        Try
-                            Dim inizio As Double? = entry.Value(Of Double?)("start_time")
-                            Dim fine As Double? = entry.Value(Of Double?)("end_time")
-                            If Not inizio.HasValue OrElse Not fine.HasValue Then Continue For
-
-                            Dim segmento As New YoutubeSponsorSegment()
-                            segmento.Title = entry.Value(Of String)("title")
-                            segmento.Category = entry.Value(Of String)("category")
-                            segmento.StartSeconds = inizio.Value
-                            segmento.EndSeconds = fine.Value
-                            sponsor.Add(segmento)
-                        Catch exEntry As Exception
-                            logger.ScriviLog($"ERRORE [YtdlpClient.GetCapitoli.LoopSponsor]: {exEntry.Message}")
-                        End Try
-                    Next
-                End If
-            End If
-
-            Return (capitoli, sponsor)
+            Return capitoli
         Catch ex As Exception
             logger.ScriviLog($"ERRORE [YtdlpClient.GetCapitoli for {url}]: {ex.ToString()}")
-            Return (capitoli, sponsor)
+            Return capitoli
         End Try
     End Function
 
@@ -2204,6 +2169,17 @@ Public Class YtdlpClient
         Return out
     End Function
 
+    ''' <summary>Il mix di YouTube di un video (i video affini che YouTube mette in fila dopo di lui), letto senza account.</summary>
+    Public Function GetMixDelVideo(idVideo As String, massimo As Integer) As List(Of YoutubeSearchResult)
+        Try
+            If String.IsNullOrWhiteSpace(idVideo) Then Return New List(Of YoutubeSearchResult)()
+            Return DeduplicaPerId(GetVideosSequential("https://www.youtube.com/watch?v=" & idVideo & "&list=RD" & idVideo, massimo))
+        Catch ex As Exception
+            logger.ScriviLog($"ERRORE [YtdlpClient.GetMixDelVideo for {idVideo}]: {ex.ToString()}")
+            Return Nothing
+        End Try
+    End Function
+
     Private Function GetVideosSequential(url As String, Optional maxVideos As Integer = 0) As List(Of YoutubeSearchResult)
         Dim videos As New List(Of YoutubeSearchResult)()
         Dim limitArg As String = ""
@@ -2295,16 +2271,6 @@ Public Class YtdlpClient
                                       Optional minDurationSeconds As Long? = Nothing,
                                       Optional maxDurationSeconds As Long? = Nothing) As List(Of YoutubeSearchResult)
         Dim risultati = GetVideosFromUrl($"https://www.youtube.com/playlist?list={playlistId}")
-        risultati = ApplicaFiltroDurata(risultati, minDurationSeconds, maxDurationSeconds)
-        ApplicaOrdinamento(risultati, sortBy)
-        Return risultati
-    End Function
-
-    Public Function GetChannelVideos(channelId As String,
-                                     Optional sortBy As YoutubeSortBy = YoutubeSortBy.None,
-                                     Optional minDurationSeconds As Long? = Nothing,
-                                     Optional maxDurationSeconds As Long? = Nothing) As List(Of YoutubeSearchResult)
-        Dim risultati = GetVideosFromUrl($"https://www.youtube.com/channel/{channelId}/videos")
         risultati = ApplicaFiltroDurata(risultati, minDurationSeconds, maxDurationSeconds)
         ApplicaOrdinamento(risultati, sortBy)
         Return risultati
@@ -2433,22 +2399,6 @@ Public Class YtdlpClient
     End Function
 
     ''' <summary>
-    ''' Applica l'ordinamento a una lista gia in memoria (senza rifare la query).
-    ''' </summary>
-    Public Sub OrdinaRisultati(risultati As List(Of YoutubeSearchResult), sortBy As YoutubeSortBy)
-        ApplicaOrdinamento(risultati, sortBy)
-    End Sub
-
-    ''' <summary>
-    ''' Filtra per durata una lista gia in memoria.
-    ''' </summary>
-    Public Function FiltraPerDurata(risultati As List(Of YoutubeSearchResult),
-                                    Optional minDurationSeconds As Long? = Nothing,
-                                    Optional maxDurationSeconds As Long? = Nothing) As List(Of YoutubeSearchResult)
-        Return ApplicaFiltroDurata(risultati, minDurationSeconds, maxDurationSeconds)
-    End Function
-
-    ''' <summary>
     ''' Applica l'ordinamento richiesto. Gli elementi con valore mancante (Nothing)
     ''' vengono posizionati alla fine indipendentemente dalla direzione.
     ''' </summary>
@@ -2509,43 +2459,6 @@ Public Class YtdlpClient
         If Not v2.HasValue Then Return -1
         Dim cmp As Integer = v1.Value.CompareTo(v2.Value)
         Return If(ascending, cmp, -cmp)
-    End Function
-
-    ''' <summary>
-    ''' Verifica se nella lista sono presenti i dati necessari per un determinato ordinamento.
-    ''' Restituisce True se almeno un elemento ha il campo valorizzato.
-    ''' </summary>
-    Public Function SonoDisponibiliDatiOrdinamento(risultati As List(Of YoutubeSearchResult), sortBy As YoutubeSortBy) As Boolean
-        If risultati Is Nothing OrElse risultati.Count = 0 Then Return False
-
-        Select Case sortBy
-            Case YoutubeSortBy.None
-                Return True
-            Case YoutubeSortBy.DateAscending, YoutubeSortBy.DateDescending
-                Return risultati.Any(Function(r) r.UploadDate.HasValue)
-            Case YoutubeSortBy.ViewsAscending, YoutubeSortBy.ViewsDescending
-                Return risultati.Any(Function(r) r.ViewCount.HasValue)
-            Case YoutubeSortBy.LikesAscending, YoutubeSortBy.LikesDescending
-                Return risultati.Any(Function(r) r.LikeCount.HasValue)
-            Case YoutubeSortBy.SubscribersAscending, YoutubeSortBy.SubscribersDescending
-                Return risultati.Any(Function(r) r.SubscriberCount.HasValue)
-            Case YoutubeSortBy.TitleAscending, YoutubeSortBy.TitleDescending
-                Return risultati.Any(Function(r) Not String.IsNullOrWhiteSpace(r.Title))
-            Case YoutubeSortBy.DurationAscending, YoutubeSortBy.DurationDescending
-                Return risultati.Any(Function(r) r.DurationSeconds.HasValue)
-            Case YoutubeSortBy.VideoCountAscending, YoutubeSortBy.VideoCountDescending
-                Return risultati.Any(Function(r) r.VideoCount.HasValue)
-            Case Else
-                Return False
-        End Select
-    End Function
-
-    ''' <summary>
-    ''' Verifica se e possibile applicare un filtro per durata (almeno un elemento ha DurationSeconds).
-    ''' </summary>
-    Public Function SonoDisponibiliDatiFiltroDurata(risultati As List(Of YoutubeSearchResult)) As Boolean
-        If risultati Is Nothing OrElse risultati.Count = 0 Then Return False
-        Return risultati.Any(Function(r) r.DurationSeconds.HasValue)
     End Function
 
     ''' <summary>

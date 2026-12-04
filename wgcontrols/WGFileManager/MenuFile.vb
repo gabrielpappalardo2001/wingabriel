@@ -22,6 +22,9 @@ Imports WGStampante
 
 ' Menu principale di esplorazione file e risorse di rete, con gestione di unità locali, condivisioni e server FTP.
 Public Class MenuFile
+
+    ''' <summary>Manda dei file a un dispositivo Bluetooth: la imposta il programma principale, che conosce la libreria WGConnessioni.</summary>
+    Public Shared InviaViaBluetooth As Action(Of List(Of String))
     Private Enum TipoElencoServerFtp
         Preferito
         Recente
@@ -33,7 +36,6 @@ Public Class MenuFile
     Private elementi As New List(Of String)
     Private id As String
     Private elimina As Boolean = True
-    Private processoterminato As Boolean = False
     Private lista As New WGMenuLista()
     Private currentDirectory As String
     Private ricaricadirectory As String
@@ -43,7 +45,6 @@ Public Class MenuFile
     Private drive As List(Of String)
     Private history As New List(Of NavigazioneStato)()
     Private _percorsoDaEvidenziareDopoCaricamento As String = ""
-    Private WithEvents campocartella As WGCampoTesto
     Private domanda As WGDomanda
     Private domandaImprontaFtp As WGDomanda
     Private domandaImpostazioniFtp As WGDomanda
@@ -67,7 +68,6 @@ Public Class MenuFile
     Private _tempZipItems As List(Of String)
     Private _tempSearchTagFile As String
     Private _tempPreferitoPath As String
-    Private _tempFileDaAprire As String
     Private wgInternalList As New WGList()
     Private _editorAperto As editor
     Private _dialogoConversioneMp3 As WGFileDialog
@@ -95,13 +95,14 @@ Public Class MenuFile
     Private ReadOnly EstensioniImmagineAi As String() = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
     Private ReadOnly EstensioniAudioTrascrivibili As String() = {".mp3", ".wav", ".m4a", ".aac", ".wma", ".flac", ".ogg", ".opus", ".aif", ".aiff", ".mp2", ".amr"}
 
-    ' Tracciamento dell'origine FTP del file attualmente aperto nell'editor, per poterlo
-    ' ricaricare aggiornato sul server dopo ogni salvataggio (vedi OnFileSalvatoEditor).
-    Private _ftpServerOrigineEditor As InfoServerFtp
-    Private _ftpCartellaRemotaOrigineEditor As String = ""
-    Private _ftpPercorsoLocaleTracciatoEditor As String = ""
-    Private domandaUploadEditor As WGDomanda
-    Private _percorsoLocaleUploadInSospeso As String = ""
+    ' Origine FTP di un file aperto nell'editor, per ricaricarlo aggiornato sul server dopo ogni salvataggio
+    ' (vedi OnFileSalvatoEditor). Ogni editor ha la propria origine: l'editor gestisce più testi aperti insieme e
+    ' uno stato unico per tutta la classe faceva proporre il caricamento su FTP di file locali non c'entranti.
+    Private Class OrigineFtpEditor
+        Public Server As InfoServerFtp
+        Public CartellaRemota As String = ""
+        Public PercorsoLocaleTracciato As String = ""
+    End Class
 
     Private isFtpServerListMode As Boolean = False
     Private ftpEngine As New CLSFtp()
@@ -145,6 +146,8 @@ Public Class MenuFile
     Private connessioneFtpInCorso As Boolean = False
     Private ReadOnly lockConnessioneFtp As New Object()
     Private Const ID_FTP_ROOT As String = "FTP_ROOT"
+    Private Const ID_NEXTCLOUD_ROOT As String = "NEXTCLOUD_ROOT"
+    Private Const ID_FILEN_ROOT As String = "FILEN_ROOT"
     Private Const PREFISSO_FTP_PREFERITO As String = "FTP_SRV_PREF_"
     Private Const PREFISSO_FTP_RECENTE As String = "FTP_SRV_REC_"
     Private Const PREFISSO_FTP_SALVATO As String = "FTP_SRV_SALV_"
@@ -177,6 +180,7 @@ Public Class MenuFile
     Private _risultatoPulizia As WGPuliziaPC.RisultatoPulizia
     Private _domandaPulizia As WGDomanda
     Private _tipoPuliziaDaConfermare As String = ""
+    Private _analisiDuplicati As WGPuliziaPC.AnalisiDuplicati
 
     ' Appunti FTP: elementi remoti copiati/tagliati, in attesa di essere incollati
     ' in una cartella locale. La sessione va tenuta "in prestito" finché non si
@@ -202,7 +206,6 @@ Public Class MenuFile
     ' assolutamente nulla.
     Private Const IGNORA_MONITOR_FTP_PRIMI_MS As Double = 2000
     Private _ftpMonitorAvviatoAlle As DateTime = DateTime.MinValue
-
 
     Private Shared Sub ScriviLogCompleto(messaggio As String, ex As Exception)
         Try
@@ -338,8 +341,10 @@ Public Class MenuFile
                                If lista IsNot Nothing Then
                                    lista.RimuoviElemento(path)
                                End If
+                               Return
                            End If
-                           Return
+                           ' Prima un Return anticipato rendeva irraggiungibile questa parte: se si stava sfogliando l'unità
+                           ' appena rimossa non succedeva nulla e la lista restava con elementi che non esistono più.
                            If Not String.IsNullOrEmpty(currentDirectory) AndAlso currentDirectory.StartsWith(path, StringComparison.OrdinalIgnoreCase) Then
                                GestioneDisconnessione(Nothing)
                            End If
@@ -479,16 +484,30 @@ Public Class MenuFile
             Dim changedPath As String = CStr(state)
             If lista Is Nothing Then Return
 
-            If lista.VoceEsiste(changedPath) Then
+            ' L'evento arriva anche per semplici modifiche (Changed): per un elemento già in lista non vuol dire "eliminato".
+            ' Sui percorsi locali si controlla quindi sempre se esiste ancora; sui dispositivi portatili il monitor
+            ' segnala solo comparse e scomparse, quindi vale lo scambio.
+            Dim eWpd As Boolean = logic.IsWpdPath(changedPath)
+            Dim giaInLista As Boolean = lista.VoceEsiste(changedPath)
+            If eWpd AndAlso giaInLista Then
                 lista.RimuoviElemento(changedPath)
                 wgInternalList.Rimuovi(changedPath)
             Else
                 Dim exists As Boolean = False
-                If logic.IsWpdPath(changedPath) Then
+                If eWpd Then
                     Dim dict = logic.GetWpdDetails(changedPath)
-                    exists = (dict("Type") <> "Error" AndAlso dict("Type") <> "Unknown")
+                    Dim tipo As String = Nothing
+                    exists = dict.TryGetValue("Type", tipo) AndAlso tipo <> "Error" AndAlso tipo <> "Unknown"
                 Else
                     exists = WGRete.EsisteFile(changedPath) OrElse WGRete.EsisteDirectory(changedPath)
+                End If
+
+                If giaInLista Then
+                    If Not exists Then
+                        lista.RimuoviElemento(changedPath)
+                        wgInternalList.Rimuovi(changedPath)
+                    End If
+                    Return
                 End If
 
                 If exists Then
@@ -540,7 +559,6 @@ Public Class MenuFile
                                                     Dim drives = CType(state, List(Of CLSFile.FileItem))
                                                     driveListCache.Clear()
 
-
                                                     For Each item In drives
                                                         Try
                                                             lista.aggiungiElemento(item.Nome, item.PercorsoCompleto)
@@ -549,6 +567,27 @@ Public Class MenuFile
                                                             ScriviLogCompleto("sceltadrive - Errore aggiunta drive " & item.Nome, ex)
                                                         End Try
                                                     Next
+
+                                                    Try
+                                                        ' i servizi cloud compaiono solo se c'è un account configurato
+                                                        ' un elemento per ogni account di Nextcloud (se è uno solo, semplicemente "Nextcloud")
+                                                        Dim accountNextcloud As List(Of WGAccountNextcloud.AccountNc) = WGAccountNextcloud.Tutti()
+                                                        If accountNextcloud.Count = 1 Then
+                                                            lista.aggiungiElemento("Nextcloud", ID_NEXTCLOUD_ROOT & ":" & accountNextcloud(0).Chiave)
+                                                            driveListCache.Add(ID_NEXTCLOUD_ROOT & ":" & accountNextcloud(0).Chiave)
+                                                        Else
+                                                            For Each accountNc As WGAccountNextcloud.AccountNc In accountNextcloud
+                                                                lista.aggiungiElemento("Nextcloud, " & accountNc.Descrizione, ID_NEXTCLOUD_ROOT & ":" & accountNc.Chiave)
+                                                                driveListCache.Add(ID_NEXTCLOUD_ROOT & ":" & accountNc.Chiave)
+                                                            Next
+                                                        End If
+                                                        If WGSincronizzazioneCloud.Collegato Then
+                                                            lista.aggiungiElemento("Filen", ID_FILEN_ROOT)
+                                                            driveListCache.Add(ID_FILEN_ROOT)
+                                                        End If
+                                                    Catch ex As Exception
+                                                        ScriviLogCompleto("sceltadrive - Errore aggiunta voce Nextcloud", ex)
+                                                    End Try
 
                                                     Try
                                                         lista.aggiungiElemento("Server FTP", ID_FTP_ROOT)
@@ -1690,7 +1729,6 @@ Public Class MenuFile
         Try
             Dim password As String = campi.RecuperaValore("ftp.passwordrichiesta")
             
-
             If String.IsNullOrEmpty(password) Then
                 Dim msg As New WGMessaggi()
                 msg.Messaggio("La password è obbligatoria per connettersi a questo server.")
@@ -1860,7 +1898,6 @@ Public Class MenuFile
             Dim password As String = campi.RecuperaValore("ftp.password")
             Dim portaTesto As String = campi.RecuperaValore("ftp.porta")
             
-
             If String.IsNullOrWhiteSpace(host) OrElse String.IsNullOrWhiteSpace(utente) Then
                 Dim msg As New WGMessaggi()
                 msg.Messaggio("Indirizzo del server e nome utente sono obbligatori.")
@@ -4105,6 +4142,24 @@ Public Class MenuFile
                 path = elementiSelezionati(0)
             End If
 
+            ' In verifica la cartella delle materie è chiusa, anche se ci si arriva da recenti, preferiti o ricerca.
+            If WGDb.WGScuolaNucleo.PercorsoVietato(path) Then
+                Dim vietato As New WGMessaggi()
+                vietato.Messaggio(WGDb.WGScuolaNucleo.TestoCartellaVietata)
+                vietato.ShowDialog()
+                Return
+            End If
+
+            If path = ID_NEXTCLOUD_ROOT OrElse path.StartsWith(ID_NEXTCLOUD_ROOT & ":", StringComparison.Ordinal) Then
+                Dim nextcloud As New MenuNextcloud(Sub() sceltadrive(), Sub(file As String) Apri(file), AddressOf RiproduciStreaming)
+                nextcloud.Avvia(If(path.Length > ID_NEXTCLOUD_ROOT.Length + 1, path.Substring(ID_NEXTCLOUD_ROOT.Length + 1), ""))
+                Return
+            End If
+            If path = ID_FILEN_ROOT Then
+                Dim filen As New MenuFilen(Sub() sceltadrive(), Sub(file As String) Apri(file))
+                filen.Avvia()
+                Return
+            End If
             If path = ID_FTP_ROOT Then
                 MostraMenuServerFtp()
                 Return
@@ -4283,6 +4338,51 @@ Public Class MenuFile
 
         Catch ex As Exception
             ScriviLogCompleto($"FileManager.ApriBrani - Errore elaborazione brani", ex)
+        End Try
+    End Sub
+
+    ' Riproduce in streaming (senza file sul computer) audio e video di Nextcloud: il video va nel lettore, l'audio segue la modalità scelta per i file locali.
+    Private Sub RiproduciStreaming(indirizzi As List(Of String), nomi As List(Of String), conVideo As Boolean, forzaScelta As Boolean)
+        Try
+            If WGCentroDiControllo.GetInstance().CiSonoDownloadDipendenzeInCorso() Then
+                Dim msg As New WGMessaggi()
+                msg.Messaggio("Le librerie per il player sono ancora in fase di download. Attendere il completamento.")
+                msg.ShowDialog()
+                Return
+            End If
+            Dim nelLettore As Action = Sub()
+                                           Dim player As New WGPlayerFormInt()
+                                           For i As Integer = 0 To indirizzi.Count - 1
+                                               player.AggiungiElemento(indirizzi(i), wgcontrols.ElementType.File, If(i < nomi.Count, nomi(i), Nothing))
+                                           Next
+                                           player.avvia("Media player")
+                                       End Sub
+            If conVideo Then
+                nelLettore()
+                Return
+            End If
+            If Not forzaScelta Then
+                Dim modalita As String = OttieniModalitaAperturaMedia()
+                If modalita = "Sottofondo" Then
+                    WGCentroDiControllo.GetInstance().RiproduciFileAudio(indirizzi, nomi)
+                    Return
+                ElseIf modalita = "Player" Then
+                    nelLettore()
+                    Return
+                End If
+            End If
+            Dim menuAudio As New WGMenu()
+            menuAudio.aggiungi("Ascolto in background", Sub()
+                                                            WGCentroDiControllo.GetInstance().RiproduciFileAudio(indirizzi, nomi)
+                                                            menuAudio.abbandona()
+                                                        End Sub)
+            menuAudio.aggiungi("Apri lettore multimediale", Sub()
+                                                                nelLettore()
+                                                                menuAudio.abbandona()
+                                                            End Sub)
+            menuAudio.avvia("Modalità di ascolto", True)
+        Catch ex As Exception
+            ScriviLogCompleto("RiproduciStreaming - Errore", ex)
         End Try
     End Sub
 
@@ -4550,17 +4650,17 @@ Public Class MenuFile
     ''' Apre l'editor di testo. Se il file proviene da una cartella FTP (serverFtpOrigine
     ''' valorizzato), ogni salvataggio verso il percorso locale tracciato viene
     ''' automaticamente ricaricato sul server nella cartella remota di origine
-    ''' (vedi OnFileSalvatoEditor).
+    ''' (vedi OnFileSalvatoEditor). L'origine appartiene a questo solo editor.
     ''' </summary>
     Private Sub ApriEditor(percorso As String, soloLettura As Boolean, Optional serverFtpOrigine As InfoServerFtp = Nothing, Optional cartellaRemotaOrigine As String = "")
         Try
-            _ftpServerOrigineEditor = serverFtpOrigine
-            _ftpCartellaRemotaOrigineEditor = cartellaRemotaOrigine
-            _ftpPercorsoLocaleTracciatoEditor = If(serverFtpOrigine IsNot Nothing, percorso, "")
-
-            _editorAperto = New editor()
-            AddHandler _editorAperto.FileSalvato, AddressOf OnFileSalvatoEditor
-            _editorAperto.avvia(percorso, soloLettura)
+            Dim nuovoEditor As New editor()
+            _editorAperto = nuovoEditor
+            If serverFtpOrigine IsNot Nothing Then
+                Dim origine As New OrigineFtpEditor() With {.Server = serverFtpOrigine, .CartellaRemota = cartellaRemotaOrigine, .PercorsoLocaleTracciato = percorso}
+                AddHandler nuovoEditor.FileSalvato, Sub(percorsoSalvato As String) OnFileSalvatoEditor(origine, percorsoSalvato)
+            End If
+            nuovoEditor.avvia(percorso, soloLettura)
         Catch ex As Exception
             ScriviLogCompleto("ApriEditor - Errore", ex)
         End Try
@@ -4572,36 +4672,35 @@ Public Class MenuFile
     ''' percorso coincide con quello originariamente scaricato; se invece è stato
     ''' salvato altrove (Salva con nome) chiede conferma prima di caricarlo.
     ''' </summary>
-    Private Sub OnFileSalvatoEditor(percorsoLocale As String)
+    Private Sub OnFileSalvatoEditor(origine As OrigineFtpEditor, percorsoLocale As String)
         Try
-            If _ftpServerOrigineEditor Is Nothing Then Return
+            If origine Is Nothing OrElse origine.Server Is Nothing Then Return
 
-            If String.Equals(percorsoLocale, _ftpPercorsoLocaleTracciatoEditor, StringComparison.OrdinalIgnoreCase) Then
-                AvviaUploadEditorSuFtp(percorsoLocale)
+            If String.Equals(percorsoLocale, origine.PercorsoLocaleTracciato, StringComparison.OrdinalIgnoreCase) Then
+                AvviaUploadEditorSuFtp(origine, percorsoLocale)
             Else
-                _percorsoLocaleUploadInSospeso = percorsoLocale
-                domandaUploadEditor = New WGDomanda()
-                AddHandler domandaUploadEditor.rispostadomanda, AddressOf RispostaUploadEditor
-                domandaUploadEditor.avvia("Vuoi caricare anche """ & System.IO.Path.GetFileName(percorsoLocale) & """ sul server FTP, nella cartella di origine del file aperto?", True)
+                Dim domandaUpload As New WGDomanda()
+                AddHandler domandaUpload.rispostadomanda, Sub(risposta As DialogResult) RispostaUploadEditor(risposta, origine, percorsoLocale)
+                domandaUpload.avvia("Vuoi caricare anche """ & System.IO.Path.GetFileName(percorsoLocale) & """ sul server FTP, nella cartella di origine del file aperto?", True)
             End If
         Catch ex As Exception
             ScriviLogCompleto("OnFileSalvatoEditor - Errore", ex)
         End Try
     End Sub
 
-    Private Sub RispostaUploadEditor(risposta As DialogResult)
+    Private Sub RispostaUploadEditor(risposta As DialogResult, origine As OrigineFtpEditor, percorsoLocaleInSospeso As String)
         Try
+            If origine Is Nothing Then Return
             If risposta = DialogResult.Yes Then
-                _ftpPercorsoLocaleTracciatoEditor = _percorsoLocaleUploadInSospeso
-                AvviaUploadEditorSuFtp(_percorsoLocaleUploadInSospeso)
+                origine.PercorsoLocaleTracciato = percorsoLocaleInSospeso
+                AvviaUploadEditorSuFtp(origine, percorsoLocaleInSospeso)
             Else
                 ' L'utente non vuole collegare questo file al server: si smette di
                 ' tracciarlo, così non verrà più richiesto per i prossimi salvataggi.
-                _ftpServerOrigineEditor = Nothing
-                _ftpCartellaRemotaOrigineEditor = ""
-                _ftpPercorsoLocaleTracciatoEditor = ""
+                origine.Server = Nothing
+                origine.CartellaRemota = ""
+                origine.PercorsoLocaleTracciato = ""
             End If
-            _percorsoLocaleUploadInSospeso = ""
         Catch ex As Exception
             ScriviLogCompleto("RispostaUploadEditor - Errore", ex)
         End Try
@@ -4612,12 +4711,12 @@ Public Class MenuFile
     ''' riusando lo stesso meccanismo (con relativa UI di avanzamento) già usato per
     ''' "Incolla" di file locali dentro una cartella FTP.
     ''' </summary>
-    Private Sub AvviaUploadEditorSuFtp(percorsoLocale As String)
+    Private Sub AvviaUploadEditorSuFtp(origine As OrigineFtpEditor, percorsoLocale As String)
         Try
-            If _ftpServerOrigineEditor Is Nothing OrElse String.IsNullOrEmpty(_ftpCartellaRemotaOrigineEditor) Then Return
-            WGCentroDiControllo.GetInstance().AggiungiUploadFtp(percorsoLocale, _ftpCartellaRemotaOrigineEditor, _ftpServerOrigineEditor, False)
+            If origine Is Nothing OrElse origine.Server Is Nothing OrElse String.IsNullOrEmpty(origine.CartellaRemota) Then Return
+            WGCentroDiControllo.GetInstance().AggiungiUploadFtp(percorsoLocale, origine.CartellaRemota, origine.Server, False)
 
-            If isFtpBrowseMode AndAlso currentServerFtp IsNot Nothing AndAlso ReferenceEquals(currentServerFtp, _ftpServerOrigineEditor) AndAlso String.Equals(currentFtpPath, _ftpCartellaRemotaOrigineEditor, StringComparison.Ordinal) Then
+            If isFtpBrowseMode AndAlso currentServerFtp IsNot Nothing AndAlso ReferenceEquals(currentServerFtp, origine.Server) AndAlso String.Equals(currentFtpPath, origine.CartellaRemota, StringComparison.Ordinal) Then
                 AggiornaCartellaFtpCorrente()
             End If
         Catch ex As Exception
@@ -4665,6 +4764,7 @@ Public Class MenuFile
             lista.aggiungiOpzione("Mostra per estensione", AddressOf MostraMenuEstensioni)
             lista.aggiungiOpzione("Ordina per...", AddressOf MostraMenuOrdinamento)
             lista.aggiungiOpzione("Comprimi...", AddressOf AvviaCompressione)
+            lista.aggiungiOpzione("Invia via Bluetooth", AddressOf InviaSelezionatiViaBluetooth)
             lista.aggiungiOpzione("Aggiungi ai Preferiti", AddressOf AggiungiRimuoviPreferiti)
             lista.aggiungiOpzione("Taglia", AddressOf tagliaevent)
             lista.aggiungiOpzione("Copia", AddressOf copiaevent)
@@ -5123,11 +5223,133 @@ Public Class MenuFile
         End Try
     End Sub
 
+    ' Eliminazione dei duplicati in tre passi: ricerca (non cancella nulla), scelta dell'utente con possibilità di
+    ' consultare l'elenco, eliminazione nel Cestino con nuova verifica di ogni file.
     Private Sub AvviaPuliziaDuplicati()
         Try
-            ProcessaPulizia("duplicati")
+            _analisiDuplicati = Nothing
+            processoincorso = New WGProcessoInCorso()
+            processoincorso.Avvia("Ricerca dei file duplicati in corso, attendere...")
+            Dim t As New Thread(AddressOf AnalisiDuplicatiThreadProc)
+            t.IsBackground = True
+            t.Start()
         Catch ex As Exception
+            If processoincorso IsNot Nothing Then processoincorso.Fine()
             ScriviLogCompleto("AvviaPuliziaDuplicati - Errore", ex)
+        End Try
+    End Sub
+
+    Private Sub AnalisiDuplicatiThreadProc()
+        Try
+            Dim analisi As WGPuliziaPC.AnalisiDuplicati = logic.TrovaDuplicati()
+            uiContext.Post(AddressOf AnalisiDuplicatiCompletataCallback, analisi)
+        Catch ex As Exception
+            ScriviLogCompleto("AnalisiDuplicatiThreadProc - Errore", ex)
+            uiContext.Post(AddressOf PuliziaErroreCallback, Tuple.Create("duplicati", ex))
+        End Try
+    End Sub
+
+    Private Sub AnalisiDuplicatiCompletataCallback(state As Object)
+        Try
+            processoincorso.Fine()
+            Dim analisi As WGPuliziaPC.AnalisiDuplicati = TryCast(state, WGPuliziaPC.AnalisiDuplicati)
+            Dim msg As New WGMessaggi()
+            If analisi Is Nothing Then
+                msg.Messaggio("Errore durante la ricerca dei file duplicati. Controlla il log.")
+                msg.ShowDialog()
+                Return
+            End If
+            If analisi.Gruppi.Count = 0 Then
+                msg.Messaggio("Non sono stati trovati file duplicati in Documenti, Immagini, Musica, Video e Download.")
+                msg.ShowDialog()
+                Return
+            End If
+            _analisiDuplicati = analisi
+            MostraMenuDuplicati()
+        Catch ex As Exception
+            ScriviLogCompleto("AnalisiDuplicatiCompletataCallback - Errore", ex)
+        End Try
+    End Sub
+
+    Private Sub MostraMenuDuplicati()
+        Try
+            If _analisiDuplicati Is Nothing Then Return
+            Dim formattatore As New WGPuliziaPC()
+            Dim numero As Integer = _analisiDuplicati.NumeroDuplicati
+            Dim spazio As String = formattatore.FormatoDimensione(_analisiDuplicati.BytesRecuperabili)
+            Dim menuDuplicati As New WGMenu()
+            menuDuplicati.aggiungi("Sposta nel Cestino " & numero.ToString() & " file duplicati (" & spazio & "), conservando una copia di ognuno", AddressOf AvviaEliminazioneDuplicatiConfermata)
+            menuDuplicati.aggiungi("Consulta l'elenco dei file duplicati", AddressOf MostraElencoDuplicati)
+            menuDuplicati.aggiungi("Annulla, non eliminare nulla", AddressOf AnnullaEliminazioneDuplicati)
+            menuDuplicati.avvia("Trovati " & numero.ToString() & " file duplicati in " & _analisiDuplicati.Gruppi.Count.ToString() & " gruppi. Cosa vuoi fare?", True)
+        Catch ex As Exception
+            ScriviLogCompleto("MostraMenuDuplicati - Errore", ex)
+        End Try
+    End Sub
+
+    Private Sub AnnullaEliminazioneDuplicati()
+        _analisiDuplicati = Nothing
+    End Sub
+
+    Private Sub MostraElencoDuplicati()
+        Try
+            If _analisiDuplicati Is Nothing Then Return
+            Dim formattatore As New WGPuliziaPC()
+            _listaReport = New WGMenuLista()
+            _listaReport.impostaTitolo("File duplicati trovati. Esc per tornare alla scelta")
+            _listaReport.invioNonConsentito = True
+            AddHandler _listaReport.escPremuto, AddressOf OnEscElencoDuplicati
+            Dim numeroGruppo As Integer = 0
+            For Each gruppo As WGPuliziaPC.GruppoDuplicati In _analisiDuplicati.Gruppi
+                numeroGruppo += 1
+                Dim riga As New StringBuilder()
+                riga.Append("Gruppo " & numeroGruppo.ToString() & " di " & _analisiDuplicati.Gruppi.Count.ToString() & ", " & formattatore.FormatoDimensione(gruppo.Conservato.Lunghezza) & " ciascuno. Resta: " & gruppo.Conservato.Percorso & ". Nel Cestino: ")
+                riga.Append(String.Join("; ", gruppo.Duplicati.Select(Function(d) d.Percorso)))
+                _listaReport.aggiungiElemento(riga.ToString())
+            Next
+            _listaReport.avvia()
+        Catch ex As Exception
+            ScriviLogCompleto("MostraElencoDuplicati - Errore", ex)
+        End Try
+    End Sub
+
+    Private Sub OnEscElencoDuplicati(senderEvento As Object, eEvento As EventArgs)
+        Try
+            If _listaReport IsNot Nothing Then
+                RemoveHandler _listaReport.escPremuto, AddressOf OnEscElencoDuplicati
+                _listaReport.abbandona()
+                _listaReport = Nothing
+            End If
+            MostraMenuDuplicati()
+        Catch ex As Exception
+            ScriviLogCompleto("OnEscElencoDuplicati - Errore", ex)
+        End Try
+    End Sub
+
+    Private Sub AvviaEliminazioneDuplicatiConfermata()
+        Try
+            Dim analisi As WGPuliziaPC.AnalisiDuplicati = _analisiDuplicati
+            _analisiDuplicati = Nothing
+            If analisi Is Nothing Then Return
+            processoincorso = New WGProcessoInCorso()
+            processoincorso.Avvia("Verifica dei file e spostamento dei duplicati nel Cestino in corso, attendere...")
+            Dim t As New Thread(AddressOf EliminazioneDuplicatiThreadProc)
+            t.IsBackground = True
+            t.Start(analisi)
+        Catch ex As Exception
+            If processoincorso IsNot Nothing Then processoincorso.Fine()
+            ScriviLogCompleto("AvviaEliminazioneDuplicatiConfermata - Errore", ex)
+        End Try
+    End Sub
+
+    Private Sub EliminazioneDuplicatiThreadProc(state As Object)
+        Try
+            Dim analisi As WGPuliziaPC.AnalisiDuplicati = TryCast(state, WGPuliziaPC.AnalisiDuplicati)
+            Dim risultato As WGPuliziaPC.RisultatoPulizia = logic.EliminaDuplicatiConfermati(analisi)
+            uiContext.Post(AddressOf PuliziaCompletataCallback, risultato)
+        Catch ex As Exception
+            ScriviLogCompleto("EliminazioneDuplicatiThreadProc - Errore", ex)
+            uiContext.Post(AddressOf PuliziaErroreCallback, Tuple.Create("duplicati", ex))
         End Try
     End Sub
 
@@ -5295,6 +5517,7 @@ Public Class MenuFile
         Try
             processoincorso.Fine()
             Dim info = CType(state, Tuple(Of String, Exception))
+            ScriviLogCompleto("FileManager.PuliziaErroreCallback (" & info.Item1 & ")", info.Item2)
             Dim msg As New WGMessaggi()
             msg.Messaggio("Errore durante la pulizia.")
             msg.ShowDialog()
@@ -5481,6 +5704,10 @@ Public Class MenuFile
             Dim operazioneAvviata As Boolean = False
             If logic.IsWpdPath(currentDirectory) Then
                 Dim parts = currentDirectory.Split("|"c)
+                If parts.Length < 2 Then
+                    log.ScriviLog("incolla - Percorso del dispositivo portatile incompleto: " & currentDirectory)
+                    Return
+                End If
                 Dim deviceId = parts(1)
                 Dim objectId = If(parts.Length > 2, parts(2), "\")
                 If taglia Then
@@ -5597,8 +5824,9 @@ Public Class MenuFile
                 For Each path In fileecartelle
                     If logic.IsWpdPath(path) Then
                         Dim parts = path.Split("|"c)
+                        If parts.Length < 3 Then Continue For
                         lastDeviceId = parts(1)
-                        Dim objectId = parts(2)
+                        Dim objectId = String.Join("|", parts.Skip(2))
                         wpdPaths.Add(objectId)
                     Else
                         localPaths.Add(path)
@@ -6017,7 +6245,14 @@ Public Class MenuFile
                 msg.ShowDialog()
             ElseIf EsisteRicercaMostrata() AndAlso _ricercaMostrata IsNot Nothing Then
                 ' Nei risultati di una ricerca l'elemento resta, con il nome nuovo.
-                _ricercaMostrata.SostituisciPercorso(id, System.IO.Path.Combine(System.IO.Path.GetDirectoryName(id.TrimEnd("\"c)), nuovonome))
+                Dim cartellaOrigine As String = System.IO.Path.GetDirectoryName(id.TrimEnd("\"c))
+                Dim nuovoPercorso As String = System.IO.Path.Combine(cartellaOrigine, nuovonome)
+                ' Per i file il nome chiesto è senza estensione: si usa il percorso che esiste davvero dopo la rinomina.
+                If Not WGRete.EsisteElemento(nuovoPercorso, 8000) Then
+                    Dim conEstensione As String = nuovoPercorso & System.IO.Path.GetExtension(id)
+                    If WGRete.EsisteElemento(conEstensione, 8000) Then nuovoPercorso = conEstensione
+                End If
+                _ricercaMostrata.SostituisciPercorso(id, nuovoPercorso)
             End If
             CaricaDirectory(currentDirectory)
         Catch ex As Exception
@@ -6040,7 +6275,6 @@ Public Class MenuFile
         Try
             Dim nome As String = campi.RecuperaValore("c.cartellanuova")
             
-
             If String.IsNullOrEmpty(nome) Then Return
             If Not WGCentroDiControllo.GetInstance().CreaCartella(currentDirectory, nome) Then
                 Dim msg As New WGMessaggi()
@@ -6590,6 +6824,65 @@ Public Class MenuFile
         End Try
     End Sub
 
+    Private Sub InviaSelezionatiViaBluetooth()
+        Try
+            Dim elementi As List(Of String) = lista.ottieniElementi()
+            Dim files As List(Of String) = If(elementi, New List(Of String)()).Where(Function(f) System.IO.File.Exists(f)).ToList()
+            If files.Count = 0 Then
+                Dim msg As New WGMessaggi()
+                msg.Messaggio("Per inviare via Bluetooth scegli uno o più file.")
+                msg.ShowDialog()
+                Return
+            End If
+            If InviaViaBluetooth IsNot Nothing Then InviaViaBluetooth(files)
+        Catch ex As Exception
+            ScriviLogCompleto("FileManager.InviaSelezionatiViaBluetooth - Errore", ex)
+        End Try
+    End Sub
+
+    ' Un nome digitato dall'utente può contenere percorsi, ".." o caratteri non validi: Path.Combine con un percorso assoluto
+    ' ignorerebbe la cartella scelta e ".." porterebbe fuori da essa. Restituisce solo il nome del file, oppure "" se non è utilizzabile.
+    Private Shared Function NomeFileDigitatoSicuro(nome As String) As String
+        Try
+            If String.IsNullOrWhiteSpace(nome) Then Return ""
+            nome = System.IO.Path.GetFileName(nome.Trim().Replace("/"c, "\"c))
+            For Each carattere As Char In System.IO.Path.GetInvalidFileNameChars()
+                nome = nome.Replace(carattere, "_"c)
+            Next
+            nome = nome.Trim().TrimEnd("."c, " "c)
+            If nome = "" OrElse nome = "." OrElse nome = ".." Then Return ""
+            Return nome
+        Catch ex As Exception
+            ScriviLogCompleto("MenuFile.NomeFileDigitatoSicuro - Errore", ex)
+            Return ""
+        End Try
+    End Function
+
+    ' Percorso nella cartella con il nome indicato oppure, se esiste già un file con quel nome, con " (2)", " (3)"...
+    ' Un'operazione che scrive un nuovo file non deve sovrascrivere in silenzio un file esistente.
+    Private Shared Function PercorsoLiberoNellaCartella(cartella As String, nomeBase As String, estensione As String) As String
+        Dim candidato As String = System.IO.Path.Combine(cartella, nomeBase & estensione)
+        Dim contatore As Integer = 2
+        While (WGRete.EsisteFile(candidato, 8000) OrElse WGRete.EsisteDirectory(candidato, 8000)) AndAlso contatore < 1000
+            candidato = System.IO.Path.Combine(cartella, nomeBase & " (" & contatore.ToString() & ")" & estensione)
+            contatore += 1
+        End While
+        Return candidato
+    End Function
+
+    ' Destinazione di un archivio nella cartella corrente: non sovrascrive un archivio esistente e avvisa se cambia il nome.
+    Private Function DestinazioneArchivioLibera(nomeArchivio As String) As String
+        Dim estensione As String = If(nomeArchivio.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase), ".tar.gz", System.IO.Path.GetExtension(nomeArchivio))
+        Dim nomeBase As String = nomeArchivio.Substring(0, nomeArchivio.Length - estensione.Length)
+        Dim destinazione As String = PercorsoLiberoNellaCartella(currentDirectory, nomeBase, estensione)
+        If Not String.Equals(System.IO.Path.GetFileName(destinazione), nomeArchivio, StringComparison.OrdinalIgnoreCase) Then
+            Dim msg As New WGMessaggi()
+            msg.Messaggio("Esiste già un file chiamato " & nomeArchivio & ": l'archivio verrà creato come " & System.IO.Path.GetFileName(destinazione) & ".")
+            msg.ShowDialog()
+        End If
+        Return destinazione
+    End Function
+
     Private Sub AvviaCompressione()
         Try
             Dim elementiSelezionati = lista.ottieniElementi()
@@ -6647,9 +6940,13 @@ Public Class MenuFile
                 
                 Return
             End If
-            _tempZipName = campi.RecuperaValore("c.nome")
-            If String.IsNullOrWhiteSpace(_tempZipName) Then
-                
+            Dim nomeDigitato As String = campi.RecuperaValore("c.nome")
+            If String.IsNullOrWhiteSpace(nomeDigitato) Then Return
+            _tempZipName = NomeFileDigitatoSicuro(nomeDigitato)
+            If _tempZipName = "" Then
+                Dim msgNomeNonValido As New WGMessaggi()
+                msgNomeNonValido.Messaggio("Il nome dell'archivio non è valido.")
+                msgNomeNonValido.ShowDialog()
                 Return
             End If
             If Not _tempZipName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) Then
@@ -6671,7 +6968,7 @@ Public Class MenuFile
                 campi.AggiungiPassword("Password per l'archivio " & _tempZipName, "archivio_password", True)
                 campi.Avvia()
             Else
-                Dim dest As String = System.IO.Path.Combine(currentDirectory, _tempZipName)
+                Dim dest As String = DestinazioneArchivioLibera(_tempZipName)
                 WGCentroDiControllo.GetInstance().Comprimi(_tempZipItems, dest, "")
             End If
         Catch ex As Exception
@@ -6689,7 +6986,7 @@ Public Class MenuFile
                 msg.ShowDialog()
                 Return
             End If
-            Dim dest As String = System.IO.Path.Combine(currentDirectory, _tempZipName)
+            Dim dest As String = DestinazioneArchivioLibera(_tempZipName)
             WGCentroDiControllo.GetInstance().Comprimi(_tempZipItems, dest, password)
         Catch ex As Exception
             ScriviLogCompleto("OnPasswordZipInserita - Errore", ex)
@@ -6712,7 +7009,7 @@ Public Class MenuFile
             End If
             Dim defaultName As String = System.IO.Path.GetFileName(elementiDaComprimere(0))
             Dim nomeArchivio As String = defaultName & ".tar.gz"
-            Dim dest As String = System.IO.Path.Combine(currentDirectory, nomeArchivio)
+            Dim dest As String = DestinazioneArchivioLibera(nomeArchivio)
             WGCentroDiControllo.GetInstance().Comprimi(elementiDaComprimere, dest, "")
         Catch ex As Exception
             ScriviLogCompleto("FileManager.AvviaCompressioneTarGz - Errore", ex)
@@ -6827,6 +7124,70 @@ Public Class MenuFile
         End Try
     End Sub
 
+    ' Se gli elementi scelti di OneDrive sono condivisi e con chi (lo dice Windows, che lo sa da OneDrive).
+    ' Condivisione di un elemento di OneDrive personale: collegamenti pubblici, con rclone.
+    Private Sub CondivisioneOneDrive(sender As Object, e As EventArgs)
+        Try
+            Dim elementi As List(Of String) = lista.ottieniElementi()
+            If elementi Is Nothing OrElse elementi.Count <> 1 Then
+                MostraMessaggioSemplice("Si gestisce la condivisione di un elemento alla volta: se ne sceglie uno solo.")
+                Return
+            End If
+            Dim menu As New MenuCondivisioneOneDrive(elementi(0))
+            menu.Avvia()
+        Catch ex As Exception
+            ScriviLogCompleto("CondivisioneOneDrive - Errore", ex)
+        End Try
+    End Sub
+
+    Private Sub StatoCondivisioneOneDrive(sender As Object, e As EventArgs)
+        Try
+            Dim elementi As List(Of String) = lista.ottieniElementi()
+            If elementi Is Nothing OrElse elementi.Count = 0 Then Return
+            Dim righe As New List(Of String)
+            For Each p As String In elementi.Where(Function(x) OneDriveLocale.InOneDrive(x)).Take(20)
+                righe.Add(OneDriveLocale.Condivisione(p))
+            Next
+            If righe.Count = 0 Then Return
+            Dim msg As New WGMessaggi()
+            msg.Messaggio(String.Join(" ", righe))
+            msg.ShowDialog()
+        Catch ex As Exception
+            ScriviLogCompleto("StatoCondivisioneOneDrive - Errore", ex)
+        End Try
+    End Sub
+
+    Private Sub ConservaOneDrive(sender As Object, e As EventArgs)
+        ImpostaDisponibilitaOneDrive(True)
+    End Sub
+
+    Private Sub LiberaSpazioOneDrive(sender As Object, e As EventArgs)
+        ImpostaDisponibilitaOneDrive(False)
+    End Sub
+
+    ' "Conserva sempre in questo dispositivo" e "Libera spazio" di OneDrive per gli elementi scelti: vanno avanti nel centro di controllo.
+    Private Sub ImpostaDisponibilitaOneDrive(conserva As Boolean)
+        Try
+            Dim elementi As List(Of String) = lista.ottieniElementi()
+            If elementi Is Nothing OrElse elementi.Count = 0 Then Return
+            Dim scelti As New List(Of String)(elementi.Where(Function(p) OneDriveLocale.InOneDrive(p)))
+            If scelti.Count = 0 Then Return
+            WGCentroDiControllo.GetInstance().AggiungiLavoroCloud(If(conserva, "Conserva sempre in questo dispositivo, OneDrive", "Libera spazio, OneDrive"),
+                Function(op As OperazioneCloud) As String
+                    Dim errori As Integer = 0
+                    For i As Integer = 0 To scelti.Count - 1
+                        op.ControllaPausa()
+                        op.Imposta(CInt(i * 100 / scelti.Count), System.IO.Path.GetFileName(scelti(i)))
+                        errori += OneDriveLocale.Imposta(scelti(i), conserva, Function() op.Annullata, Nothing)
+                    Next
+                    Return If(errori = 0, "", errori.ToString() & If(errori = 1, " elemento non si è potuto cambiare.", " elementi non si sono potuti cambiare."))
+                End Function,
+                If(conserva, "OneDrive scarica e conserva i file scelti su questo dispositivo.", "I file scelti sono ora solo online: lo spazio è stato liberato."), Nothing)
+        Catch ex As Exception
+            ScriviLogCompleto("ImpostaDisponibilitaOneDrive - Errore", ex)
+        End Try
+    End Sub
+
     Private Sub AggiornaOpzioniContestuali(percorso As String)
         Try
             If String.IsNullOrEmpty(percorso) Then Return
@@ -6840,6 +7201,7 @@ Public Class MenuFile
                 If lista.opzioneEsiste("Riassumi con ai") Then lista.rimuoviOpzione("Riassumi con ai")
                 If lista.opzioneEsiste("Riscrivi con ai") Then lista.rimuoviOpzione("Riscrivi con ai")
                 If lista.opzioneEsiste("Descrivi immagine con intelligenza artificiale") Then lista.rimuoviOpzione("Descrivi immagine con intelligenza artificiale")
+                If lista.opzioneEsiste("Riconosci il testo (OCR)") Then lista.rimuoviOpzione("Riconosci il testo (OCR)")
                 If lista.opzioneEsiste("Trascrivi audio") Then lista.rimuoviOpzione("Trascrivi audio")
                 If logic.IsWpdDirectory(percorso) Then
                     lista.sostituisciOpzione("Decomprimi", "Comprimi...", AddressOf AvviaCompressione)
@@ -6867,12 +7229,28 @@ Public Class MenuFile
                 If lista.opzioneEsiste("Riassumi con ai") Then lista.rimuoviOpzione("Riassumi con ai")
                 If lista.opzioneEsiste("Riscrivi con ai") Then lista.rimuoviOpzione("Riscrivi con ai")
                 If lista.opzioneEsiste("Descrivi immagine con intelligenza artificiale") Then lista.rimuoviOpzione("Descrivi immagine con intelligenza artificiale")
+                If lista.opzioneEsiste("Riconosci il testo (OCR)") Then lista.rimuoviOpzione("Riconosci il testo (OCR)")
                 If lista.opzioneEsiste("Trascrivi audio") Then lista.rimuoviOpzione("Trascrivi audio")
                 Return
             End If
             Dim isFileVal As Boolean = WGRete.EsisteFile(percorso)
-            If Not lista.opzioneEsiste("Aggiungi alla scrivania") Then lista.aggiungiOpzione("Aggiungi alla scrivania", AddressOf AggiungiSelezionatoAllaScrivania)
-            If Not lista.opzioneEsiste("Copia sulla scrivania") Then lista.aggiungiOpzione("Copia sulla scrivania", AddressOf CopiaSelezionatiSullaScrivania)
+            ' La scrivania c'è solo in modalità smart: in classica e in scuola le due voci non compaiono.
+            If WGModalita.Smart Then
+                If Not lista.opzioneEsiste("Aggiungi alla scrivania") Then lista.aggiungiOpzione("Aggiungi alla scrivania", AddressOf AggiungiSelezionatoAllaScrivania)
+                If Not lista.opzioneEsiste("Copia sulla scrivania") Then lista.aggiungiOpzione("Copia sulla scrivania", AddressOf CopiaSelezionatiSullaScrivania)
+            End If
+            ' dentro OneDrive: tenere i file sul computer o liberare lo spazio
+            If OneDriveLocale.InOneDrive(percorso) Then
+                If Not lista.opzioneEsiste("Conserva sempre in questo dispositivo") Then lista.aggiungiOpzione("Conserva sempre in questo dispositivo", AddressOf ConservaOneDrive)
+                If Not lista.opzioneEsiste("Libera spazio") Then lista.aggiungiOpzione("Libera spazio", AddressOf LiberaSpazioOneDrive)
+                If Not lista.opzioneEsiste("Condivisione") Then lista.aggiungiOpzione("Condivisione", AddressOf CondivisioneOneDrive)
+                If Not lista.opzioneEsiste("Stato della condivisione") Then lista.aggiungiOpzione("Stato della condivisione", AddressOf StatoCondivisioneOneDrive)
+            Else
+                If lista.opzioneEsiste("Stato della condivisione") Then lista.rimuoviOpzione("Stato della condivisione")
+                If lista.opzioneEsiste("Condivisione") Then lista.rimuoviOpzione("Condivisione")
+                If lista.opzioneEsiste("Conserva sempre in questo dispositivo") Then lista.rimuoviOpzione("Conserva sempre in questo dispositivo")
+                If lista.opzioneEsiste("Libera spazio") Then lista.rimuoviOpzione("Libera spazio")
+            End If
             Dim isEncrypted As Boolean = False
             Try
                 Dim attributes = System.IO.File.GetAttributes(percorso)
@@ -6939,6 +7317,13 @@ Public Class MenuFile
                         lista.rimuoviOpzione("Descrivi immagine con intelligenza artificiale")
                     End If
                 End If
+                If Global.WGOcr.CLSOcr.EImmagine(percorso) Then
+                    If Not lista.opzioneEsiste("Riconosci il testo (OCR)") Then
+                        lista.aggiungiOpzione("Riconosci il testo (OCR)", AddressOf RiconosciTestoImmagineSelezionata)
+                    End If
+                Else
+                    If lista.opzioneEsiste("Riconosci il testo (OCR)") Then lista.rimuoviOpzione("Riconosci il testo (OCR)")
+                End If
                 If EstensioniAudioTrascrivibili.Contains(estensione) Then
                     If Not lista.opzioneEsiste("Trascrivi audio") Then
                         lista.aggiungiOpzione("Trascrivi audio", AddressOf TrascriviAudioSelezionato)
@@ -6963,6 +7348,7 @@ Public Class MenuFile
                 If lista.opzioneEsiste("Riassumi con ai") Then lista.rimuoviOpzione("Riassumi con ai")
                 If lista.opzioneEsiste("Riscrivi con ai") Then lista.rimuoviOpzione("Riscrivi con ai")
                 If lista.opzioneEsiste("Descrivi immagine con intelligenza artificiale") Then lista.rimuoviOpzione("Descrivi immagine con intelligenza artificiale")
+                If lista.opzioneEsiste("Riconosci il testo (OCR)") Then lista.rimuoviOpzione("Riconosci il testo (OCR)")
                 If lista.opzioneEsiste("Trascrivi audio") Then lista.rimuoviOpzione("Trascrivi audio")
             End If
             If favoritesManager.IsPreferito(percorso) Then
@@ -7022,9 +7408,9 @@ Public Class MenuFile
                 msgRete.ShowDialog()
             End If
             If percorsiValidi.Count = 0 Then
-                If portatili > 0 AndAlso cripta Then
+                If portatili > 0 Then
                     Dim msg As New WGMessaggi()
-                    msg.Messaggio("Impossibile criptare file su dispositivi portatili.")
+                    msg.Messaggio(If(cripta, "Impossibile criptare file su dispositivi portatili.", "Impossibile decriptare file su dispositivi portatili."))
                     msg.ShowDialog()
                 End If
                 Return
@@ -7350,6 +7736,10 @@ Public Class MenuFile
                     If blocchi IsNot Nothing AndAlso blocchi.Count > 0 Then
                         Dim pagine As Integer = Global.WGStampante.WGStampante.ContaPagine(blocchi, contestoConteggio.NomeStampante, contestoConteggio.Impostazioni)
                         If pagine > 0 Then contestoConteggio.TotalePagine += pagine
+                    Else
+                        ' Come per PDF e immagini: un file senza contenuto stampabile non va contato né proposto per la stampa.
+                        contestoConteggio.ErroriConteggio.Add(Path.GetFileName(percorso) & ": il file non contiene testo da stampare")
+                        If contestoConteggio.ContestoStampaAssociato IsNot Nothing Then contestoConteggio.ContestoStampaAssociato.Percorsi.Remove(percorso)
                     End If
                 Catch exFile As Exception
                     ScriviLogCompleto($"MenuFile.EseguiConteggioPagineThread - Errore conteggio '{percorso}'", exFile)
@@ -7688,10 +8078,15 @@ Public Class MenuFile
             Try
                 For Each provider As WGAi.ProviderAi In {WGAi.ProviderAi.Gemini, WGAi.ProviderAi.Groq, WGAi.ProviderAi.Ovh, WGAi.ProviderAi.Horde}
                     If Not WGAi.ChiaveApiConfigurata(provider) Then Continue For
-                    Dim modelli As List(Of String) = Await WGAi.ElencaModelliAsync(provider)
-                    For Each modello As String In modelli
-                        voci.Add(WGAi.NomeProviderInChiaro(provider) & ": " & modello)
-                    Next
+                    Try
+                        Dim modelli As List(Of String) = Await WGAi.ElencaModelliAsync(provider)
+                        If modelli Is Nothing Then Continue For
+                        For Each modello As String In modelli
+                            voci.Add(WGAi.NomeProviderInChiaro(provider) & ": " & modello)
+                        Next
+                    Catch exProvider As Exception
+                        ScriviLogCompleto("MenuFile.ScegliModelloRiscrittura - Elenco modelli non disponibile per " & WGAi.NomeProviderInChiaro(provider), exProvider)
+                    End Try
                 Next
             Finally
                 If _processoModelliRiscrittura IsNot Nothing Then
@@ -7797,6 +8192,52 @@ Public Class MenuFile
             AvviaElaborazioneAiFile(percorsoFile, "Sto elaborando la descrizione dell'immagine, attendere", "Descrizione di " & Path.GetFileName(percorsoFile), True)
         Catch ex As Exception
             ScriviLogCompleto("MenuFile.DescriviImmagineSelezionataConAi - Errore", ex)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' Riconosce il testo dell'immagine selezionata con il sistema scelto nelle impostazioni (Riconoscimento caratteri). Se ci sono tabelle il
+    ''' testo diventa un documento Word accanto all'immagine, che si apre nell'editor; altrimenti si legge nel campo di testo.
+    ''' </summary>
+    Private Async Sub RiconosciTestoImmagineSelezionata()
+        Try
+            Dim elementiSelezionati As List(Of String) = lista.ottieniElementi()
+            If elementiSelezionati Is Nothing OrElse elementiSelezionati.Count = 0 Then Return
+            Dim percorsoFile As String = elementiSelezionati(0)
+            If String.IsNullOrEmpty(percorsoFile) OrElse Not WGRete.EsisteFile(percorsoFile) Then
+                Dim msgManca As New WGMessaggi()
+                msgManca.Messaggio("File non trovato.")
+                msgManca.ShowDialog()
+                Return
+            End If
+            Dim ocr As New Global.WGOcr.CLSOcr()
+            Dim risultato As Global.WGOcr.RisultatoOcr = Await WGProcessoInCorso.EseguiConFasiAsync(Global.WGOcr.TestiOcr.AttesaRiconosco,
+                Function(fase As Action(Of String)) ocr.RiconosciAsync(New List(Of String) From {percorsoFile}, fase))
+            If risultato Is Nothing OrElse risultato.ModelliInScaricamento Then Return
+            If risultato.Errore <> "" OrElse Not risultato.HaTesto Then
+                Dim msg As New WGMessaggi()
+                msg.Messaggio(If(risultato.Errore <> "", risultato.Errore, Global.WGOcr.TestiOcr.MsgNessunTestoImmagine))
+                msg.ShowDialog()
+                Return
+            End If
+            If risultato.HaTabelle Then
+                Dim base As String = Path.Combine(Path.GetDirectoryName(percorsoFile), Path.GetFileNameWithoutExtension(percorsoFile))
+                Dim documento As String = Await WGProcessoInCorso.EseguiAsync(Global.WGOcr.TestiOcr.AttesaDocumentoWord,
+                    Function() Task.Run(Function() Global.WGOcr.CLSOcr.SalvaComeDocumentoWord(risultato, base)))
+                If documento = "" Then
+                    ' Nella cartella dell'immagine non si può scrivere: il documento va nei Documenti.
+                    Dim alternativa As String = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), Path.GetFileNameWithoutExtension(percorsoFile))
+                    documento = Await WGProcessoInCorso.EseguiAsync(Global.WGOcr.TestiOcr.AttesaDocumentoWord,
+                        Function() Task.Run(Function() Global.WGOcr.CLSOcr.SalvaComeDocumentoWord(risultato, alternativa)))
+                End If
+                If documento <> "" Then
+                    ApriEditor(documento, False)
+                    Return
+                End If
+            End If
+            MostraTestoRisultatoFile(Global.WGOcr.TestiOcr.Componi(Global.WGOcr.TestiOcr.TitoloTestoDi, "nome", Path.GetFileName(percorsoFile)), risultato.Testo)
+        Catch ex As Exception
+            ScriviLogCompleto("MenuFile.RiconosciTestoImmagineSelezionata - Errore", ex)
         End Try
     End Sub
 
@@ -8009,8 +8450,20 @@ Public Class MenuFile
             End If
             If String.IsNullOrWhiteSpace(nome) Then Return
             If _fileMp3DaConvertire Is Nothing OrElse _fileMp3DaConvertire.Count = 0 Then Return
-            If Not nome.ToLowerInvariant().EndsWith(".mp3") Then nome &= ".mp3"
-            Dim destinazione As String = Path.Combine(_cartellaMp3, nome)
+            Dim nomeSicuro As String = NomeFileDigitatoSicuro(nome)
+            If nomeSicuro = "" Then
+                Dim msgNomeNonValido As New WGMessaggi()
+                msgNomeNonValido.Messaggio("Il nome del file mp3 non è valido.")
+                msgNomeNonValido.ShowDialog()
+                Return
+            End If
+            Dim nomeBaseMp3 As String = If(nomeSicuro.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase), nomeSicuro.Substring(0, nomeSicuro.Length - 4), nomeSicuro)
+            Dim destinazione As String = PercorsoLiberoNellaCartella(_cartellaMp3, nomeBaseMp3, ".mp3")
+            If Not String.Equals(Path.GetFileName(destinazione), nomeBaseMp3 & ".mp3", StringComparison.OrdinalIgnoreCase) Then
+                Dim msgEsiste As New WGMessaggi()
+                msgEsiste.Messaggio("Esiste già un file chiamato " & nomeBaseMp3 & ".mp3: la conversione verrà salvata come " & Path.GetFileName(destinazione) & ".")
+                msgEsiste.ShowDialog()
+            End If
             WGCentroDiControllo.GetInstance().AggiungiConversioneMp3DaFile(_fileMp3DaConvertire(0), destinazione)
         Catch ex As Exception
             ScriviLogCompleto("MenuFile.NomeMp3FileInserito - Errore", ex)
@@ -8052,9 +8505,15 @@ Public Class MenuFile
 
     Private Sub RiproduciCartellaCorrente()
         Try
-            Dim files = System.IO.Directory.GetFiles(currentDirectory, "*.*", System.IO.SearchOption.AllDirectories)
-            Dim mediaFiles = files.Where(Function(f) logic.estensioniAudioVideo.Contains(System.IO.Path.GetExtension(f).ToLower())).ToList()
-            If mediaFiles.Any() Then
+            If String.IsNullOrWhiteSpace(currentDirectory) OrElse logic.IsWpdPath(currentDirectory) OrElse Not WGRete.EsisteDirectory(currentDirectory, 8000) Then
+                Dim msgNonAccessibile As New WGMessaggi()
+                msgNonAccessibile.Messaggio("La cartella non è accessibile: non si possono cercare i file multimediali.")
+                msgNonAccessibile.ShowDialog()
+                Return
+            End If
+            Dim mediaFiles As New List(Of String)()
+            RaccogliFileMultimediali(currentDirectory, mediaFiles)
+            If mediaFiles.Count > 0 Then
                 ApriBrani(mediaFiles)
             Else
                 Dim msg As New WGMessaggi()
@@ -8066,6 +8525,33 @@ Public Class MenuFile
         End Try
     End Sub
 
+    ' Directory.GetFiles(AllDirectories) si fermava alla prima sottocartella non accessibile e non si trovava più nessun file.
+    ' Qui una cartella illeggibile (o un collegamento che potrebbe creare un ciclo) viene saltata e la ricerca prosegue.
+    Private Sub RaccogliFileMultimediali(cartella As String, risultato As List(Of String))
+        Try
+            For Each percorsoFile As String In System.IO.Directory.EnumerateFiles(cartella)
+                If IsMediaFile(percorsoFile) Then risultato.Add(percorsoFile)
+            Next
+        Catch ex As Exception
+            log.ScriviLog($"RaccogliFileMultimediali - Cartella non leggibile '{cartella}': {ex.Message}")
+        End Try
+
+        Dim sottocartelle As New List(Of String)()
+        Try
+            sottocartelle.AddRange(System.IO.Directory.EnumerateDirectories(cartella))
+        Catch ex As Exception
+            log.ScriviLog($"RaccogliFileMultimediali - Sottocartelle non leggibili in '{cartella}': {ex.Message}")
+        End Try
+        For Each sottocartella As String In sottocartelle
+            Try
+                If (System.IO.File.GetAttributes(sottocartella) And System.IO.FileAttributes.ReparsePoint) = System.IO.FileAttributes.ReparsePoint Then Continue For
+                RaccogliFileMultimediali(sottocartella, risultato)
+            Catch ex As Exception
+                log.ScriviLog($"RaccogliFileMultimediali - Errore su '{sottocartella}': {ex.Message}")
+            End Try
+        Next
+    End Sub
+
     Private Function IsMediaFile(path As String) As Boolean
         Try
             Return logic.estensioniAudioVideo.Contains(System.IO.Path.GetExtension(path).ToLower())
@@ -8075,6 +8561,4 @@ Public Class MenuFile
         End Try
     End Function
 
-    
-    
 End Class

@@ -3,6 +3,7 @@ Imports System.Media
 Imports System.Runtime.InteropServices
 Imports System.Text
 Imports System.Threading
+Imports System.Threading.Tasks
 Imports Microsoft.Win32.SafeHandles
 Imports wgcontrols
 
@@ -19,8 +20,8 @@ Imports wgcontrols
 ' energetico lo permettono. Se il computer si risveglia entro mezz'ora dall'orario, la sveglia suona
 ' lo stesso; più tardi, si salta.
 '
-' Quando suona, un suono a toni ripetuti gira finché non si sceglie "Spegni" o "Rimanda di dieci
-' minuti" (il suono si ferma comunque dopo cinque minuti).
+' Quando suona, gira il suono scelto (il tono, un brano, una radio preferita o le notizie di un giornale: vedi
+' SuoneriaSveglia.vb) finché non si sceglie "Spegni" o "Rimanda di dieci minuti" (si ferma comunque dopo cinque minuti).
 ' ============================================================================================
 
 Friend Class DatiSveglia
@@ -30,6 +31,7 @@ Friend Class DatiSveglia
     Public Giorni As Integer
     Public Attiva As Boolean = True
     Public Nome As String = ""
+    Public Suono As New SuonoSveglia()
     Public Prossima As DateTime = DateTime.MaxValue
 
     ''' <summary>La prossima volta che suona dopo l'istante dato.</summary>
@@ -66,6 +68,7 @@ Friend Class DatiSveglia
         Dim sb As New StringBuilder(Ora.ToString("hh\:mm"))
         If Nome <> "" Then sb.Append(", " & Nome)
         sb.Append(", " & DescriviGiorni())
+        sb.Append(", " & Suono.Descrizione())
         sb.Append(If(Attiva, ", attiva", ", disattivata"))
         Return sb.ToString()
     End Function
@@ -88,6 +91,7 @@ Friend NotInheritable Class WGSveglie
     Private Shared _timerWindows As IntPtr = IntPtr.Zero
     Private Shared _inCorso As Boolean
     Private Shared _suono As SoundPlayer
+    Private Shared _riproduttore As RiproduttoreSveglia
     Private Shared _fermaSuono As System.Threading.Timer
 
     <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, SetLastError:=True)>
@@ -165,6 +169,19 @@ Friend NotInheritable Class WGSveglie
         End Try
     End Sub
 
+    Public Shared Sub ImpostaSuono(id As String, suono As SuonoSveglia)
+        Try
+            SyncLock _blocco
+                For Each s As DatiSveglia In _sveglie
+                    If s.Id = id Then s.Suono = suono
+                Next
+            End SyncLock
+            Salva()
+        Catch ex As Exception
+            _log.ScriviLog("WGSveglie.ImpostaSuono: " & ex.Message)
+        End Try
+    End Sub
+
     Public Shared Sub ImpostaAttiva(id As String, attiva As Boolean)
         Try
             SyncLock _blocco
@@ -191,7 +208,8 @@ Friend NotInheritable Class WGSveglie
             Dim righe As New List(Of String)()
             SyncLock _blocco
                 For Each s As DatiSveglia In _sveglie
-                    righe.Add(s.Id & "|" & s.Ora.ToString("hh\:mm") & "|" & s.Giorni & "|" & If(s.Attiva, "1", "0") & "|" & Pulisci(s.Nome))
+                    ' Il suono è in base64: un percorso o un indirizzo possono contenere | e ~.
+                    righe.Add(s.Id & "|" & s.Ora.ToString("hh\:mm") & "|" & s.Giorni & "|" & If(s.Attiva, "1", "0") & "|" & Pulisci(s.Nome) & "|" & s.Suono.Codifica())
                 Next
             End SyncLock
             Dim config As New WGConfig()
@@ -220,6 +238,7 @@ Friend NotInheritable Class WGSveglie
                     s.Giorni = giorni
                     s.Attiva = p(3) = "1"
                     s.Nome = p(4)
+                    If p.Length >= 6 Then s.Suono = SuonoSveglia.Decodifica(p(5))
                     s.Prossima = If(s.Attiva, s.CalcolaProssima(DateTime.Now), DateTime.MaxValue)
                     _sveglie.Add(s)
                 Next
@@ -374,19 +393,85 @@ Friend NotInheritable Class WGSveglie
         End Using
     End Function
 
-    Private Shared Sub AvviaSuono()
+    ''' <summary>Cresce a ogni FermaSuono: un brano, una radio o delle notizie che arrivano dopo lo spegnimento non partono più.</summary>
+    Private Shared _generazione As Integer
+    Private Shared _notizieInLettura As Boolean
+
+    Private Shared Sub AvviaTono(ripeti As Boolean)
+        Try
+            If _suono IsNot Nothing Then
+                _suono.Stop()
+                _suono.Dispose()
+            End If
+            _suono = New SoundPlayer(New MemoryStream(CreaSuono()))
+            If ripeti Then _suono.PlayLooping() Else _suono.Play()
+        Catch ex As Exception
+            _log.ScriviLog("WGSveglie.AvviaTono: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Shared Sub AvviaSuono(s As DatiSveglia)
         Try
             FermaSuono()
-            _suono = New SoundPlayer(New MemoryStream(CreaSuono()))
-            _suono.PlayLooping()
+            Dim generazione As Integer = _generazione
             _fermaSuono = New System.Threading.Timer(Sub(o) SuInterfaccia(Sub() FermaSuono()), Nothing, 5 * 60 * 1000, Timeout.Infinite)
+            Dim suono As SuonoSveglia = If(s.Suono, New SuonoSveglia())
+            Select Case suono.Tipo
+                Case SuonoSveglia.Brano, SuonoSveglia.Radio
+                    Dim sorgente As String = suono.Valore
+                    Dim ripeti As Boolean = (suono.Tipo = SuonoSveglia.Brano)
+                    Task.Run(
+                        Sub()
+                            Dim r As New RiproduttoreSveglia()
+                            Dim partito As Boolean = r.Avvia(sorgente, ripeti)
+                            SuInterfaccia(
+                                Sub()
+                                    If generazione <> _generazione Then
+                                        r.Ferma()
+                                    ElseIf partito Then
+                                        _riproduttore = r
+                                    Else
+                                        r.Ferma()
+                                        AvviaTono(True)
+                                    End If
+                                End Sub)
+                        End Sub)
+                Case SuonoSveglia.Notizie
+                    AvviaTono(False)
+                    Dim url As String = suono.Valore
+                    Dim nome As String = suono.Nome
+                    Task.Run(
+                        Sub()
+                            Dim testo As String = SceltaSuonoSveglia.TestoNotizie(url, nome)
+                            Thread.Sleep(3000)
+                            SuInterfaccia(
+                                Sub()
+                                    If generazione <> _generazione Then Return
+                                    If testo = "" Then
+                                        AvviaTono(True)
+                                        Return
+                                    End If
+                                    Try
+                                        _notizieInLettura = True
+                                        sintesivocale.GetInstance().LeggiTesto(testo, False, "Normale")
+                                    Catch exVoce As Exception
+                                        _log.ScriviLog("WGSveglie.AvviaSuono notizie: " & exVoce.Message)
+                                        AvviaTono(True)
+                                    End Try
+                                End Sub)
+                        End Sub)
+                Case Else
+                    AvviaTono(True)
+            End Select
         Catch ex As Exception
             _log.ScriviLog("WGSveglie.AvviaSuono: " & ex.Message)
+            AvviaTono(True)
         End Try
     End Sub
 
     Private Shared Sub FermaSuono()
         Try
+            _generazione += 1
             If _fermaSuono IsNot Nothing Then
                 _fermaSuono.Dispose()
                 _fermaSuono = Nothing
@@ -395,6 +480,14 @@ Friend NotInheritable Class WGSveglie
                 _suono.Stop()
                 _suono.Dispose()
                 _suono = Nothing
+            End If
+            If _riproduttore IsNot Nothing Then
+                _riproduttore.Ferma()
+                _riproduttore = Nothing
+            End If
+            If _notizieInLettura Then
+                _notizieInLettura = False
+                sintesivocale.GetInstance().FermaVoce()
             End If
         Catch ex As Exception
             _log.ScriviLog("WGSveglie.FermaSuono: " & ex.Message)
@@ -411,7 +504,7 @@ Friend NotInheritable Class WGSveglie
                 Return
             End If
             _inCorso = True
-            AvviaSuono()
+            AvviaSuono(s)
             Dim menu As New WGMenu()
             menu.aggiungi("Spegni", Sub(a, b) menu.abbandona())
             menu.aggiungi("Rimanda di dieci minuti",
@@ -578,18 +671,28 @@ Friend Class MenuSveglia
         End Try
     End Sub
 
+    ''' <summary>Dopo i giorni si sceglie il suono; con Esc sulla scelta del suono la sveglia non si crea.</summary>
     Private Sub Crea(ora As TimeSpan, nome As String, giorni As Integer)
+        Try
+            SceltaSuonoSveglia.Mostra(Sub(suono As SuonoSveglia) CreaConSuono(ora, nome, giorni, suono))
+        Catch ex As Exception
+            _log.ScriviLog("MenuSveglia.Crea: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    Private Sub CreaConSuono(ora As TimeSpan, nome As String, giorni As Integer, suono As SuonoSveglia)
         Try
             Dim s As New DatiSveglia()
             s.Id = Guid.NewGuid().ToString("N").Substring(0, 8)
             s.Ora = ora
             s.Nome = nome
             s.Giorni = giorni
+            s.Suono = suono
             s.Attiva = True
             WGSveglie.Aggiungi(s)
             Messaggio("Sveglia impostata: " & s.Descrizione())
         Catch ex As Exception
-            _log.ScriviLog("MenuSveglia.Crea: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            _log.ScriviLog("MenuSveglia.CreaConSuono: " & ex.Message & Environment.NewLine & ex.StackTrace)
         End Try
     End Sub
 
@@ -619,6 +722,31 @@ Friend Class MenuSveglia
                         If elenco.Count = 0 Then lista.abbandona()
                     Catch ex As Exception
                         _log.ScriviLog("MenuSveglia.Elimina: " & ex.Message)
+                    End Try
+                End Sub)
+            lista.aggiungiOpzione("Cambia modalità di risveglio",
+                Sub(a, b)
+                    Try
+                        Dim id As String = lista.ottieniElemento()
+                        If String.IsNullOrEmpty(id) Then Return
+                        SceltaSuonoSveglia.Mostra(
+                            Sub(suono As SuonoSveglia)
+                                Try
+                                    WGSveglie.ImpostaSuono(id, suono)
+                                    For Each s As DatiSveglia In elenco
+                                        If s.Id = id Then
+                                            s.Suono = suono
+                                            lista.AggiornaTestoElemento(id, s.Descrizione())
+                                            Exit For
+                                        End If
+                                    Next
+                                    Messaggio("Modalità di risveglio modificata: " & suono.Descrizione() & ".")
+                                Catch exSuono As Exception
+                                    _log.ScriviLog("MenuSveglia.CambiaSuono scelto: " & exSuono.Message)
+                                End Try
+                            End Sub)
+                    Catch ex As Exception
+                        _log.ScriviLog("MenuSveglia.CambiaSuono: " & ex.Message)
                     End Try
                 End Sub)
             AddHandler lista.escPremuto, Sub() lista.abbandona()

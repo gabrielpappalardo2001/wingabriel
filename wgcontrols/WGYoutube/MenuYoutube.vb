@@ -20,47 +20,23 @@ Public Class YtdlpCapitoliProvider
         _client = client
     End Sub
 
-    Public Function GetCapitoli(url As String, includiSponsorBlock As Boolean) As (Capitoli As List(Of CapitoloInfo), Sponsor As List(Of SponsorSegmentoInfo)) Implements ICapitoliProvider.GetCapitoli
+    Public Function GetCapitoli(url As String) As List(Of CapitoloInfo) Implements ICapitoliProvider.GetCapitoli
         Dim capitoli As New List(Of CapitoloInfo)
-        Dim sponsor As New List(Of SponsorSegmentoInfo)
         Try
-            If _client Is Nothing Then Return (capitoli, sponsor)
-
-            Dim risultato = _client.GetCapitoli(url, includiSponsorBlock)
-
-            If risultato.Capitoli IsNot Nothing Then
-                For Each c In risultato.Capitoli
-                    Try
-                        Dim capitolo As New CapitoloInfo()
-                        capitolo.Title = c.Title
-                        capitolo.StartSeconds = c.StartSeconds
-                        capitolo.EndSeconds = c.EndSeconds
-                        capitoli.Add(capitolo)
-                    Catch exCapitolo As Exception
-                        _logger.ScriviLog($"ERRORE [YtdlpCapitoliProvider.GetCapitoli.LoopCapitoli]: {exCapitolo.Message}")
-                    End Try
-                Next
-            End If
-
-            If risultato.Sponsor IsNot Nothing Then
-                For Each s In risultato.Sponsor
-                    Try
-                        Dim segmento As New SponsorSegmentoInfo()
-                        segmento.Category = s.Category
-                        segmento.Title = s.Title
-                        segmento.StartSeconds = s.StartSeconds
-                        segmento.EndSeconds = s.EndSeconds
-                        sponsor.Add(segmento)
-                    Catch exSponsor As Exception
-                        _logger.ScriviLog($"ERRORE [YtdlpCapitoliProvider.GetCapitoli.LoopSponsor]: {exSponsor.Message}")
-                    End Try
-                Next
-            End If
-
-            Return (capitoli, sponsor)
+            If _client Is Nothing Then Return capitoli
+            Dim letti As List(Of YoutubeChapter) = _client.GetCapitoli(url)
+            If letti Is Nothing Then Return capitoli
+            For Each c In letti
+                Try
+                    capitoli.Add(New CapitoloInfo With {.Title = c.Title, .StartSeconds = c.StartSeconds, .EndSeconds = c.EndSeconds})
+                Catch exCapitolo As Exception
+                    _logger.ScriviLog($"ERRORE [YtdlpCapitoliProvider.GetCapitoli.LoopCapitoli]: {exCapitolo.Message}")
+                End Try
+            Next
+            Return capitoli
         Catch ex As Exception
             _logger.ScriviLog($"ERRORE [YtdlpCapitoliProvider.GetCapitoli]: {ex.ToString()}")
-            Return (capitoli, sponsor)
+            Return capitoli
         End Try
     End Function
 End Class
@@ -165,6 +141,87 @@ Public Class YoutubeInterazioniProvider
     End Function
 End Class
 
+''' <summary>
+''' I video consigliati per il player: con l'accesso a YouTube nel browser di WinGabriel sono quelli che YouTube mostra accanto
+''' al video, per l'account; senza accesso, o se la pagina non si legge, è il mix del video letto da yt-dlp senza account.
+''' </summary>
+Public Class YoutubeConsigliatiProvider
+    Implements IConsigliatiProvider
+
+    Private Const Massimo As Integer = 25
+    Private Const TestoSenzaId As String = "Di questo video non ho l'identificativo che serve a YouTube."
+    Private Const TestoErrore As String = "Impossibile leggere i video consigliati."
+
+    Private ReadOnly _client As YtdlpClient
+    Private ReadOnly _logger As New Logger()
+    Private _ultimoErrore As String = ""
+
+    Public Sub New(client As YtdlpClient)
+        _client = client
+    End Sub
+
+    Public ReadOnly Property UltimoErrore As String Implements IConsigliatiProvider.UltimoErrore
+        Get
+            Return _ultimoErrore
+        End Get
+    End Property
+
+    Private Shared Function IdVideo(url As String) As String
+        If String.IsNullOrWhiteSpace(url) Then Return ""
+        Dim m As Match = Regex.Match(url, "(?:[?&]v=|youtu\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{6,20})")
+        If m.Success Then Return m.Groups(1).Value
+        If Regex.IsMatch(url.Trim(), "^[A-Za-z0-9_-]{11}$") Then Return url.Trim()
+        Return ""
+    End Function
+
+    Public Function GetConsigliati(url As String) As List(Of VideoConsigliatoInfo) Implements IConsigliatiProvider.GetConsigliati
+        Try
+            _ultimoErrore = ""
+            Dim id As String = IdVideo(url)
+            If id = "" Then
+                _ultimoErrore = TestoSenzaId
+                Return Nothing
+            End If
+
+            Try
+                If WGPaginaNascosta.Disponibile AndAlso YoutubeOnline.HaAccessoAsync().GetAwaiter().GetResult() Then
+                    Dim online As List(Of YoutubeOnline.VideoOnline) = YoutubeOnline.ConsigliatiAsync(id, Massimo).GetAwaiter().GetResult()
+                    If online IsNot Nothing AndAlso online.Count > 0 Then
+                        Dim risultato As New List(Of VideoConsigliatoInfo)()
+                        For Each v As YoutubeOnline.VideoOnline In online
+                            If v.Mix OrElse String.IsNullOrWhiteSpace(v.Id) Then Continue For
+                            risultato.Add(New VideoConsigliatoInfo With {.Url = "https://www.youtube.com/watch?v=" & v.Id, .Titolo = v.Titolo, .Canale = v.Canale, .Durata = v.Durata})
+                        Next
+                        If risultato.Count > 0 Then Return risultato
+                    End If
+                End If
+            Catch exOnline As Exception
+                _logger.ScriviLog($"ERRORE [YoutubeConsigliatiProvider.GetConsigliati account]: {exOnline.Message}")
+            End Try
+
+            If _client Is Nothing Then
+                _ultimoErrore = TestoErrore
+                Return Nothing
+            End If
+            Dim mix As List(Of YoutubeSearchResult) = _client.GetMixDelVideo(id, Massimo + 1)
+            If mix Is Nothing Then
+                _ultimoErrore = TestoErrore
+                Return Nothing
+            End If
+            Dim elenco As New List(Of VideoConsigliatoInfo)()
+            For Each r As YoutubeSearchResult In mix
+                If r Is Nothing OrElse String.IsNullOrWhiteSpace(r.Id) OrElse r.Id = id Then Continue For
+                elenco.Add(New VideoConsigliatoInfo With {.Url = "https://www.youtube.com/watch?v=" & r.Id, .Titolo = r.Title, .Canale = r.ChannelName, .Durata = r.DurationText})
+            Next
+            Return elenco
+        Catch ex As Exception
+            _logger.ScriviLog($"ERRORE [YoutubeConsigliatiProvider.GetConsigliati]: {ex.ToString()}")
+            _ultimoErrore = TestoErrore
+            Return Nothing
+        End Try
+    End Function
+End Class
+
 Partial Public Class MenuYoutube
     Private ricercacampo As WGCampoTesto
     Private campoUrl As WGCampoTesto
@@ -200,18 +257,14 @@ Partial Public Class MenuYoutube
     Private risultatiCommentiCorrenti As List(Of YoutubeComment)
     Private risultatiPreferitiCorrenti As List(Of ElementoSalvato)
     Private elementoSelezionatoCorrente As YoutubeSearchResult
-    Private elementoContenutoSelezionato As YoutubeSearchResult
     Private _elementoDaAggiungereTemp As YoutubeSearchResult
     Private _dettagliElementoCorrente As YoutubeItemDetails
     Private processoincorso As WGProcessoInCorso
     Private logger As New Logger()
-    Private idRicerca As String
     Private queryRicerca As String
     Private _tipoRicercaCorrente As YoutubeItemType
     Private _risultatiRicercheCorrenti As List(Of ElementoCronologia)
     Private _ricercaDaCronologia As Boolean = False
-    Private _longTextStorage As New Dictionary(Of String, String)()
-    Private Const LONG_TEXT_PREFIX As String = "LT_"
     Private Const DIMENSIONE_PAGINA_RICERCA As Integer = 50
     Private Const SOGLIA_TESTO_LUNGO As Integer = 200
     Private Const SESSION_RICERCA As String = "ricerca"
@@ -258,7 +311,6 @@ Partial Public Class MenuYoutube
     Private _posizioneDopoCambioPagina As String = ""
 
     Private campoRicercaInterna As WGCampoTesto
-    Private campoRicercaIscrizioni As WGCampoTesto
     Private _iscrizioniCorrenti As List(Of IscrizioneCanale)
     Private _canaliConNuoviVideo As List(Of CanaleConNuoviVideo)
     Private _videoNuoviTutti As List(Of VideoNuovo)
@@ -380,26 +432,13 @@ Partial Public Class MenuYoutube
     Private Sub UI_MostraImpostazioni()
         Try
             Dim m As New WGMenu()
-            m.aggiungi("Player e riproduzione", AddressOf UI_MenuGruppoPlayer)
             m.aggiungi("Ricerca", AddressOf UI_MenuGruppoRicerca)
             m.aggiungi("Ordinamento e filtri", AddressOf UI_MenuGruppoOrdinamento)
             m.aggiungi("Iscrizioni e nuovi video", AddressOf UI_MenuGruppoIscrizioni)
+            m.aggiungi("Cronologia online o offline", AddressOf UI_MenuFonteCronologia)
             m.avvia("Impostazioni YouTube")
         Catch ex As Exception
             logger.ScriviLog($"ERRORE [MenuYoutube.UI_MostraImpostazioni]: {ex.ToString()}")
-        End Try
-    End Sub
-
-    Private Sub UI_MenuGruppoPlayer()
-        Try
-            Dim m As New WGMenu()
-            m.aggiungi("Player per i video di YouTube", AddressOf UI_MenuPlayerYoutube)
-            m.aggiungi("SponsorBlock", AddressOf UI_MenuSponsorBlockAbilitato)
-            m.aggiungi("Annuncio quando SponsorBlock salta uno sponsor", AddressOf UI_MenuSponsorBlockAnnuncio)
-            m.aggiungi("Lettura automatica dei titoli dei capitoli", AddressOf UI_MenuLetturaCapitoliAutomatica)
-            m.avvia("Player e riproduzione")
-        Catch ex As Exception
-            logger.ScriviLog($"ERRORE [MenuYoutube.UI_MenuGruppoPlayer]: {ex.ToString()}")
         End Try
     End Sub
 
@@ -510,58 +549,6 @@ Partial Public Class MenuYoutube
             End If
         Catch ex As Exception
             logger.ScriviLog($"ERRORE [MenuYoutube.UI_SalvaImpostazioneYoutubeConMessaggio]: {ex.ToString()}")
-        End Try
-    End Sub
-
-    Private Sub UI_MenuPlayerYoutube()
-        Try
-            Dim configManager As New WGConfig()
-            Dim m As New WGMenu()
-            m.aggiungi("Lettore interno MPV", Sub() UI_SalvaImpostazioneYoutubeConMessaggio(configManager, "playeryoutube", "mpv", "I video di YouTube verranno riprodotti con il lettore interno MPV."))
-            m.aggiungi("Lettore web WebView", Sub() UI_SalvaImpostazioneYoutubeConMessaggio(configManager, "playeryoutube", "browser", "I video di YouTube verranno riprodotti con il lettore web WebView. Capitoli e SponsorBlock non sono disponibili in questa modalità."))
-            m.posiziona(IndiceBinarioYoutube(configManager, "playeryoutube", "mpv", "mpv"))
-            m.avvia("Player per i video di YouTube", True)
-        Catch ex As Exception
-            logger.ScriviLog($"ERRORE [MenuYoutube.UI_MenuPlayerYoutube]: {ex.ToString()}")
-        End Try
-    End Sub
-
-    Private Sub UI_MenuSponsorBlockAbilitato()
-        Try
-            Dim configManager As New WGConfig()
-            Dim m As New WGMenu()
-            m.aggiungi("Attiva SponsorBlock", Sub() UI_SalvaImpostazioneYoutubeConMessaggio(configManager, "sponsorblock_abilitato", "true", "SponsorBlock attivato: gli sponsor verranno saltati automaticamente durante la riproduzione con il lettore interno MPV."))
-            m.aggiungi("Disattiva SponsorBlock", Sub() UI_SalvaImpostazioneYoutubeConMessaggio(configManager, "sponsorblock_abilitato", "false", "SponsorBlock disattivato."))
-            m.posiziona(IndiceBinarioYoutube(configManager, "sponsorblock_abilitato", "true", "false"))
-            m.avvia("SponsorBlock", True)
-        Catch ex As Exception
-            logger.ScriviLog($"ERRORE [MenuYoutube.UI_MenuSponsorBlockAbilitato]: {ex.ToString()}")
-        End Try
-    End Sub
-
-    Private Sub UI_MenuSponsorBlockAnnuncio()
-        Try
-            Dim configManager As New WGConfig()
-            Dim m As New WGMenu()
-            m.aggiungi("Annuncia quando viene saltato uno sponsor", Sub() UI_SalvaImpostazioneYoutubeConMessaggio(configManager, "sponsorblock_annuncio", "true", "Verrà annunciato ogni volta che SponsorBlock salta uno sponsor."))
-            m.aggiungi("Non annunciare", Sub() UI_SalvaImpostazioneYoutubeConMessaggio(configManager, "sponsorblock_annuncio", "false", "Lo sponsor verrà saltato senza annuncio."))
-            m.posiziona(IndiceBinarioYoutube(configManager, "sponsorblock_annuncio", "true", "false"))
-            m.avvia("Annuncio SponsorBlock", True)
-        Catch ex As Exception
-            logger.ScriviLog($"ERRORE [MenuYoutube.UI_MenuSponsorBlockAnnuncio]: {ex.ToString()}")
-        End Try
-    End Sub
-
-    Private Sub UI_MenuLetturaCapitoliAutomatica()
-        Try
-            Dim configManager As New WGConfig()
-            Dim m As New WGMenu()
-            m.aggiungi("Leggi automaticamente il titolo del capitolo", Sub() UI_SalvaImpostazioneYoutubeConMessaggio(configManager, "lettura_capitoli_automatica", "true", "Il titolo del capitolo verrà letto automaticamente quando la riproduzione lo raggiunge."))
-            m.aggiungi("Non leggere automaticamente", Sub() UI_SalvaImpostazioneYoutubeConMessaggio(configManager, "lettura_capitoli_automatica", "false", "I titoli dei capitoli non verranno più letti automaticamente."))
-            m.posiziona(IndiceBinarioYoutube(configManager, "lettura_capitoli_automatica", "true", "false"))
-            m.avvia("Lettura automatica dei capitoli", True)
-        Catch ex As Exception
-            logger.ScriviLog($"ERRORE [MenuYoutube.UI_MenuLetturaCapitoliAutomatica]: {ex.ToString()}")
         End Try
     End Sub
 
@@ -1657,10 +1644,6 @@ Partial Public Class MenuYoutube
         End Try
     End Sub
 
-    Private Sub ClickOrdinaCronologiaLegacy()
-        OpzioneOrdinaGenerica(_contextListaOrdinamento, risultatiPreferitiCorrenti, AddressOf AggiornaListaPreferiti)
-    End Sub
-
     Private Sub HandlerElementoCronologia()
         Try
             Dim ids = CType(_contextListaOrdinamento, WGMenuLista).ottieniElementi()
@@ -1775,15 +1758,6 @@ Partial Public Class MenuYoutube
             logger.ScriviLog($"ERRORE [MenuYoutube.PopolaElementiRicerche]: {ex.ToString()}")
         End Try
     End Sub
-
-    Private Function GetTipoRicercaBreve(tipo As YoutubeItemType) As String
-        Select Case tipo
-            Case YoutubeItemType.Video : Return "Video"
-            Case YoutubeItemType.Channel : Return "Canali"
-            Case YoutubeItemType.Playlist : Return "Playlist"
-            Case Else : Return "Misti"
-        End Select
-    End Function
 
     Private Function TrovaRicercaCorrentePerTesto(testo As String) As ElementoCronologia
         If _risultatiRicercheCorrenti Is Nothing OrElse String.IsNullOrEmpty(testo) Then Return Nothing
@@ -2123,6 +2097,16 @@ Partial Public Class MenuYoutube
                 lista.aggiungiOpzione("Cambia tipo di ricerca", AddressOf OpzioneCambiaTipoRicerca)
             End If
             lista.aggiungiOpzione("Copia URL", AddressOf OpzioneCopiaUrlRisultato)
+            lista.aggiungiOpzione(TestoInvia, Sub(s, e)
+                                                  Try
+                                                      Dim scelti As List(Of String) = elencorisultati.ottieniElementi()
+                                                      If scelti Is Nothing OrElse scelti.Count = 0 Then Return
+                                                      Dim item As YoutubeSearchResult = TrovaRisultatoPerId(scelti(0), risultatiRicercaCorrente)
+                                                      If item IsNot Nothing Then InviaVideo(item.Title, item.Url)
+                                                  Catch exInvia As Exception
+                                                      logger.ScriviLog($"ERRORE [MenuYoutube.Invia risultato]: {exInvia.ToString()}")
+                                                  End Try
+                                              End Sub)
             If RiassuntoVideoDisponibile() Then lista.aggiungiOpzione("Riassumi con l'intelligenza artificiale", AddressOf OpzioneRiassumiVideoRisultati)
             lista.aggiungiOpzione("Visualizza Commenti", AddressOf OpzioneVisualizzaCommentiRisultato)
             lista.aggiungiOpzione("Vai al Canale", AddressOf OpzioneVaiAlCanaleRisultato)
@@ -2172,10 +2156,6 @@ Partial Public Class MenuYoutube
         Catch ex As Exception
             logger.ScriviLog($"ERRORE [MenuYoutube.HandlerFineListaRisultati]: {ex.ToString()}")
         End Try
-    End Sub
-
-    Private Sub ClickOrdinaRisultati()
-        OpzioneOrdinaGenerica(CType(elencorisultati, Object), risultatiRicercaCorrente, AddressOf AggiornaListaRisultati)
     End Sub
 
     ''' <summary>HandlerDinamicoPreferitiRisultati con la firma esatta dell'evento: così AddHandler e RemoveHandler agganciano e staccano lo stesso gestore.</summary>
@@ -2639,7 +2619,8 @@ Partial Public Class MenuYoutube
         End Try
     End Sub
 
-    Private Sub PreparaPrelievo(item As YoutubeSearchResult)
+    ' Con massimo maggiore di zero si scaricano solo i primi video della playlist; con -1 è un mix da scaricare per intero.
+    Private Sub PreparaPrelievo(item As YoutubeSearchResult, Optional massimo As Integer = 0)
         Try
             If item Is Nothing Then Return
             Dim indirizzo As String = item.Url
@@ -2658,25 +2639,25 @@ Partial Public Class MenuYoutube
             Dim menu As New WGMenu()
             menu.aggiungi("Video, in mp4", Sub()
                                                menu.chiudi()
-                                               ScegliCartellaPrelievo(indirizzo, titolo, False, intero)
+                                               ScegliCartellaPrelievo(indirizzo, titolo, False, intero, massimo)
                                            End Sub)
             menu.aggiungi("Solo audio, in mp3", Sub()
                                                     menu.chiudi()
-                                                    ScegliCartellaPrelievo(indirizzo, titolo, True, intero)
+                                                    ScegliCartellaPrelievo(indirizzo, titolo, True, intero, massimo)
                                                 End Sub)
-            menu.avvia("Scarica " & If(item.ItemType = YoutubeItemType.Channel, "tutti i video del canale ", If(item.ItemType = YoutubeItemType.Playlist, "la playlist ", "il video ")) & titolo, True)
+            menu.avvia(If(massimo < 0, "Scarica", "Scarica " & If(massimo > 0, "i primi " & massimo.ToString() & " video della playlist ", If(massimo < 0, "tutto il mix ", If(item.ItemType = YoutubeItemType.Channel, "tutti i video del canale ", If(item.ItemType = YoutubeItemType.Playlist, "la playlist ", "il video ")))) & titolo), True)
         Catch ex As Exception
             logger.ScriviLog($"ERRORE [MenuYoutube.PreparaPrelievo]: {ex.ToString()}")
         End Try
     End Sub
 
-    Private Sub ScegliCartellaPrelievo(indirizzo As String, titolo As String, soloAudio As Boolean, intero As Boolean)
+    Private Sub ScegliCartellaPrelievo(indirizzo As String, titolo As String, soloAudio As Boolean, intero As Boolean, Optional massimo As Integer = 0)
         Try
             _selettoreCartellaPrelievo = New SelettoreCartellaMusica()
             _selettoreCartellaPrelievo.Scegli(Sub(cartella As String)
                                                   EseguiSuThreadUI(Sub()
                                                                        Try
-                                                                           WGCentroDiControllo.GetInstance().AggiungiDownloadYoutube(indirizzo, titolo, cartella, soloAudio, intero)
+                                                                           WGCentroDiControllo.GetInstance().AggiungiDownloadYoutube(indirizzo, titolo, cartella, soloAudio, intero, massimo)
                                                                            Dim msg As New WGMessaggi()
                                                                            msg.Messaggio("Prelievo avviato: " & titolo & ". Lo trovi nel centro di controllo, dove puoi vedere l'avanzamento e annullarlo. I file andranno in " & cartella & ".")
                                                                            msg.ShowDialog()
@@ -3620,6 +3601,10 @@ Partial Public Class MenuYoutube
             lista.aggiungiOpzione("Visualizza Commenti", AddressOf OpzioneVisualizzaCommentiContenuti)
             lista.aggiungiOpzione("Vai al Canale", AddressOf OpzioneVaiAlCanaleContenuti)
             lista.aggiungiOpzione("Copia URL", AddressOf OpzioneCopiaUrlContenuti)
+            lista.aggiungiOpzione(TestoInvia, Sub(s, e)
+                                                  Dim item = OttieniItemSelezionatoContenuti()
+                                                  If item IsNot Nothing Then InviaVideo(item.Title, item.Url)
+                                              End Sub)
             If RiassuntoVideoDisponibile() Then lista.aggiungiOpzione("Riassumi con l'intelligenza artificiale", AddressOf OpzioneRiassumiVideoContenuti)
             lista.aggiungiOpzione("Aggiungi ai preferiti", AddressOf OpzioneAggiungiPreferitoContenuti)
             lista.aggiungiOpzione("Ordinamento", AddressOf OpzioneOrdinamentoContenuti)
@@ -3776,10 +3761,6 @@ Partial Public Class MenuYoutube
         End Try
     End Sub
 
-    Private Sub ClickOrdinaContenuti()
-        OpzioneOrdinaGenerica(CType(elencoContenuti, Object), risultatiContenutiCorrenti, AddressOf AggiornaListaRisultati)
-    End Sub
-
     ''' <summary>HandlerDinamicoPreferitiContenuti con la firma esatta dell'evento: così AddHandler e RemoveHandler agganciano e staccano lo stesso gestore.</summary>
     Private Sub HandlerDinamicoPreferitiContenuti(idEvento As String)
         HandlerDinamicoPreferitiContenuti()
@@ -3881,6 +3862,17 @@ Partial Public Class MenuYoutube
     Private Sub UI_LaunchPlayer()
         Try
             Dim indirizzi As List(Of String) = TryCast(_contextDatiOrdinamento, List(Of String))
+            Dim daAssistente As Boolean = _ascoltoVocaleInSottofondo
+            _ascoltoVocaleInSottofondo = False
+
+            ' I video chiesti all'assistente vanno al centro di controllo, che li riproduce con il lettore di YouTube.
+            If daAssistente AndAlso indirizzi IsNot Nothing AndAlso indirizzi.Count > 0 Then
+                ChiudiProcessoInCorso()
+                Dim copiaVocale As New List(Of String)(indirizzi)
+                WGCentroDiControllo.GetInstance().RiproduciFileAudio(copiaVocale)
+                Return
+            End If
+
             If indirizzi Is Nothing OrElse indirizzi.Count = 0 OrElse WGModalitaAscolto.Corrente() = WGModalitaAscolto.Lettore Then
                 ApriLettoreYoutube()
                 Return
@@ -3907,6 +3899,7 @@ Partial Public Class MenuYoutube
             _playerForm = New WGPlayerFormInt()
             _playerForm.ImpostaProviderCapitoli(New YtdlpCapitoliProvider(searcher))
             _playerForm.ImpostaProviderInterazioni(New YoutubeInterazioniProvider(searcher))
+            _playerForm.ImpostaProviderConsigliati(New YoutubeConsigliatiProvider(searcher))
 
             If _contextDatiOrdinamento IsNot Nothing Then
                 Dim urls = CType(_contextDatiOrdinamento, List(Of String))
@@ -5514,6 +5507,10 @@ Partial Public Class MenuYoutube
             elencoVideoNuovi.aggiungiOpzione("Informazioni", AddressOf OpzioneInformazioniVideoNuovo)
             elencoVideoNuovi.aggiungiOpzione("Vai al canale", AddressOf OpzioneVaiAlCanaleVideoNuovo)
             elencoVideoNuovi.aggiungiOpzione("Copia URL", AddressOf OpzioneCopiaUrlVideoNuovo)
+            elencoVideoNuovi.aggiungiOpzione(TestoInvia, Sub(s, e)
+                                                             Dim video = TrovaVideoNuovoSelezionato()
+                                                             If video IsNot Nothing Then InviaVideo(video.Titolo, video.Url)
+                                                         End Sub)
             If RiassuntoVideoDisponibile() Then elencoVideoNuovi.aggiungiOpzione("Riassumi con l'intelligenza artificiale", AddressOf OpzioneRiassumiVideoNuovi)
             elencoVideoNuovi.aggiungiOpzione("Aggiungi ai preferiti", AddressOf OpzioneAggiungiPreferitoVideoNuovo)
 
@@ -6013,6 +6010,7 @@ Partial Public Class MenuYoutube
     Private _titoloComandoVocale As String = ""
     Private _videiComandoVocale As List(Of YoutubeSearchResult)
     Private _erroreComandoVocale As Boolean = False
+    Private _ascoltoVocaleInSottofondo As Boolean = False
 
     Public Sub RiproduciVideoPerTitolo(titolo As String)
         Try
@@ -6028,6 +6026,7 @@ Partial Public Class MenuYoutube
             _titoloComandoVocale = titolo.Trim()
             _videiComandoVocale = Nothing
             _erroreComandoVocale = False
+            _ascoltoVocaleInSottofondo = True
 
             ChiudiProcessoInCorso()
             processoincorso = New WGProcessoInCorso()
@@ -6035,6 +6034,7 @@ Partial Public Class MenuYoutube
             AvviaThread(AddressOf LavoroRicercaVideoVocale)
         Catch ex As Exception
             logger.ScriviLog($"ERRORE [MenuYoutube.RiproduciVideoPerTitolo]: {ex.ToString()}")
+            _ascoltoVocaleInSottofondo = False
             ChiudiProcessoInCorso()
         End Try
     End Sub
@@ -6061,6 +6061,7 @@ Partial Public Class MenuYoutube
 
             Dim videi As List(Of YoutubeSearchResult) = _videiComandoVocale
             If videi Is Nothing OrElse videi.Count = 0 Then
+                _ascoltoVocaleInSottofondo = False
                 Dim avviso As New WGMessaggi()
                 If _erroreComandoVocale Then
                     avviso.Messaggio("Si è verificato un errore durante la ricerca del video.")

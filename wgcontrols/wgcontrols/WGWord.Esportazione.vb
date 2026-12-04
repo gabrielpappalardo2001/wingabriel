@@ -20,17 +20,6 @@ Imports UglyToad.PdfPig
 
 ' Esportazione dei documenti in vari formati tra cui HTML, testo, RTF, EPUB, Markdown e PDF, oltre all'importazione da PDF.
 Partial Public Class WGWord
-    Public Sub SalvaCopia(percorso As String)
-        Try
-            If String.IsNullOrWhiteSpace(percorso) Then Return
-            Dim t As New Thread(AddressOf SaveDocxInternal)
-            t.IsBackground = True
-            t.Start(percorso)
-            MostraMessaggioStato("Copia salvata in " & percorso)
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-        End Try
-    End Sub
 
     Public Sub EsportaHtml(percorso As String)
         Try
@@ -155,65 +144,6 @@ Partial Public Class WGWord
         End Try
     End Sub
 
-    Public Sub ImportaTesto(percorso As String)
-        Try
-            If SolaLettura Then Return
-            If Not File.Exists(percorso) Then
-                MostraMessaggioStato("File non trovato")
-                Return
-            End If
-            Dim righe() As String = File.ReadAllLines(percorso, Encoding.UTF8)
-            SaveUndoState()
-            SyncLock _elementsLock
-                For Each riga In righe
-                    Dim p As New DocParagraph()
-                    Dim r As New DocRun()
-                    r.Text = riga
-                    p.Runs.Add(r)
-                    _elements.Insert(_caretIndex + 1, p)
-                    _caretIndex += 1
-                Next
-                _caretCharIndex = 0
-            End SyncLock
-            _isModified = True
-            TriggerLayout()
-            ScrollToCaret()
-            InvalidateRect(Me.Handle, IntPtr.Zero, False)
-            UpdateCaretAndNotify(False)
-            MostraMessaggioStato("Importate " & righe.Length & " righe da " & Path.GetFileName(percorso))
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Public Sub UnisciDocumento(percorso As String)
-        Try
-            If SolaLettura Then Return
-            If Not File.Exists(percorso) Then
-                MostraMessaggioStato("File non trovato")
-                Return
-            End If
-            Dim elementiCaricati = WGWordUtils.CaricaDocumento(percorso, Function() False)
-            If elementiCaricati Is Nothing OrElse elementiCaricati.Count = 0 Then
-                MostraMessaggioStato("Documento vuoto o non leggibile")
-                Return
-            End If
-            SaveUndoState()
-            SyncLock _elementsLock
-                For Each el In elementiCaricati
-                    _elements.Add(el)
-                Next
-            End SyncLock
-            _isModified = True
-            TriggerLayout()
-            InvalidateRect(Me.Handle, IntPtr.Zero, False)
-            UpdateCaretAndNotify(False)
-            MostraMessaggioStato("Documento " & Path.GetFileName(percorso) & " unito al corrente")
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
     Public Sub SalvaSubito()
         Try
             If Me.IsDisposed OrElse Me.Disposing Then Return
@@ -234,97 +164,6 @@ Partial Public Class WGWord
             logger.ScriviLog(ex.Message)
         End Try
     End Sub
-
-    Public Sub AttivaModalitaConcentrazione()
-        Try
-            If _modalitaConcentrazione Then
-                MostraMessaggioStato("Modalità concentrazione già attiva")
-                Return
-            End If
-            _modalitaConcentrazione = True
-            _correttoreOrigConcentrazione = config.LeggiValore("abilita_correttore")
-            _ecoOrigConcentrazione = config.LeggiValore("echo_digitazione")
-            config.AggiungiValore("abilita_correttore", "0")
-            config.AggiungiValore("echo_digitazione", "0")
-            MostraMessaggioStato("Modalità concentrazione attiva")
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Public Sub DisattivaModalitaConcentrazione()
-        Try
-            If Not _modalitaConcentrazione Then
-                MostraMessaggioStato("Modalità concentrazione non attiva")
-                Return
-            End If
-            _modalitaConcentrazione = False
-            If String.IsNullOrEmpty(_correttoreOrigConcentrazione) Then _correttoreOrigConcentrazione = "1"
-            If String.IsNullOrEmpty(_ecoOrigConcentrazione) Then _ecoOrigConcentrazione = "3"
-            config.AggiungiValore("abilita_correttore", _correttoreOrigConcentrazione)
-            config.AggiungiValore("echo_digitazione", _ecoOrigConcentrazione)
-            MostraMessaggioStato("Modalità concentrazione disattivata")
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Public Sub InfoDocumento()
-        Try
-            Dim parole As Integer = 0
-            Dim caratteri As Integer = 0
-            Dim paragrafi As Integer = 0
-            Dim tabelle As Integer = 0
-            Dim immagini As Integer = 0
-            Dim link As Integer = 0
-            Dim segnalibri As Integer = 0
-            Dim titoli As Integer = 0
-            Dim noteAPie As Integer = 0
-            Dim noteFine As Integer = 0
-            SyncLock _elementsLock
-                If _elements IsNot Nothing Then
-                    For Each el In _elements
-                        If TypeOf el Is DocParagraph Then
-                            Dim p As DocParagraph = DirectCast(el, DocParagraph)
-                            paragrafi += 1
-                            Dim testo2 As String = p.GetText()
-                            caratteri += testo2.Length
-                            parole += testo2.Split(New Char() {" "c, vbCr, vbLf, vbTab}, StringSplitOptions.RemoveEmptyEntries).Length
-                            If p.Runs IsNot Nothing Then
-                            For Each r In p.Runs
-                                If r Is Nothing Then Continue For
-                                If r.IsImage Then immagini += 1
-                                If Not String.IsNullOrEmpty(r.LinkUrl) Then link += 1
-                            Next
-                            End If
-                            If Not String.IsNullOrEmpty(p.BookmarkId) Then
-                                If p.BookmarkId.StartsWith("BKMK_") Then segnalibri += 1
-                                If p.BookmarkId.StartsWith("NOTA_PIE_") Then noteAPie += 1
-                                If p.BookmarkId.StartsWith("NOTA_FINE_") Then noteFine += 1
-                                If _stiliTitolo.ContainsKey(p.BookmarkId) Then titoli += 1
-                            End If
-                        ElseIf TypeOf el Is DocTable Then
-                            tabelle += 1
-                        End If
-                    Next
-                End If
-            End SyncLock
-            Dim sb As New StringBuilder()
-            sb.AppendLine("Titolo: " & _docTitle)
-            sb.AppendLine("Modificato: " & If(_isModified, "sì", "no"))
-            sb.AppendLine(parole & " parole, " & caratteri & " caratteri")
-            sb.AppendLine(paragrafi & " paragrafi, " & tabelle & " tabelle")
-            sb.AppendLine(immagini & " immagini, " & link & " link")
-            sb.AppendLine(titoli & " titoli, " & segnalibri & " segnalibri")
-            sb.AppendLine(noteAPie & " note a piè di pagina, " & noteFine & " note di chiusura")
-            Dim testo As String = sb.ToString()
-            lettura.LeggiTesto(testo)
-            MostraMessaggioStato(testo.Replace(vbCrLf, ". "))
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
 
     Public Sub ImportaPdf(percorso As String)
         Try
@@ -757,23 +596,6 @@ Partial Public Class WGWord
         End Try
     End Function
 
-    Private Function RilevaListItem(testo As String, ByRef testoSenzaMarker As String) As Boolean
-        Try
-            testoSenzaMarker = testo
-            If String.IsNullOrWhiteSpace(testo) Then Return False
-            Dim regexLista As New System.Text.RegularExpressions.Regex("^([\u2022\u2023\u25E6\u25CB\u25CF\u2043\u2010-\u2015•·‣⁃‒–—\-\*]|\d{1,2}[\.\)]|[a-zA-Z][\.\)])\s+")
-            Dim m = regexLista.Match(testo)
-            If m.Success Then
-                testoSenzaMarker = testo.Substring(m.Length)
-                Return True
-            End If
-            Return False
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-            Return False
-        End Try
-    End Function
-
     Private Function ColoreLetteraInNome(letter As UglyToad.PdfPig.Content.Letter) As String
         Try
             If letter Is Nothing OrElse letter.Color Is Nothing Then Return ""
@@ -850,8 +672,6 @@ Partial Public Class WGWord
             Return False
         End Try
     End Function
-
-
 
     Private _bitmapMisura As New System.Drawing.Bitmap(1, 1)
     Private _graficaMisura As System.Drawing.Graphics = Nothing
@@ -1138,7 +958,6 @@ Partial Public Class WGWord
             Return startY - 14
         End Try
     End Function
-
 
     Private Function DisegnaTabellaPdf(builder As UglyToad.PdfPig.Writer.PdfDocumentBuilder,
                                     ByRef page As UglyToad.PdfPig.Writer.PdfPageBuilder,

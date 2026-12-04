@@ -484,7 +484,7 @@ final class Burraco
         try {
             $n = $st['n'];
             $mazzo = range(0, 107);
-            shuffle($mazzo);
+            $mazzo = (new \Random\Randomizer())->shuffleArray($mazzo);
             $mani = [];
             for ($i = 0; $i < $n; $i++) {
                 $mani[] = self::ordina(array_splice($mazzo, 0, 11));

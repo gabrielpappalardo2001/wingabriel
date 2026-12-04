@@ -19,7 +19,6 @@ Friend Module TestiPlugin
     Friend Const PermessoRifiutato As String = "Il plugin «{nome}» non potrà {cosa}."
     Friend Const DomandaRevocaPermesso As String = "Vuoi revocare al plugin «{nome}» il permesso di {cosa}?"
     Friend Const PermessoRevocato As String = "Il plugin «{nome}» non può più {cosa}."
-    Friend Const PermessoNonConcesso As String = "Il permesso per {cosa} non è stato concesso. Il plugin «{nome}» lo chiederà quando gli servirà."
     Friend Const NessunPermessoPossibile As String = "Il plugin «{nome}» non ha alcun permesso concesso."
     Friend Const RevocaElenco As String = "L'elenco dei plugin bloccati è stato aggiornato e il plugin «{nome}» è stato disattivato perché bloccato."
     Friend Const TitoloPassword As String = "Password per il plugin «{nome}»"

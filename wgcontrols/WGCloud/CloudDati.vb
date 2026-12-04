@@ -90,7 +90,8 @@ Friend NotInheritable Class WGCloudDati
 
     Private Class ContestoDati
         Public Property Radice As String = ""
-        Public Property Client As FilenClient
+        Public Property Client As IClientCloud
+        Public Property IdServizio As String = ""
         Public Property Elenco As List(Of FilenClient.FilenFile)
         Public Property Stato As Dictionary(Of String, Long())
         Public Property Inviati As Integer = 0
@@ -275,12 +276,6 @@ Friend NotInheritable Class WGCloudDati
         End Try
     End Sub
 
-    Friend Shared ReadOnly Property NomeCartellaPrincipale As String
-        Get
-            Return NomePrincipale
-        End Get
-    End Property
-
     Friend Shared Function DescriviNomeCartella(nome As String) As String
         If String.Equals(nome, NomePrincipale, StringComparison.Ordinal) Then Return "File nella cartella principale dei dati"
         Return If(nome, "")
@@ -352,8 +347,12 @@ Friend NotInheritable Class WGCloudDati
         End Try
     End Sub
 
-    Private Shared Function PercorsoStato() As String
-        Return Path.Combine(CartellaLavoro(), "stato-dati.json")
+    Private Shared Function PercorsoStato(idServizio As String) As String
+        If String.IsNullOrEmpty(idServizio) OrElse idServizio = ServizioCloud.IdFilen Then Return Path.Combine(CartellaLavoro(), "stato-dati.json")
+        Using sha As System.Security.Cryptography.SHA1 = System.Security.Cryptography.SHA1.Create()
+            Dim impronta As String = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(idServizio))).Replace("-", "").Substring(0, 12)
+            Return Path.Combine(CartellaLavoro(), "stato-dati-" & impronta & ".json")
+        End Using
     End Function
 
     Private Shared Function DaUnix(secondi As Long) As DateTime
@@ -509,10 +508,10 @@ Friend NotInheritable Class WGCloudDati
         Return remoti
     End Function
 
-    Private Shared Function CaricaStato() As Dictionary(Of String, Long())
+    Private Shared Function CaricaStato(idServizio As String) As Dictionary(Of String, Long())
         Dim stato As New Dictionary(Of String, Long())(StringComparer.OrdinalIgnoreCase)
         Try
-            Dim percorso As String = PercorsoStato()
+            Dim percorso As String = PercorsoStato(idServizio)
             If Not File.Exists(percorso) Then Return stato
             Dim radice As JObject = JObject.Parse(File.ReadAllText(percorso, Encoding.UTF8))
             Dim voci As JObject = TryCast(radice("file"), JObject)
@@ -529,7 +528,7 @@ Friend NotInheritable Class WGCloudDati
         Return stato
     End Function
 
-    Private Shared Sub SalvaStato(stato As Dictionary(Of String, Long()))
+    Private Shared Sub SalvaStato(stato As Dictionary(Of String, Long()), idServizio As String)
         Try
             Dim voci As New JObject()
             For Each coppia As KeyValuePair(Of String, Long()) In stato
@@ -540,7 +539,7 @@ Friend NotInheritable Class WGCloudDati
             Next
             Dim radice As New JObject()
             radice("file") = voci
-            Dim percorso As String = PercorsoStato()
+            Dim percorso As String = PercorsoStato(idServizio)
             Dim temporaneo As String = percorso & "." & Guid.NewGuid().ToString("N") & ".tmp"
             File.WriteAllText(temporaneo, radice.ToString(Newtonsoft.Json.Formatting.None), New UTF8Encoding(False))
             If File.Exists(percorso) Then
@@ -553,7 +552,7 @@ Friend NotInheritable Class WGCloudDati
         End Try
     End Sub
 
-    Friend Shared Sub SincronizzaDati(client As FilenClient, elenco As List(Of FilenClient.FilenFile), ct As CancellationToken, esito As WGSincronizzazioneCloud.EsitoSincronizzazione)
+    Friend Shared Sub SincronizzaDati(client As IClientCloud, idServizio As String, elenco As List(Of FilenClient.FilenFile), ct As CancellationToken, esito As WGSincronizzazioneCloud.EsitoSincronizzazione)
         Dim acquisito As Boolean = False
         Try
             If Not DatiAbilitati Then Return
@@ -571,8 +570,9 @@ Friend NotInheritable Class WGCloudDati
             Dim contesto As New ContestoDati()
             contesto.Radice = radice
             contesto.Client = client
+            contesto.IdServizio = idServizio
             contesto.Elenco = elenco
-            contesto.Stato = CaricaStato()
+            contesto.Stato = CaricaStato(idServizio)
 
             Dim chiavi As New SortedSet(Of String)(StringComparer.OrdinalIgnoreCase)
             For Each chiave As String In locali.Keys
@@ -613,7 +613,7 @@ Friend NotInheritable Class WGCloudDati
                 Next
             End Using
 
-            SalvaStato(contesto.Stato)
+            SalvaStato(contesto.Stato, idServizio)
 
             For Each uuid As String In daCestinare
                 Try
@@ -920,9 +920,9 @@ Friend NotInheritable Class WGCloudDati
                 Return False
             End If
 
-            Dim client As FilenClient = WGSincronizzazioneCloud.NuovoClient()
+            Dim client As IClientCloud = ClienteBackup()
             If client Is Nothing Then
-                messaggio = "Non è stato eseguito l'accesso a Filen."
+                messaggio = "Non c'è nessun servizio cloud collegato."
                 Return False
             End If
 
@@ -966,6 +966,11 @@ Friend NotInheritable Class WGCloudDati
                 End Try
             End If
         End Try
+    End Function
+
+    Private Shared Function ClienteBackup() As IClientCloud
+        Dim servizio As ServizioCloud = WGSincronizzazioneCloud.ServizioBackup()
+        Return If(servizio Is Nothing, Nothing, servizio.Client)
     End Function
 
     Private Shared Function DataDaNome(nome As String, ripiego As DateTime) As DateTime
@@ -1021,7 +1026,7 @@ Friend NotInheritable Class WGCloudDati
         Return risultato
     End Function
 
-    Private Shared Sub TieniSoloQuestoBackup(client As FilenClient, nome As String)
+    Private Shared Sub TieniSoloQuestoBackup(client As IClientCloud, nome As String)
         Dim elenco As List(Of FilenClient.FilenFile) = client.ElencaAsync(CancellationToken.None).GetAwaiter().GetResult()
         Dim conservato As FilenClient.FilenFile = FilenClient.PiuRecente(elenco, nome)
         If conservato Is Nothing Then Return
@@ -1041,9 +1046,9 @@ Friend NotInheritable Class WGCloudDati
     Friend Shared Function EliminaBackupDalCloud(nome As String, ByRef messaggio As String) As Boolean
         messaggio = ""
         Try
-            Dim client As FilenClient = WGSincronizzazioneCloud.NuovoClient()
+            Dim client As IClientCloud = ClienteBackup()
             If client Is Nothing Then
-                messaggio = "Non è stato eseguito l'accesso a Filen."
+                messaggio = "Non c'è nessun servizio cloud collegato."
                 Return False
             End If
             Dim elenco As List(Of FilenClient.FilenFile) = client.ElencaAsync(CancellationToken.None).GetAwaiter().GetResult()
@@ -1070,9 +1075,9 @@ Friend NotInheritable Class WGCloudDati
     Friend Shared Function ElencoBackupCloud(ByRef messaggio As String) As List(Of InfoBackupCloud)
         messaggio = ""
         Try
-            Dim client As FilenClient = WGSincronizzazioneCloud.NuovoClient()
+            Dim client As IClientCloud = ClienteBackup()
             If client Is Nothing Then
-                messaggio = "Non è stato eseguito l'accesso a Filen."
+                messaggio = "Non c'è nessun servizio cloud collegato."
                 Return New List(Of InfoBackupCloud)()
             End If
             Dim elenco As List(Of FilenClient.FilenFile) = client.ElencaAsync(CancellationToken.None).GetAwaiter().GetResult()
@@ -1089,9 +1094,9 @@ Friend NotInheritable Class WGCloudDati
         messaggio = ""
         Dim temporaneo As String = ""
         Try
-            Dim client As FilenClient = WGSincronizzazioneCloud.NuovoClient()
+            Dim client As IClientCloud = ClienteBackup()
             If client Is Nothing Then
-                messaggio = "Non è stato eseguito l'accesso a Filen."
+                messaggio = "Non c'è nessun servizio cloud collegato."
                 Return False
             End If
 
@@ -1205,9 +1210,9 @@ Friend NotInheritable Class WGCloudDati
                 testo.Append("Backup su questo computer: " & elencoLocale.Count.ToString(CultureInfo.InvariantCulture) & " copie, " & WGDb.WGBackup.DescriviDimensione(dimensioneBackup) & ". ")
             End If
 
-            If WGSincronizzazioneCloud.Collegato Then
+            If WGSincronizzazioneCloud.Pronto Then
                 Try
-                    Dim client As FilenClient = WGSincronizzazioneCloud.NuovoClient()
+                    Dim client As IClientCloud = ClienteBackup()
                     If client IsNot Nothing Then
                         Dim elenco As List(Of FilenClient.FilenFile) = client.ElencaAsync(CancellationToken.None).GetAwaiter().GetResult()
                         Dim dimensioneDati As Long = 0

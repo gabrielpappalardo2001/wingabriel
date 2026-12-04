@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# wgrilascia - i rilasci di WinGabriel e di WGLettore sul sito.
+# wgrilascia - i rilasci di WinGabriel, di WGLettore e di WinGabriel Scuola sul sito.
 #
 # Ogni rilascio è una cartella che non si tocca più: rilasci/<prodotto>/v/<versione>/ con dentro f/ (i file) e manifest.json
 # (percorso, dimensione, impronta SHA-256 di ogni file). Due puntatori firmati dicono quale rilascio scaricare:
@@ -30,7 +30,7 @@ import sys
 
 SITO = '/var/www/html/wingabriel.net'
 RIL = SITO + '/rilasci'
-PRODOTTI = ('wingabriel', 'wglettore')
+PRODOTTI = ('wingabriel', 'wglettore', 'wgscuola', 'wgyoutube', 'wgmail', 'wgbrowser', 'wggiochi', 'wgchat', 'wgradiotv', 'wgnelquotidiano', 'wgsalute', 'wgconnessioni', 'wgmediaplayer')
 CANALI = ('stable', 'beta')
 
 # Nella cartella del rilascio non entrano i file del server del vecchio sistema.

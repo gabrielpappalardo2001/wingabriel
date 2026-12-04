@@ -74,11 +74,18 @@ Partial Public Class WGCampo
         End Try
     End Function
 
+    Private _ultimoTestoIngresso As String = ""
+
     Public Sub AnnunciaTitoloETipo()
         Try
-            _tickUltimoAnnuncioIngresso = Environment.TickCount
             Dim nome As String = NomeDocumento
-            lettura.LeggiTesto(If(nome <> "", nome & ", ", "") & DescrizioneTipoCampo(), escludiPunteggiatura:=True)
+            Dim testo As String = If(nome <> "", nome & ", ", "") & DescrizioneTipoCampo()
+            ' Aprendo un documento Word il titolo arrivava da due strade quasi insieme (l'apertura e il ritorno visibile del campo):
+            ' lo stesso annuncio ripetuto a pochi istanti di distanza si dice una volta sola.
+            If testo = _ultimoTestoIngresso AndAlso Math.Abs(Environment.TickCount - _tickUltimoAnnuncioIngresso) < 1200 Then Return
+            _ultimoTestoIngresso = testo
+            _tickUltimoAnnuncioIngresso = Environment.TickCount
+            lettura.LeggiTesto(testo, escludiPunteggiatura:=True)
         Catch ex As Exception
             log.ScriviLog("WGCampo.AnnunciaTitoloETipo: " & ex.Message)
         End Try
@@ -210,19 +217,16 @@ Partial Public Class WGCampo
 
     Private config As New WGConfig()
     Private tastoGiaPremuto As Boolean = False
-    Private isRunning As Boolean = False
     Private isClosing As Boolean = False
     Private _titoloHeight As Integer = 60
     Private WithEvents autoSaveTimer As System.Windows.Forms.Timer
 
     Private campiForm As Campi
 
-    Private _threadMonitorVisibilita As Thread
     Private _monitorVisibilitaInEsecuzione As Boolean = True
 
     Private WithEvents _tastiera As WGTastiera
     Private ultimoChiusuraMenu As Integer = 0
-    Private _sopprimiLetturaTitolo As Boolean = False
     
     Private _shiftPremutoDaHook As Boolean = False
     Private _altPremutoDaHook As Boolean = False
@@ -262,6 +266,7 @@ Partial Public Class WGCampo
     Public Event chiusura As EventHandler
 
     Public Sub New()
+        WGDb.WGAccessoNucleo.Richiedi()
         Try
             Me.DoubleBuffered = True
             ' MonitorVisibilitaLoop non fa piu' nulla: creare un thread per ogni campo aperto
@@ -310,10 +315,29 @@ Partial Public Class WGCampo
         End Try
     End Sub
 
+Private Function TastieraDisponibile() As Boolean
+    Try
+        Dim contenitore As WGContenitore = WGContenitore.Istanza
+        If contenitore Is Nothing OrElse contenitore.IsDisposed OrElse Not contenitore.IsHandleCreated Then Return True
+        Dim schermata As Control = Me
+        While schermata.Parent IsNot Nothing AndAlso Not (TypeOf schermata.Parent Is WGContenitore)
+            schermata = schermata.Parent
+        End While
+        ' Non registrato nel contenitore (campo dentro un'altra schermata): nessun filtro.
+        If Not contenitore.GestisceControllo(schermata) Then Return True
+        ' Con un'altra schermata sopra (menu, centro notifiche, messaggio) i tasti vanno a lei, non al documento.
+        Return contenitore.PuoRicevereInput(schermata)
+    Catch ex As Exception
+        log.ScriviLog("TastieraDisponibile: " & ex.Message)
+        Return True
+    End Try
+End Function
+
 Private Sub _tastiera_KeyDown(ByRef tasto As Keys) Handles _tastiera.KeyDown
     Try
         If Me.IsDisposed OrElse Me.Disposing OrElse Not Me.IsHandleCreated OrElse Not Me.Visible Then Return
         If tasto.None = True Then Exit Sub
+        If Not TastieraDisponibile() Then Return
 
         Dim tastoBase As Keys = tasto And Keys.KeyCode
         Dim ctrlPremuto As Boolean = (tastoBase = Keys.LControlKey OrElse tastoBase = Keys.RControlKey)
@@ -376,6 +400,7 @@ Private Sub _tastiera_KeyDown(ByRef tasto As Keys) Handles _tastiera.KeyDown
             ElseIf tasto = Keys.Escape Then
                 tasto = Keys.None
                 If Math.Abs(CLng(Environment.TickCount) - CLng(ultimoChiusuraMenu)) < 300 Then Return
+                If WGContenitore.EscDaIgnorare Then Return
                 If Not My.Computer.Keyboard.CtrlKeyDown Then
                         Dim wordSolaLettura As Boolean = isWordMode AndAlso campoWord IsNot Nothing AndAlso Not campoWord.IsDisposed AndAlso campoWord.SolaLettura
                         Dim campoSolaLettura As Boolean = Not isWordMode AndAlso campo IsNot Nothing AndAlso Not campo.IsDisposed AndAlso campo.ReadOnly
@@ -562,6 +587,24 @@ End Sub
         End Try
     End Sub
 
+    Private Sub campoWord_RichiestaChiusuraCollaborazione(sender As Object, e As EventArgs) Handles campoWord.RichiestaChiusuraCollaborazione
+        Try
+            If Me.IsDisposed OrElse Me.Disposing OrElse isClosing OrElse Not Me.IsHandleCreated Then Return
+            Me.BeginInvoke(New MethodInvoker(Sub()
+                                                 Try
+                                                     If Me.IsDisposed OrElse isClosing Then Return
+                                                     SopprimiChiusuraAutomatica = False
+                                                     RaiseEvent chiusura(Me, Nothing)
+                                                     If Not SopprimiChiusuraAutomatica Then chiudi()
+                                                 Catch exChiudi As Exception
+                                                     log.ScriviLog("campoWord_RichiestaChiusuraCollaborazione (chiusura): " & exChiudi.Message)
+                                                 End Try
+                                             End Sub))
+        Catch ex As Exception
+            log.ScriviLog("campoWord_RichiestaChiusuraCollaborazione: " & ex.Message)
+        End Try
+    End Sub
+
     Private Sub campoWord_menudestroaperto(sender As Object, e As EventArgs) Handles campoWord.menudestroaperto
         Try
             If Me.IsDisposed OrElse Me.Disposing OrElse isClosing OrElse Not Me.IsHandleCreated Then Return
@@ -624,6 +667,7 @@ End Sub
             campoWord.Enabled = True
 
             If Not String.IsNullOrEmpty(pathWord) Then
+                campoWord.AnnuncioAperturaGiaDato = True
                 campoWord.LoadDocx(pathWord)
             ElseIf String.IsNullOrEmpty(_pathPdf) Then
                 campoWord.NuovoDocumento(titolo)
@@ -1824,36 +1868,6 @@ End Sub
         End Try
     End Sub
 
-    Public Sub ImportaDocx(titolocampo As String, percorso As String, Optional solalettura As Boolean = False)
-        Try
-            If String.IsNullOrWhiteSpace(percorso) OrElse Not File.Exists(percorso) Then
-                Dim m As New WGMessaggi()
-                m.messaggio("File non trovato: " & percorso)
-                m.ShowDialog()
-                Return
-            End If
-            Dim nomeFile As String = System.IO.Path.GetFileName(percorso)
-            titolo = If(String.IsNullOrWhiteSpace(titolocampo), nomeFile, titolocampo)
-            pathWord = percorso
-            isWordMode = True
-            _wordSolaLettura = solalettura
-
-            If campo IsNot Nothing Then
-                campo.IsWordMode = True
-            End If
-
-            If Me.Controls.Contains(campo) Then
-                Me.Controls.Remove(campo)
-            End If
-
-            If Me.IsHandleCreated Then
-                InizializzaCampoWord()
-            End If
-        Catch ex As Exception
-            log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}{ex.Message} {ex.StackTrace}")
-        End Try
-    End Sub
-
     Public Sub SalvaWord(percorso As String)
         Try
              If isWordMode AndAlso campoWord IsNot Nothing Then
@@ -2100,6 +2114,9 @@ End Sub
                 Catch exFine As Exception
                     log.ScriviLog("avvia (chiusura processo in corso): " & exFine.Message)
                 End Try
+                ' Il campo sta per tornare visibile e l'annuncio di ingresso rinviato lo troverebbe già detto, o non ancora detto
+                ' (il fuoco su Word può tardare): si segna subito che il titolo lo dice questa procedura.
+                _tickUltimoAnnuncioIngresso = Environment.TickCount
                 Me.Visible = True
                 Me.BringToFront()
                 If campoWord IsNot Nothing AndAlso Not campoWord.IsDisposed Then
@@ -2130,18 +2147,6 @@ End Sub
             opz.Testo = testoVoce
             opz.Azione = evento
             listaOpzioniEsterne.Add(opz)
-        Catch ex As Exception
-            log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}{ex.Message} {ex.StackTrace}")
-        End Try
-    End Sub
-
-    Public Sub aggiungiopzioneFormattazione(testoVoce As String, evento As EventHandler)
-        Try
-            If String.IsNullOrEmpty(testoVoce) OrElse evento Is Nothing Then Return
-            Dim opz As New Opzione
-            opz.Testo = testoVoce
-            opz.Azione = evento
-            listaOpzioniFormattazione.Add(opz)
         Catch ex As Exception
             log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}{ex.Message} {ex.StackTrace}")
         End Try
@@ -2187,6 +2192,10 @@ End Sub
             listaOpzioni.Clear()
             listaOpzioni.AddRange(listaOpzioniEsterne)
             If campoWord Is Nothing OrElse campoWord.IsDisposed Then Return
+            ' In collaborazione il documento si sincronizza da solo con Nextcloud: le voci di salvataggio non servono.
+            If campoWord.CollaborazioneAttiva Then
+                listaOpzioni.RemoveAll(Function(o) String.Equals(o.Testo, "Salva", StringComparison.OrdinalIgnoreCase) OrElse String.Equals(o.Testo, "Salva con nome", StringComparison.OrdinalIgnoreCase))
+            End If
 
             If campoWord IsNot Nothing AndAlso Not campoWord.SolaLettura Then
                 aggiungiopzioneInterna("Inserisci", AddressOf MostraMenuInserisci)
@@ -2196,9 +2205,12 @@ End Sub
             End If
             aggiungiopzioneInterna("Converti in mp3", AddressOf ConvertiCampoInMp3)
             aggiungiopzioneInterna("Riassumi il testo", AddressOf RiassumiCampoConAi)
-            aggiungiopzioneInterna(VoceTraduci(), AddressOf TraduciCampo)
+            If WGTraduttore.FunzioniAttive Then aggiungiopzioneInterna(VoceTraduci(), AddressOf TraduciCampo)
             aggiungiopzioneInterna(If(campoWord IsNot Nothing AndAlso campoWord.SolaLettura, "Trova", "Trova e sostituisci"), AddressOf MostraMenuTrovaSostituisci)
             aggiungiopzioneInterna("Note", AddressOf MostraMenuNoteCommentiWord)
+            aggiungiopzioneInterna("Modalità matematica", AddressOf ScegliModalitaMatematicaWord)
+            aggiungiopzioneInterna("Matematica", AddressOf MostraMenuMatematicaWord)
+            aggiungiopzioneInterna("Collaborazione", AddressOf MostraMenuCollaborazioneWord)
             If campoWord IsNot Nothing AndAlso Not campoWord.SolaLettura Then
                 aggiungiopzioneInterna("Formato pagina", AddressOf MostraMenuFormatoPaginaWord)
                 aggiungiopzioneInterna("Elimina tabelle duplicate", AddressOf EliminaTabelleDuplicateWord)
@@ -2208,6 +2220,24 @@ End Sub
             End If
         Catch ex As Exception
             log.ScriviLog(ex.Message)
+        End Try
+    End Sub
+
+    Private Sub ScegliModalitaMatematicaWord(sender As Object, e As EventArgs)
+        Try
+            If campoWord Is Nothing OrElse campoWord.IsDisposed Then Return
+            campoWord.ScegliModalitaMatematica()
+        Catch ex As Exception
+            log.ScriviLog("ScegliModalitaMatematicaWord: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub MostraMenuMatematicaWord(sender As Object, e As EventArgs)
+        Try
+            If campoWord Is Nothing OrElse campoWord.IsDisposed Then Return
+            campoWord.VoceMenuMatematica(sender, e)
+        Catch ex As Exception
+            log.ScriviLog("MostraMenuMatematicaWord: " & ex.Message)
         End Try
     End Sub
 
@@ -2404,7 +2434,7 @@ End Sub
             End If
             aggiungiopzioneInterna("Converti in mp3", AddressOf ConvertiCampoInMp3)
             aggiungiopzioneInterna("Riassumi il testo", AddressOf RiassumiCampoConAi)
-            aggiungiopzioneInterna(VoceTraduci(), AddressOf TraduciCampo)
+            If WGTraduttore.FunzioniAttive Then aggiungiopzioneInterna(VoceTraduci(), AddressOf TraduciCampo)
             aggiungiopzioneInterna(If(campo.ReadOnly, "Trova", "Trova e sostituisci"), AddressOf MostraMenuTrovaSostituisciRtf)
             If Not campo.ReadOnly Then
                 If campo.multiriga Then
@@ -2666,7 +2696,6 @@ End Sub
                 RemoveHandler campo.RichiestaChiusura, AddressOf campo_RichiestaChiusura
             End If
 
-
             RemoveHandler Me.VisibleChanged, AddressOf gestisciVisibilita
             RemoveHandler MyBase.Load, AddressOf WGFormCampi_Load
 
@@ -2772,7 +2801,6 @@ End Sub
             autoSaveTimer.Interval = 600000
             autoSaveTimer.Start()
 
-
             If isWordMode Then
                 InizializzaCampoWord()
                 If Not String.IsNullOrEmpty(_pathPdf) AndAlso campoWord IsNot Nothing AndAlso Not campoWord.IsDisposed Then
@@ -2864,38 +2892,6 @@ End Sub
             End If
         Catch ex As Exception
             log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}{ex.Message} {ex.StackTrace}")
-        End Try
-    End Sub
-
-    Private Sub TagliaTestoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.CutSelection()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub CopiaTestoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.CopySelection()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub IncollaTestoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.PasteText()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub SelezionaTuttoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.SelectAll()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
         End Try
     End Sub
 
@@ -3461,16 +3457,6 @@ End Sub
         End Try
     End Sub
 
-    Private Sub aggiungiIndiceMenu(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then
-                campoWord.AggiungiAIndice()
-            End If
-        Catch ex As Exception
-            log.ScriviLog("ex: " & ex.Message & Environment.NewLine & ex.StackTrace)
-        End Try
-    End Sub
-
     Private Sub InserisciElencoPuntato(sender As Object, e As EventArgs)
         Try
             If campoWord IsNot Nothing Then campoWord.InserisciElencoPuntato()
@@ -3629,29 +3615,6 @@ End Sub
         End Try
     End Sub
 
-    Private Sub MostraMenuGestioneIndicePrincipale(sender As Object, e As EventArgs)
-        Try
-            Dim menuIndice As New WGMenu()
-            If campoWord IsNot Nothing AndAlso Not campoWord.SolaLettura Then
-                menuIndice.aggiungi("Aggiungi voce all'indice", AddressOf aggiungiIndiceMenu)
-            End If
-
-            If campoWord IsNot Nothing AndAlso campoWord.EsisteIndice() Then
-                menuIndice.aggiungi("Naviga e gestisci voci dell'indice", AddressOf navigaIndiceMenu)
-                menuIndice.aggiungi("A quale sezione appartiene il cursore?", AddressOf SezioneCorrenteIndiceMenu)
-                menuIndice.aggiungi("Vai a sezione successiva", AddressOf VaiASezioneSuccessivaMenu)
-                menuIndice.aggiungi("Vai a sezione precedente", AddressOf VaiASezionePrecedenteMenu)
-                If Not campoWord.SolaLettura Then
-                    menuIndice.aggiungi("Rimuovi voce corrente dall'indice", AddressOf RimuoviVoceCorrenteMenu)
-                    menuIndice.aggiungi("Elimina indice completamente", AddressOf EliminaIndiceCompletamenteMenu)
-                End If
-            End If
-            menuIndice.avvia("Gestione Indice", True)
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
     Private Sub SezioneCorrenteIndiceMenu(sender As Object, e As EventArgs)
         Try
             If campoWord IsNot Nothing Then campoWord.OttieniSezioneCorrenteIndice()
@@ -3697,18 +3660,6 @@ End Sub
             If campoWord IsNot Nothing Then campoWord.MostraMenuGestioneIndice()
         Catch ex As Exception
             log.ScriviLog("navigaIndiceMenu: " & ex.Message)
-        End Try
-    End Sub
-
-    Private Sub MostraMenuMaiuscoleMinuscole(sender As Object, e As EventArgs)
-        Try
-            Dim m As New WGMenu()
-            m.aggiungi("TUTTO MAIUSCOLO", AddressOf maiuscoloMenu)
-            m.aggiungi("tutto minuscolo", AddressOf minuscoloMenu)
-            m.aggiungi("Iniziali Maiuscole", AddressOf inizialiMaiuscoleMenu)
-            m.avvia("Maiuscole/Minuscole", True)
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
         End Try
     End Sub
 
@@ -3889,26 +3840,6 @@ End Sub
                 log.ScriviLog("fineVaiAPagina (rimozione handler): " & exRimozione.Message)
             End Try
             RipristinaFocus()
-        End Try
-    End Sub
-
-    Private Sub statisticheMenu(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then
-                campoWord.StatisticheDocumento()
-            End If
-        Catch ex As Exception
-            log.ScriviLog("ex: " & ex.Message & Environment.NewLine & ex.StackTrace)
-        End Try
-    End Sub
-
-    Private Sub recuperaTestiMenu(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then
-                campoWord.MostraTestiDaRecuperare()
-            End If
-        Catch ex As Exception
-            log.ScriviLog("ex: " & ex.Message & Environment.NewLine & ex.StackTrace)
         End Try
     End Sub
 
@@ -4658,130 +4589,11 @@ End Sub
         End Try
     End Sub
 
-
-    Private Sub MostraMenuNavigaWord(sender As Object, e As EventArgs)
+    Private Sub MostraMenuCollaborazioneWord(sender As Object, e As EventArgs)
         Try
-            If campoWord Is Nothing Then Return
-            Dim menu As New WGMenu()
-            menu.aggiungi("Vai all'inizio del paragrafo", AddressOf VaiAInizioParagrafoWord)
-            menu.aggiungi("Vai alla fine del paragrafo", AddressOf VaiAFineParagrafoWord)
-            menu.aggiungi("Vai al paragrafo successivo", AddressOf VaiAParagrafoSuccessivoWord)
-            menu.aggiungi("Vai al paragrafo precedente", AddressOf VaiAParagrafoPrecedenteWord)
-            menu.aggiungi("Vai alla pagina successiva", AddressOf VaiAPaginaSuccessivaWord)
-            menu.aggiungi("Vai alla pagina precedente", AddressOf VaiAPaginaPrecedenteWord)
-            menu.aggiungi("Vai a immagine successiva", AddressOf VaiAImmagineSuccessivaWord)
-            menu.aggiungi("Vai a immagine precedente", AddressOf VaiAImmaginePrecedenteWord)
-            menu.aggiungi("Vai a tabella successiva", AddressOf VaiATabellaSuccessivaWord)
-            menu.aggiungi("Vai a tabella precedente", AddressOf VaiATabellaPrecedenteWord)
-            menu.aggiungi("Vai a intestazione successiva", AddressOf VaiAIntestazioneSuccessivaWord)
-            menu.aggiungi("Vai a intestazione precedente", AddressOf VaiAIntestazionePrecedenteWord)
-            menu.avvia("Naviga", True)
+            If campoWord IsNot Nothing Then campoWord.MostraMenuCollaborazione()
         Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiAInizioParagrafoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiAInizioParagrafo()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiAFineParagrafoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiAFineParagrafo()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiAParagrafoSuccessivoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiAParagrafoSuccessivo()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiAParagrafoPrecedenteWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiAParagrafoPrecedente()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiAPaginaSuccessivaWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiAPaginaSuccessiva()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiAPaginaPrecedenteWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiAPaginaPrecedente()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiAImmagineSuccessivaWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiAImmagineSuccessiva()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiAImmaginePrecedenteWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiAImmaginePrecedente()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiATabellaSuccessivaWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiATabellaSuccessiva()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiATabellaPrecedenteWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiATabellaPrecedente()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiAIntestazioneSuccessivaWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiAIntestazioneSuccessiva()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub VaiAIntestazionePrecedenteWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.VaiAIntestazionePrecedente()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub MostraStrutturaWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.MostraStrutturaDocumento()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
+            log.ScriviLog("MostraMenuCollaborazioneWord: " & ex.Message & Environment.NewLine & ex.StackTrace)
         End Try
     End Sub
 
@@ -4896,55 +4708,6 @@ End Sub
             msg.ShowDialog()
         Catch ex As Exception
             log.ScriviLog("ToggleLetturaPunteggiaturaScritturaWord: " & ex.Message & Environment.NewLine & ex.StackTrace)
-        End Try
-    End Sub
-
-    Private Sub InserisciNotaDiChiusuraWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.InserisciNotaDiChiusura()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub InserisciCommentoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.InserisciCommento()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub LeggiCommentiParagrafoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.LeggiCommentiParagrafo()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub EliminaCommentoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.EliminaCommentoCorrente()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    
-    Private Sub SalvaSubitoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.SalvaSubito()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub InfoDocumentoWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.InfoDocumento()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
         End Try
     End Sub
 
@@ -5119,34 +4882,6 @@ End Sub
         End Try
     End Sub
 
-    Private Sub MostraMenuInserisciSpecialeWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord Is Nothing OrElse campoWord.SolaLettura Then Return
-            Dim menu As New WGMenu()
-            menu.aggiungi("Simbolo", AddressOf InserisciSimboloWord)
-            menu.aggiungi("Carattere Unicode", AddressOf InserisciUnicodeWord)
-            menu.avvia("Inserisci speciale", True)
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub InserisciSimboloWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.MostraMenuSimboli()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub InserisciUnicodeWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.InserisciCarattereSpeciale()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
     Private Sub AggiungiORimuoviIndiceWord(sender As Object, e As EventArgs)
         Try
             If campoWord IsNot Nothing Then campoWord.AggiungiAIndice()
@@ -5303,13 +5038,6 @@ End Sub
         End Try
     End Sub
 
-    Private Sub ContaParoleSelezioneWord(sender As Object, e As EventArgs)
-        Try
-            If campoWord IsNot Nothing Then campoWord.ContaParoleSelezione()
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
     Public Sub ApriPdf(file As String, Optional titolocampo As String = "", Optional solalettura As Boolean = True)
         Try
             If String.IsNullOrWhiteSpace(file) OrElse Not System.IO.File.Exists(file) Then

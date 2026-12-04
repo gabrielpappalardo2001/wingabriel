@@ -131,12 +131,6 @@ Public Class MenuTelefono
         End Try
     End Sub
 
-    Public ReadOnly Property ChiamataInCorso As Boolean
-        Get
-            Return _chiamataAttiva
-        End Get
-    End Property
-
     ' ============================================================================================
     ' INFRASTRUTTURA (stessi schemi di MenuRubrica)
     ' ============================================================================================

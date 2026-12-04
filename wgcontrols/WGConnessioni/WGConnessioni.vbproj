@@ -84,6 +84,7 @@
     <Import Include="System.Windows.Forms" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="IngressoComponente.vb" />
     <Compile Include="AssemblyInfo.vb" />
     <Compile Include="menutelefono.vb" />
     <Compile Include="WGTelefono.Chiamate.vb" />
@@ -91,6 +92,7 @@
     <Compile Include="WGWifi.vb" />
     <Compile Include="WGRadio.vb" />
     <Compile Include="WGBluetooth.vb" />
+    <Compile Include="WGInvioBluetooth.vb" />
     <Compile Include="WGPosizione.vb" />
     <Compile Include="WGConnessioni.vb" />
   </ItemGroup>

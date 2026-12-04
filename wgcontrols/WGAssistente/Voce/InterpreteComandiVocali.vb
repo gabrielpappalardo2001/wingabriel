@@ -138,28 +138,242 @@ Public Class InterpreteComandiVocali
                "(?:(?:[:.](?<m" & suffisso & ">\d{2}))|(?:\s+e\s+(?<mp" & suffisso & ">mezza|mezzo|un\s+quarto|tre\s+quarti|" & numero & "))|(?:\s+meno\s+(?:un\s+)?(?<mq" & suffisso & ">quarto)))?"
     End Function
 
+    ''' <summary>
+    ''' Le domande sulla fotocamera: "di che colore è questo?", "che cos'è questo?", "cosa c'è intorno a me?", "mi descrivi l'ambiente?",
+    ''' "cosa c'è davanti a me?". L'argomento dice il tipo di descrizione: colore, oggetto, ambiente o davanti.
+    ''' </summary>
+    Private Function ProvaDescrizione(frase As String, comando As ComandoVocale) As Boolean
+        Try
+            Dim tipo As String = ""
+            If Regex.IsMatch(frase, "\b(?:di\s+)?che\s+colore\b|\bquale\s+colore\b|\bcolore\s+(?:ha|[eè]|e')\s+(?:questo|questa|quest'|quello|quella|l'oggetto)\b|\b(?:dimmi|dici|riconosci|leggi)\s+(?:il\s+)?colore\b|\bcolore\s+di\s+(?:questo|questa|quest')", OPZIONI) Then
+                tipo = "colore"
+            ElseIf Regex.IsMatch(frase, "\b(?:che\s+)?(?:cos'|cosa\s+|cos\s+)(?:[eè]|e'|sarebbe)\s+(?:questo|questa|quest'|quello|quella|qui|quell')|\bcosa\s+(?:ho|tengo|sto\s+tenendo)\s+(?:in\s+mano|tra\s+le\s+mani|in\s+mano\s+a\s+me)|\b(?:che|quale)\s+oggetto\s+(?:[eè]|e'|ho|tengo)\b|\briconosci\s+(?:questo|questa|quest'|l'oggetto)|^(?:che\s+)?(?:cos'|cosa\s+)(?:[eè]|e')$", OPZIONI) Then
+                tipo = "oggetto"
+            ElseIf Regex.IsMatch(frase, "\bintorno\s+a\s+me\b|\b(?:attorno|accanto)\s+a\s+me\b|\bdescriv(?:i|ere|imi)\s+(?:l'|la\s+|il\s+|lo\s+|questa\s+|questo\s+)?(?:ambiente|stanza|posto|luogo|camera|scena|zona|locale|intorno|immagine|foto)\b|\bdove\s+mi\s+trovo\b|\bcom'?\s*[eè]\s+(?:la\s+stanza|l'ambiente|il\s+posto|il\s+luogo)\b|\bin\s+che\s+(?:posto|luogo|stanza)\s+(?:sono|mi\s+trovo)\b", OPZIONI) Then
+                tipo = "ambiente"
+            ElseIf Regex.IsMatch(frase, "\b(?:davanti|di\s+fronte|innanzi)\s+(?:a\s+me|alla\s+fotocamera|alla\s+telecamera)\b|\bcosa\s+(?:vedi|si\s+vede|inquadri|vede\s+la\s+(?:fotocamera|telecamera))\b|\bche\s+cosa\s+(?:vedi|si\s+vede|inquadri)\b|^(?:che\s+)?(?:cosa\s+)?(?:c'[eè]|ce)\s+davanti\b|\bguarda\s+(?:cosa|che\s+cosa)\s+c'[eè]\b", OPZIONI) Then
+                tipo = "davanti"
+            End If
+            If tipo = "" Then Return False
+            comando.Tipo = TipoComandoVocale.DescriviAmbiente
+            comando.Argomento = tipo
+            Return True
+        Catch ex As Exception
+            log.ScriviLog("InterpreteComandiVocali.ProvaDescrizione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            Return False
+        End Try
+    End Function
+
+    Private Function ProvaSicuri(frase As String, comando As ComandoVocale) As Boolean
+        If ProvaDescrizione(frase, comando) Then Return True
+        If ProvaInvioEmail(frase, comando) Then Return True
+        ' "apri il meteo" e "apri la radio" aprono la sezione: vanno guardati prima del meteo e della radio
+        If ProvaApriSezione(frase, comando) Then Return True
+        If ProvaControlloRiproduzione(frase, comando) Then Return True
+        If ProvaChiamata(frase, comando) Then Return True
+        If ProvaLetturaPosta(frase, comando) Then Return True
+        If ProvaAppuntamentiGiorno(frase, comando) Then Return True
+        If ProvaAppuntamento(frase, comando) Then Return True
+        If ProvaMixYoutube(frase, comando) Then Return True
+        If ProvaVideo(frase, comando) Then Return True
+        If ProvaRadio(frase, comando) Then Return True
+        If ProvaMeteo(frase, comando) Then Return True
+        If ProvaOraData(frase, comando) Then Return True
+        Return False
+    End Function
+
+    ' Le parole dei comandi: quelle che il riconoscimento sente male più spesso quando si parla piano o in fretta.
+    Private Shared ReadOnly _paroleComandi As String() = {
+        "apri", "leggi", "posta", "agenda", "mail", "email", "meteo", "radio", "musica", "video", "appuntamenti", "impegni", "chiama",
+        "metti", "pausa", "volume", "successiva", "precedente", "riproduci", "cerca", "ferma", "stoppa", "domani", "oggi", "dopodomani",
+        "rubrica", "contatti", "notizie", "messaggi", "alza", "abbassa", "traccia", "canzone", "brano", "calendario", "scrivi", "invia",
+        "ultime", "nuove", "nuova", "cosa", "tempo", "ore", "sono", "quanti", "stasera", "mattina", "pomeriggio", "mix"
+    }
+
+    Private Shared ReadOnly _verbiComandi As String() = {"apri", "leggi", "metti", "chiama", "riproduci", "cerca", "scrivi", "invia", "alza", "abbassa", "ferma", "stoppa"}
+
+    ' La erre moscia (uvulare, debole o quasi assente) il riconoscimento la scrive in modi diversi: la erre sparisce ("oe", "api"), diventa una
+    ' l, una w, una h o una g ("ole", "owe", "ohe", "aghi"). Per questo, nel confronto tra parole, la erre mancante o scambiata con questi suoni
+    ' costa poco: una parola sentita senza la erre resta vicina a quella vera. Vale per tutti i comandi, non per una frase sola.
+    Private Const SUONI_AL_POSTO_DELLA_ERRE As String = "lwhgjvy"
+    Private Const COSTO_ERRE As Double = 0.3
+    Private Const COSTO_SUONO_ERRE As Double = 0.6
+
+    Private Shared Function CostoSostituzione(x As Char, y As Char) As Double
+        If x = y Then Return 0.0
+        If (x = "r"c AndAlso SUONI_AL_POSTO_DELLA_ERRE.IndexOf(y) >= 0) OrElse (y = "r"c AndAlso SUONI_AL_POSTO_DELLA_ERRE.IndexOf(x) >= 0) Then Return COSTO_ERRE
+        Return 1.0
+    End Function
+
+    Private Shared Function CostoInserimento(x As Char) As Double
+        If x = "r"c Then Return COSTO_ERRE
+        If SUONI_AL_POSTO_DELLA_ERRE.IndexOf(x) >= 0 Then Return COSTO_SUONO_ERRE
+        Return 1.0
+    End Function
+
+    Private Shared Function DistanzaParole(a As String, b As String) As Double
+        Dim d(a.Length, b.Length) As Double
+        For i As Integer = 1 To a.Length
+            d(i, 0) = d(i - 1, 0) + CostoInserimento(a(i - 1))
+        Next
+        For j As Integer = 1 To b.Length
+            d(0, j) = d(0, j - 1) + CostoInserimento(b(j - 1))
+        Next
+        For i As Integer = 1 To a.Length
+            For j As Integer = 1 To b.Length
+                Dim sost As Double = d(i - 1, j - 1) + CostoSostituzione(a(i - 1), b(j - 1))
+                Dim canc As Double = d(i - 1, j) + CostoInserimento(a(i - 1))
+                Dim ins As Double = d(i, j - 1) + CostoInserimento(b(j - 1))
+                d(i, j) = Math.Min(Math.Min(canc, ins), sost)
+            Next
+        Next
+        Return d(a.Length, b.Length)
+    End Function
+
+    ''' <summary>
+    ''' Riporta le parole sentite male alla parola dei comandi più vicina: una lettera di differenza (due per le parole lunghe), oppure la
+    ''' prima parola che comincia con un verbo dei comandi ("aprile la posta" diventa "apri la posta"). Le parole già giuste non si toccano.
+    ''' </summary>
+    Private Function CorreggiParoleSimili(frase As String) As String
+        Try
+            Dim parole As String() = frase.Split(New Char() {" "c}, StringSplitOptions.RemoveEmptyEntries)
+            Dim cambiate As Integer = 0
+            For i As Integer = 0 To parole.Length - 1
+                Dim w As String = parole(i)
+                Dim apostrofo As Integer = w.IndexOf("'"c)
+                Dim coda As String = ""
+                Dim radice As String = w
+                If apostrofo >= 0 Then
+                    radice = w.Substring(apostrofo + 1)
+                    coda = w.Substring(0, apostrofo + 1)
+                End If
+                If radice.Length < 2 OrElse Array.IndexOf(_paroleComandi, radice) >= 0 Then Continue For
+                Dim migliore As String = Nothing
+                Dim distanzaMigliore As Double = 99
+                For Each k As String In _paroleComandi
+                    Dim d As Double = DistanzaParole(radice, k)
+                    Dim limite As Double = If(k.Length >= 7, 2, 1)
+                    ' una parola corta si riporta a quella dei comandi solo se manca o cambia soltanto la erre (distanza sotto 1)
+                    If radice.Length < 4 AndAlso (d >= 1.0 OrElse d = 0.0) Then Continue For
+                    If d <= limite AndAlso d < distanzaMigliore Then
+                        migliore = k
+                        distanzaMigliore = d
+                    ElseIf i = 0 AndAlso k.Length >= 4 AndAlso radice.StartsWith(k, StringComparison.Ordinal) AndAlso radice.Length - k.Length <= 2 AndAlso distanzaMigliore > 1 Then
+                        migliore = k
+                        distanzaMigliore = 1
+                    End If
+                Next
+                If migliore IsNot Nothing Then
+                    parole(i) = coda & migliore
+                    cambiate += 1
+                End If
+            Next
+            ' solo una parola cambiata e una frase che comincia con un verbo dei comandi: così "quanto costa" non diventa "leggi la posta"
+            If cambiate <> 1 OrElse parole.Length < 2 Then Return frase
+            If Array.IndexOf(_verbiComandi, parole(0)) < 0 Then Return frase
+            Return String.Join(" ", parole)
+        Catch ex As Exception
+            log.ScriviLog("InterpreteComandiVocali.CorreggiParoleSimili: " & ex.Message)
+            Return frase
+        End Try
+    End Function
+
     Public Function Interpreta(testo As String) As ComandoVocale
         Dim comando As New ComandoVocale()
         Try
             comando.TestoOriginale = If(testo, "").Trim()
-            Dim frase As String = PulisciFrase(comando.TestoOriginale)
+            Dim frase As String = CorreggiRiconoscimento(PulisciFrase(comando.TestoOriginale))
             If frase = "" Then Return comando
 
-            If ProvaInvioEmail(frase, comando) Then Return comando
-            If ProvaLetturaPosta(frase, comando) Then Return comando
-            If ProvaAppuntamentiGiorno(frase, comando) Then Return comando
-            If ProvaAppuntamento(frase, comando) Then Return comando
-            If ProvaVideo(frase, comando) Then Return comando
-            If ProvaRadio(frase, comando) Then Return comando
-            If ProvaMeteo(frase, comando) Then Return comando
-            If ProvaOraData(frase, comando) Then Return comando
-            If ProvaApriSezione(frase, comando) Then Return comando
+            If ProvaSicuri(frase, comando) Then Return comando
+            ' se non corrisponde a niente si riprova con le parole sentite male riportate alla parola dei comandi più vicina ("acri l'agenda",
+            ' "leggi la costa"); solo dopo i modelli più larghi, che accettano quasi tutto
+            Dim simile As String = CorreggiParoleSimili(frase)
+            If simile <> frase AndAlso ProvaSicuri(simile, comando) Then Return comando
+            If ProvaMusicaLibera(frase, comando) Then Return comando
             If ProvaComandoSomigliante(frase, comando) Then Return comando
         Catch ex As Exception
             log.ScriviLog("InterpreteComandiVocali.Interpreta: " & ex.Message & Environment.NewLine & ex.StackTrace)
         End Try
         comando.Tipo = TipoComandoVocale.Sconosciuto
         Return comando
+    End Function
+
+    ''' <summary>
+    ''' Ripara gli errori più comuni del riconoscimento vocale prima di interpretare la frase: parole incollate ("radiomaria"), "messi" al
+    ''' posto di "metti", "o" al posto di "ho" dopo "impegni" e "appuntamenti". Senza queste correzioni un comando detto bene ma sentito
+    ''' male non corrisponde a nessun modello.
+    ''' </summary>
+    Private Shared Function FormaImperativa(infinito As String) As String
+        Select Case If(infinito, "").ToLowerInvariant()
+            Case "leggere" : Return "leggi"
+            Case "aprire" : Return "apri"
+            Case "chiamare" : Return "chiama"
+            Case "cercare" : Return "cerca"
+            Case "telefonare" : Return "telefona"
+            Case "dettare" : Return "detta"
+            Case "scrivere" : Return "scrivi"
+            Case "dirmi" : Return "dimmi"
+            Case Else : Return infinito
+        End Select
+    End Function
+
+    Private Function CorreggiRiconoscimento(frase As String) As String
+        Try
+            Dim t As String = If(frase, "")
+            If t = "" Then Return t
+            t = Regex.Replace(t, "^(?:mess[ie]|mett[ei])(?=\s)", "metti", OPZIONI)
+            ' errori di ascolto frequenti di Parakeet con la voce bassa: "che ore sono" -> "chiude sono", "chevo che sono"; "riproduci" -> "produce"
+            t = Regex.Replace(t, "^(?:chiude|chiu|chevo|che\s+vuole?|chi\s+vuole?|chi[eè]|che\s+vo|che\s+o|chi\s+o)\s+(?:che\s+)?sono\b", "che ore sono", OPZIONI)
+            t = Regex.Replace(t, "^(?:r[ia]n?troduce|produce|rusci|riprodurre|riduci)\s+(?=(?:un|il|la|lo|le|i)\b)", "riproduci ", OPZIONI)
+            t = Regex.Replace(t, "\b(leggi|leggere)\s+apposta\b", "$1 la posta", OPZIONI)
+            ' forme di cortesia: "fammi leggere la posta", "puoi aprire l'agenda", "vorrei chiamare Giovanni" -> "leggi la posta", "apri l'agenda", "chiama Giovanni"
+            t = Regex.Replace(t, "^(?:(?:per\s+(?:favore|piacere)|ti\s+prego|ora|dai)\s+)?(?:(?:fammi|mi\s+fai|mi\s+faresti|puoi\s+farmi|potresti\s+farmi)\s+(?=leggere\b)|(?:puoi|potresti|riesci\s+a|vorrei|voglio|devo|dovresti|mi\s+puoi|mi\s+potresti|vorrei\s+che\s+tu|mi\s+serve\s+di)\s+(?=(?:leggere|aprire|chiamare|cercare|telefonare|dettare|scrivere|dirmi|dimmi)\b))(?<v>leggere|aprire|chiamare|cercare|telefonare|dettare|scrivere|dirmi|dimmi)\b", Function(m As Match) FormaImperativa(m.Groups("v").Value), OPZIONI)
+            t = Regex.Replace(t, "\bradio(?=[a-zà-ù]{3,}\b)", "radio ", OPZIONI)
+            t = Regex.Replace(t, "\brai(?=(?:uno|due|tre|news|sport)\b)", "rai ", OPZIONI)
+            t = Regex.Replace(t, "\b(appuntament[io]|impegn[io]|scadenz[ae])\s+o\b", "$1 ho", OPZIONI)
+            t = Regex.Replace(t, "\bche\s+(?:ora|hora)\s+(?:sono|e|è)\b", "che ore sono", OPZIONI)
+            t = Regex.Replace(t, "^(?:chi|ci|ce|che\s+che|e)\s+tempo\s+(?:fa|ha|va)\b", "che tempo fa", OPZIONI)
+            t = Regex.Replace(t, "\bche\s+tempo\s+(?:ha|va)\b", "che tempo fa", OPZIONI)
+            t = Regex.Replace(t, "\b(?:iu|yu|you|u)\s*tub[ei]?\b", "youtube", OPZIONI)
+            t = Regex.Replace(t, "\bchiamo\b", "chiama", OPZIONI)
+            t = Regex.Replace(t, "\btelefon[oa]\b", "chiama", OPZIONI)
+            t = Regex.Replace(t, "\bvolumi\b", "volume", OPZIONI)
+            t = Regex.Replace(t, "\btraccie\b", "traccia", OPZIONI)
+            t = Regex.Replace(t, "\bpause\b", "pausa", OPZIONI)
+            t = Regex.Replace(t, "\bstop[ap]\b", "stoppa", OPZIONI)
+            t = Regex.Replace(t, "\bprossim[ao]\s+(?:canzone|brano|pezzo)\b", "traccia successiva", OPZIONI)
+            t = Regex.Replace(t, "\b(?:canzone|brano|pezzo)\s+(?:dopo|successiv[oa])\b", "traccia successiva", OPZIONI)
+            t = Regex.Replace(t, "\b(?:canzone|brano|pezzo|traccia|video)\s+(?:prima|precedente)\b", "traccia precedente", OPZIONI)
+            t = Regex.Replace(t, "\bpi[uù]\s+(?:forte|alto)\b", "alza il volume", OPZIONI)
+            t = Regex.Replace(t, "\bpi[uù]\s+(?:piano|basso)\b", "abbassa il volume", OPZIONI)
+            Return Regex.Replace(t, "\s+", " ").Trim()
+        Catch ex As Exception
+            log.ScriviLog("InterpreteComandiVocali.CorreggiRiconoscimento: " & ex.Message)
+            Return If(frase, "")
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' "Metti Albachiara", "fammi sentire i Queen", "riproduci bohemian rhapsody", "ascolta un po' di musica classica": un verbo di
+    ''' ascolto seguito da qualcosa che non è una sezione, la radio, la posta o un altro comando. Si cerca su YouTube e si riproduce.
+    ''' </summary>
+    Private Function ProvaMusicaLibera(frase As String, comando As ComandoVocale) As Boolean
+        Try
+            Dim m As Match = Regex.Match(frase, "^(?:metti(?:mi|ci)?|riproduci(?:mi)?|riprodurre|suona(?:mi)?|ascolta(?:mi|re|ndo)?|ascoltiamo|fa(?:i|mmi)?\s+(?:sentire|ascoltare|partire)|far\s+partire|avvia(?:mi)?|play)\s+(?<t>.+)$", OPZIONI)
+            If Not m.Success Then Return False
+            Dim titolo As String = m.Groups("t").Value.Trim()
+            titolo = Regex.Replace(titolo, "^(?:(?:un\s+po'\s+di|un\s+po\s+di|po'\s+di|qualcosa\s+di|della\s+musica\s+di|della|del|dei|degli|delle|dell'|di|la|il|lo|l'|le|i|gli|un|uno|una|un')\s*)+", "", OPZIONI).Trim()
+            titolo = Regex.Replace(titolo, "\s+(?:su|da|con|in)\s+" & YOUTUBE & "$", "", OPZIONI).Trim()
+            If titolo.Length < 2 Then Return False
+            If Regex.IsMatch(titolo, "^(?:radio|stazione|sveglia|timer|luce|luci|tv|televisione|posta|mail|e-?mail|email|messaggi|agenda|rubrica|meteo|volume|silenzio|stop|pausa|basta|tutto|niente|nulla|ora|data|in\s+pausa|a\s+posto|a\s+dormire|in\s+ordine|via|fuori|chiama|telefona)\b", OPZIONI) Then Return False
+            comando.Tipo = TipoComandoVocale.RiproduciVideo
+            comando.Argomento = PulisciBordi(titolo)
+            Return True
+        Catch ex As Exception
+            log.ScriviLog("InterpreteComandiVocali.ProvaMusicaLibera: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            Return False
+        End Try
     End Function
 
     Private Function PulisciFrase(testo As String) As String
@@ -276,6 +490,14 @@ Public Class InterpreteComandiVocali
 
             If Regex.IsMatch(frase, "^(?:apri|aprimi|aprire)\s+(?:la\s+)?posta$", OPZIONI) Then Return False
 
+            ' domande: "quali messaggi di posta ho", "ho nuove mail", "c'è posta per me", "quante mail ho"
+            If Regex.IsMatch(frase, "^(?:quali|che|quant[ei]|ci\s+sono|ho|abbiamo|c'[eè]|e'|è)\s+(?:nuov[ei]\s+|altri\s+|altre\s+)?(?:messaggi|mail|e-?mail|email|posta)\b", OPZIONI) OrElse
+               Regex.IsMatch(frase, "\b(?:posta|mail|e-?mail|email|messaggi)\s+(?:per\s+me|nuov[ae]|da\s+leggere|non\s+lett[ae])\b", OPZIONI) Then
+                comando.Tipo = TipoComandoVocale.LeggiPosta
+                comando.SoloNonLetti = Not Regex.IsMatch(frase, "\btutt[aeio]\b", OPZIONI)
+                Return True
+            End If
+
             If Regex.IsMatch(frase, "^" & verbi & "\b.*\b" & nomi & "\b", OPZIONI) OrElse
                Regex.IsMatch(frase, "^(?:nuov[ei]\s+)?(?:e-?\s?mail|email|mail|messaggi)(?:\s+nuov[ei])?$", OPZIONI) Then
                 If Regex.IsMatch(frase, "^(?:apri|aprimi|aprire)\b", OPZIONI) AndAlso Not Regex.IsMatch(frase, "\bnuov|\bda\s+leggere|\bnon\s+lett", OPZIONI) Then Return False
@@ -304,7 +526,7 @@ Public Class InterpreteComandiVocali
             End If
 
             If resto Is Nothing Then
-                m = Regex.Match(frase, "^(?:segna|segnare|metti|mettere|aggiungi|aggiungere|scrivi|scrivere|annota|annotare)\s+(?:in|nell'|nella|sull'|sulla)\s*agenda\s*(?<resto>.*)$", OPZIONI)
+                m = Regex.Match(frase, "^(?:segna|segnare|metti|mettere|aggiungi|aggiungere|scrivi|scrivere|annota|annotare)\s+(?:in|nell'|nella|sull'|sulla|nel|nello)\s*(?:agenda|calendario)\s*(?<resto>.*)$", OPZIONI)
                 If m.Success Then resto = m.Groups("resto").Value
             End If
 
@@ -333,6 +555,8 @@ Public Class InterpreteComandiVocali
                 Regex.IsMatch(frase, "^(?:che|quali|quanti)\s+(?:appuntament[io]|impegn[io]|scadenz[ae])\s+(?:ho|abbiamo|c'[eè]|ci\s+sono)\b", OPZIONI) OrElse
                 Regex.IsMatch(frase, "^(?:cosa|che\s+cosa)\s+(?:ho|c'[eè])\s+(?:in\s+agenda|da\s+fare|in\s+programma|oggi|domani|dopodomani|" & GIORNI_SETTIMANA & ")", OPZIONI) OrElse
                 Regex.IsMatch(frase, "^(?:leggi|leggimi|dimmi|mostrami|elenca|controlla|ripetimi)\s+(?:(?:gli|i|il|l'|la|le)\s*)?(?:miei\s+|mie\s+)?" & nomi & "\b", OPZIONI) OrElse
+                Regex.IsMatch(frase, "^(?:ho|abbiamo)\s+(?:qualcosa|niente|nulla)\s+(?:in\s+agenda|da\s+fare|in\s+programma|segnat[oi]|(?:oggi|domani|dopodomani|" & GIORNI_SETTIMANA & "))", OPZIONI) OrElse
+                Regex.IsMatch(frase, "^(?:che|quali|quanti|cosa)\s+(?:c'[eè]\s+)?(?:in\s+agenda|in\s+programma|da\s+fare)\b", OPZIONI) OrElse
                 Regex.IsMatch(frase, "^(?:ho|abbiamo)\s+(?:degli\s+|qualche\s+)?(?:appuntament[io]|impegn[io])\b(?!\s+(?:con|dal|dalla|dallo|alle|per|a|al|alla|di)\b)", OPZIONI) OrElse
                 Regex.IsMatch(frase, "^(?:il\s+)?(?:programma|agenda|impegni|appuntamenti)\s+(?:di|per)\s+(?:oggi|domani|dopodomani|" & GIORNI_SETTIMANA & ")$", OPZIONI)
             If Not trovato Then Return False
@@ -744,6 +968,125 @@ Public Class InterpreteComandiVocali
         End Try
     End Function
 
+    Private Shared ReadOnly _cittaItaliane As String() = {
+        "Agrigento", "Alessandria", "Ancona", "Aosta", "Arezzo", "Ascoli Piceno", "Asti", "Avellino", "Bari", "Barletta", "Belluno", "Benevento", "Bergamo", "Biella",
+        "Bologna", "Bolzano", "Brescia", "Brindisi", "Cagliari", "Caltanissetta", "Campobasso", "Caserta", "Catania", "Catanzaro", "Chieti", "Como", "Cosenza",
+        "Cremona", "Crotone", "Cuneo", "Enna", "Ferrara", "Firenze", "Foggia", "Forlì", "Frosinone", "Genova", "Gorizia", "Grosseto", "Imperia", "Isernia",
+        "La Spezia", "L'Aquila", "Latina", "Lecce", "Lecco", "Livorno", "Lodi", "Lucca", "Macerata", "Mantova", "Massa", "Matera", "Messina", "Milano", "Modena",
+        "Monza", "Napoli", "Novara", "Nuoro", "Oristano", "Padova", "Palermo", "Parma", "Pavia", "Perugia", "Pesaro", "Pescara", "Piacenza", "Pisa", "Pistoia",
+        "Pordenone", "Potenza", "Prato", "Ragusa", "Ravenna", "Reggio Calabria", "Reggio Emilia", "Rieti", "Rimini", "Roma", "Rovigo", "Salerno", "Sassari",
+        "Savona", "Siena", "Siracusa", "Sondrio", "Taranto", "Teramo", "Terni", "Torino", "Trapani", "Trento", "Treviso", "Trieste", "Udine", "Varese", "Venezia",
+        "Verbania", "Vercelli", "Verona", "Viterbo", "Vicenza", "Arezzo", "Empoli", "Montepulciano", "Poggibonsi", "Colle di Val d'Elsa", "Cortona", "Sanremo",
+        "Rapallo", "Viareggio", "Carrara", "Livigno", "Cortina d'Ampezzo", "Sorrento", "Amalfi", "Pompei", "Capri", "Taormina", "Cefalù", "Lampedusa", "Olbia",
+        "Alghero", "Gallipoli", "Otranto", "Bressanone", "Merano", "Orvieto", "Assisi", "Spoleto", "Todi", "Gubbio", "Urbino", "Fano", "Senigallia", "Civitavecchia",
+        "Tivoli", "Anzio", "Formia", "Gaeta", "Pozzuoli", "Ischia", "Bagheria", "Marsala", "Mazara del Vallo", "Vigevano", "Legnano", "Rho", "Sesto San Giovanni",
+        "Cinisello Balsamo", "Busto Arsizio", "Gallarate", "Chioggia", "Jesolo", "Bassano del Grappa", "Cesena", "Faenza", "Imola", "Carpi", "Sassuolo",
+        "Pontedera", "Cecina", "Piombino", "Follonica", "Massa Marittima", "Abbadia San Salvatore", "Chiusi", "Sinalunga", "Asciano", "Monteriggioni"}
+
+    ' Parakeet sente male i nomi di luogo ("Siena" va bene, "Poggibonsi" diventa "Pogi Monti"): si riporta il nome al comune italiano più vicino,
+    ' solo se è davvero simile (poche lettere diverse); altrimenti resta come è stato sentito.
+    Private Shared _comuni As String() = Nothing
+
+    ' Il database dei comuni italiani è incorporato nella libreria e si copia su disco la prima volta (o se quello incorporato è cambiato).
+    Private Shared Function PercorsoDatabaseComuni() As String
+        Dim assemblea As System.Reflection.Assembly = GetType(InterpreteComandiVocali).Assembly
+        Dim nomeRisorsa As String = assemblea.GetManifestResourceNames().FirstOrDefault(Function(n) n.EndsWith("comuni-italiani.db", StringComparison.OrdinalIgnoreCase))
+        If nomeRisorsa Is Nothing Then Return ""
+        Dim cartella As String = Path.Combine(WGDb.WGPercorsiApplicazione.CartellaModelli(), "assistente")
+        Directory.CreateDirectory(cartella)
+        Dim percorso As String = Path.Combine(cartella, "comuni-italiani.db")
+        Using flusso As Stream = assemblea.GetManifestResourceStream(nomeRisorsa)
+            If Not File.Exists(percorso) OrElse New FileInfo(percorso).Length <> flusso.Length Then
+                Using uscita As FileStream = File.Create(percorso)
+                    flusso.CopyTo(uscita)
+                End Using
+            End If
+        End Using
+        Return percorso
+    End Function
+
+    ' Tutti i comuni italiani (circa 7900, dal database) più le località turistiche della lista breve.
+    Friend Shared Function ComuniItaliani() As String()
+        Try
+            If _comuni IsNot Nothing Then Return _comuni
+            Dim elenco As New List(Of String)
+            Dim percorso As String = PercorsoDatabaseComuni()
+            If percorso <> "" Then
+                Using connessione As New SQLiteConnection("Data Source=" & percorso & ";Read Only=True")
+                    connessione.Open()
+                    Using comando As New SQLiteCommand("SELECT nome FROM comuni ORDER BY nome", connessione)
+                        Using lettore As SQLiteDataReader = comando.ExecuteReader()
+                            While lettore.Read()
+                                elenco.Add(lettore.GetString(0))
+                            End While
+                        End Using
+                    End Using
+                End Using
+            End If
+            Dim viste As New HashSet(Of String)(elenco, StringComparer.OrdinalIgnoreCase)
+            For Each citta As String In _cittaItaliane
+                If viste.Add(citta) Then elenco.Add(citta)
+            Next
+            _comuni = elenco.ToArray()
+            Return _comuni
+        Catch ex As Exception
+            log.ScriviLog("InterpreteComandiVocali.ComuniItaliani: " & ex.Message)
+            Return _cittaItaliane
+        End Try
+    End Function
+
+    Private Shared Function CorreggiCitta(nome As String) As String
+        Try
+            Dim chiaveNome As String = ChiaveLuogo(nome)
+            If chiaveNome.Length < 6 Then Return nome
+            Dim migliore As String = ""
+            Dim distanzaMigliore As Integer = Integer.MaxValue
+            For Each citta As String In ComuniItaliani()
+                Dim chiaveCitta As String = ChiaveLuogo(citta)
+                If chiaveCitta = chiaveNome Then Return nome
+                Dim d As Integer = DistanzaModifica(chiaveNome, chiaveCitta)
+                If d < distanzaMigliore Then
+                    distanzaMigliore = d
+                    migliore = citta
+                End If
+            Next
+            Dim limite As Integer = Math.Max(1, CInt(Math.Floor(ChiaveLuogo(migliore).Length * 0.3)))
+            If distanzaMigliore <= limite Then Return migliore
+            Return nome
+        Catch ex As Exception
+            log.ScriviLog("InterpreteComandiVocali.CorreggiCitta: " & ex.Message)
+            Return nome
+        End Try
+    End Function
+
+    ' Solo lettere minuscole senza accenti, con i suoni che si confondono riportati a uno ("g" e "gg", "ch" e "c", "pp" e "p"...).
+    Private Shared Function ChiaveLuogo(testo As String) As String
+        Dim scomposto As String = If(testo, "").ToLowerInvariant().Normalize(NormalizationForm.FormD)
+        Dim lettere As New StringBuilder()
+        For Each c As Char In scomposto
+            If c >= "a"c AndAlso c <= "z"c Then lettere.Append(c)
+        Next
+        Dim chiave As String = lettere.ToString().Replace("h", "").Replace("k", "c").Replace("y", "i").Replace("w", "v")
+        Return Regex.Replace(chiave, "(.)\1+", "$1")
+    End Function
+
+    Private Shared Function DistanzaModifica(a As String, b As String) As Integer
+        Dim d(a.Length, b.Length) As Integer
+        For i As Integer = 0 To a.Length
+            d(i, 0) = i
+        Next
+        For j As Integer = 0 To b.Length
+            d(0, j) = j
+        Next
+        For i As Integer = 1 To a.Length
+            For j As Integer = 1 To b.Length
+                Dim costo As Integer = If(a(i - 1) = b(j - 1), 0, 1)
+                d(i, j) = Math.Min(Math.Min(d(i - 1, j) + 1, d(i, j - 1) + 1), d(i - 1, j - 1) + costo)
+            Next
+        Next
+        Return d(a.Length, b.Length)
+    End Function
+
     Private Function ProvaMeteo(frase As String, comando As ComandoVocale) As Boolean
         Try
             Dim modelloTrigger As String = "\b(?:che\s+tempo\s+(?:fa|far[aà]|ci\s+sar[aà]|c'[eè]|ha\s+fatto)|com'[eè]\s+il\s+tempo|come\s+sar[aà]\s+il\s+tempo|il\s+meteo|meteo|previsioni(?:\s+del\s+tempo|\s+meteo)?|piove|piover[aà]|nevica|nevicher[aà]|quanti\s+gradi|che\s+temperatura|la\s+temperatura|temperatura|fa\s+(?:caldo|freddo)|far[aà]\s+(?:caldo|freddo)|serve\s+l'ombrello|servir[aà]\s+l'ombrello)\b"
@@ -782,13 +1125,35 @@ Public Class InterpreteComandiVocali
             lavoro = Regex.Replace(lavoro, "(?:\s+(?:oggi|domani|per|di|a))+$", "", OPZIONI).Trim()
 
             If Regex.IsMatch(lavoro, "^[\p{L}' -]{2,40}$") Then
-                comando.Citta = Maiuscola(lavoro)
+                comando.Citta = Maiuscola(CorreggiCitta(lavoro))
             Else
                 comando.Citta = ""
             End If
             Return True
         Catch ex As Exception
             log.ScriviLog("InterpreteComandiVocali.ProvaMeteo: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            Return False
+        End Try
+    End Function
+
+    ' "riproduci il mio mix da YouTube", "metti un mix", "fammi sentire i miei mix": uno dei mix dell'account, scelto da WinGabriel.
+    ' "metti un mix di Battisti" no: quello è una ricerca e passa da ProvaVideo.
+    Private Function ProvaMixYoutube(frase As String, comando As ComandoVocale) As Boolean
+        Try
+            Dim t As String = Regex.Replace(If(frase, ""), "[,;:.!?]", " ")
+            t = Regex.Replace(t, "\s+", " ").Trim()
+            If t = "" Then Return False
+            Dim mix As String = "(?:m[iy]x(?:es|e)?|mics|mixs)"
+            Dim modello As String = "^(?:(?:per\s+favore|per\s+piacere|ti\s+prego)\s+)?" & VERBI_RIPRODUZIONE_VIDEO & "\s+(?:(?:il|lo|un|uno|i|dei|qualche|alcuni)\s+)?(?:(?:mio|miei|mia|mie)\s+)?" & mix &
+                                    "(?:\s+(?:personal[ie]|personalizzat[oiae]|consigliat[oiae]))?" &
+                                    "(?:\s+(?:(?:da|di|su|dal|dall'|con|in|sul)\s*)?(?:(?:il|lo|la|l')\s*)?(?:(?:mio|mia)\s+)?(?:account(?:\s+(?:di|da|su))?\s+)?" & YOUTUBE & "(?:\s+(?:del\s+mio\s+account|dal\s+mio\s+account))?)?" &
+                                    "(?:\s+(?:per\s+me|per\s+favore|per\s+piacere|adesso|ora|subito|ti\s+prego))*$"
+            If Not Regex.IsMatch(t, modello, OPZIONI) Then Return False
+            comando.Tipo = TipoComandoVocale.RiproduciMixYoutube
+            comando.Argomento = ""
+            Return True
+        Catch ex As Exception
+            log.ScriviLog("InterpreteComandiVocali.ProvaMixYoutube: " & ex.Message & Environment.NewLine & ex.StackTrace)
             Return False
         End Try
     End Function
@@ -885,9 +1250,90 @@ Public Class InterpreteComandiVocali
         End Try
     End Function
 
+    Private Function ProvaControlloRiproduzione(frase As String, comando As ComandoVocale) As Boolean
+        Try
+            Dim t As String = If(frase, "").Trim()
+            If t = "" Then Return False
+
+            If Regex.IsMatch(t, "^(?:(?:metti(?:mi|la)?\s+in\s+)?pausa|metti(?:la)?\s+in\s+pausa|pausare|pause)$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:metti(?:mi|la)?\s+in\s+pausa|pausa)\s+(?:la\s+)?(?:musica|riproduzione|canzone|traccia|video|brano|ascolto)$", OPZIONI) Then
+                ImpostaControlloRiproduzione(comando, "pausa")
+                Return True
+            End If
+
+            If Regex.IsMatch(t, "^(?:ferma|fermare|stoppa|stoppare|interrompi|interrompere|termina|terminare)\s+(?:(?:la|il|l')\s*)?(?:musica|riproduzione|canzone|traccia|video|brano|ascolto|lettore)$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:stoppa|stoppare|interrompi(?:la)?|termina(?:la)?)$", OPZIONI) Then
+                ImpostaControlloRiproduzione(comando, "stop")
+                Return True
+            End If
+
+            If Regex.IsMatch(t, "^(?:(?:per\s+favore|ora|adesso|dai|ok)\s+)*(?:(?:vai\s+(?:alla|al|a)|passa\s+(?:alla|al|a)|metti(?:mi)?|avanti|salta|fammi\s+sentire|fammi\s+vedere|riproduci|cambia)\s+)?(?:(?:la|il)\s*)?(?:prossim[ao]|successiv[ao]|dopo)\s+(?:traccia|canzone|brano|video|pezzo|elemento)(?:\s+(?:per\s+favore|ora|adesso))*$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:(?:per\s+favore|ora|adesso|dai|ok)\s+)*(?:salta|passa|vai|cambia|metti|fammi\s+sentire|fammi\s+vedere)(?:\s+(?:questa|questo|quest'))?\s*(?:(?:alla|al|a|la|il)\s*)?(?:prossim[ao]|successiv[ao]|dopo|avanti|oltre)(?:\s+(?:per\s+favore|ora|adesso))*$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:(?:per\s+favore|ora|adesso|dai|ok)\s+)*(?:(?:salta|cambia|passa\s+a|vai\s+a)\s+)?(?:questa|questo)\s+(?:traccia|canzone|brano|video|pezzo)$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:(?:per\s+favore|ora|adesso|dai|ok)\s+)*(?:(?:cambia|salta)\s+(?:traccia|canzone|brano|video|pezzo)|skip|next|salta)(?:\s+(?:per\s+favore|ora|adesso))*$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:traccia|canzone|brano|video|pezzo)\s+(?:prossim[ao]|successiv[ao]|dopo)$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:avanti|successivo|prossimo)$", OPZIONI) Then
+                ImpostaControlloRiproduzione(comando, "successivo")
+                Return True
+            End If
+
+            If Regex.IsMatch(t, "^(?:(?:per\s+favore|ora|adesso|dai|ok)\s+)*(?:(?:vai\s+(?:alla|al|a)|passa\s+(?:alla|al|a)|torna\s+(?:alla|al|a|su)|torna\s+indietro\s+(?:alla|al|a)|indietro|riproduci|rimetti|metti|riascolta|fammi\s+riascoltare)\s+)?(?:(?:la|il)\s*)?(?:precedente|prima|di\s+prima|ultim[ao])\s+(?:traccia|canzone|brano|video|pezzo|elemento)(?:\s+(?:per\s+favore|ora|adesso))*$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:(?:per\s+favore|ora|adesso|dai|ok)\s+)*(?:torna|vai|ritorna)\s+(?:indietro|alla\s+precedente|a\s+quella\s+di\s+prima|a\s+quella\s+prima)(?:\s+(?:per\s+favore|ora|adesso))*$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:(?:per\s+favore|ora|adesso|dai|ok)\s+)*(?:rimetti|riascolta|rifammi\s+sentire|riproduci)\s+(?:quella|quello)\s+di\s+prima$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:(?:per\s+favore|ora|adesso|dai|ok)\s+)*(?:previous|prev)(?:\s+(?:traccia|canzone|brano|video|pezzo))?$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:traccia|canzone|brano|video|pezzo)\s+(?:precedente|prima)$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:indietro|precedente)$", OPZIONI) Then
+                ImpostaControlloRiproduzione(comando, "precedente")
+                Return True
+            End If
+
+            If Regex.IsMatch(t, "^(?:alza|aumenta|alza(?:mi)?|alzar[ei]|pi[uù]\s+forte)\s*(?:(?:il|lo)\s*)?(?:volume)?$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:volume\s+(?:su|alto|pi[uù]\s+alto)|alza\s+il\s+volume)$", OPZIONI) Then
+                ImpostaControlloRiproduzione(comando, "volume_su")
+                Return True
+            End If
+
+            If Regex.IsMatch(t, "^(?:abbassa|diminuisci|abbassa(?:mi)?|abbassar[ei]|pi[uù]\s+piano)\s*(?:(?:il|lo)\s*)?(?:volume)?$", OPZIONI) OrElse
+               Regex.IsMatch(t, "^(?:volume\s+(?:gi[uù]|basso|pi[uù]\s+basso)|abbassa\s+il\s+volume)$", OPZIONI) Then
+                ImpostaControlloRiproduzione(comando, "volume_giu")
+                Return True
+            End If
+
+            Return False
+        Catch ex As Exception
+            log.ScriviLog("InterpreteComandiVocali.ProvaControlloRiproduzione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            Return False
+        End Try
+    End Function
+
+    Private Sub ImpostaControlloRiproduzione(comando As ComandoVocale, azione As String)
+        comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+        comando.Argomento = azione
+    End Sub
+
+    Private Function ProvaChiamata(frase As String, comando As ComandoVocale) As Boolean
+        Try
+            Dim m As Match = Regex.Match(If(frase, ""), "^(?:chiama|chiamare|telefona(?:re)?|componi|comporre|fai\s+(?:una\s+)?chiamata|fammi\s+(?:una\s+)?chiamata)\s+(?:(?:a|ad|al|alla|il|lo|la|l')\s+)?(?<n>.+)$", OPZIONI)
+            If Not m.Success Then Return False
+
+            Dim nome As String = PulisciBordi(m.Groups("n").Value)
+            nome = Regex.Replace(nome, "^(?:il\s+numero\s+(?:di\s+)?|numero\s+)", "", OPZIONI).Trim()
+            If nome = "" Then Return False
+            If Regex.IsMatch(nome, "^(?:telefono|cellulare|agenda|posta|radio|youtube|meteo)$", OPZIONI) Then Return False
+
+            comando.Tipo = TipoComandoVocale.ChiamaTelefono
+            comando.Argomento = nome
+            comando.Destinatario = nome
+            Return True
+        Catch ex As Exception
+            log.ScriviLog("InterpreteComandiVocali.ProvaChiamata: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            Return False
+        End Try
+    End Function
+
     Private Function ProvaApriSezione(frase As String, comando As ComandoVocale) As Boolean
         Try
-            Dim m As Match = Regex.Match(frase, "^(?:apri|aprimi|aprire|vai\s+(?:a|al|alla|alle|ai|in|nella|nel|sulla|sul)|mostra(?:mi)?|portami\s+(?:a|al|alla|in|nella|nel))\s+(?:(?:la|il|l'|le|i|lo|gli)\s*)?(?<s>posta|e-?\s?mail|mail|email|agenda|rubrica|contatti|meteo|radio|" & YOUTUBE & "|intelligenza\s+artificiale|calendario)\b", OPZIONI)
+            Dim m As Match = Regex.Match(frase, "^(?:apri|aprimi|aprire|vai\s+(?:a|al|alla|alle|ai|in|nella|nel|sulla|sul|all'|allo|su)|mostra(?:mi)?|portami\s+(?:a|al|alla|in|nella|nel|su|sul|sulla|all'))\s*(?:(?:la|il|l'|le|i|lo|gli)\s*)?(?:(?:sezione|programma|applicazione|pagina)\s+(?:(?:di|del|della|dell')\s*)?(?:(?:la|il|l')\s*)?)?(?<s>posta|e-?\s?mail|mail|email|agenda|rubrica|contatti|meteo|radio|" & YOUTUBE & "|intelligenza\s+artificiale|calendario)\b", OPZIONI)
             If Not m.Success Then Return False
 
             Dim sezione As String = m.Groups("s").Value.ToLowerInvariant().Replace(" ", "").Replace("-", "")
@@ -925,7 +1371,23 @@ Public Class InterpreteComandiVocali
         New Tuple(Of String, TipoComandoVocale, String)("apri youtube", TipoComandoVocale.ApriSezione, "youtube"),
         New Tuple(Of String, TipoComandoVocale, String)("apri la posta", TipoComandoVocale.ApriSezione, "posta"),
         New Tuple(Of String, TipoComandoVocale, String)("apri l'agenda", TipoComandoVocale.ApriSezione, "agenda"),
-        New Tuple(Of String, TipoComandoVocale, String)("apri la rubrica", TipoComandoVocale.ApriSezione, "rubrica")
+        New Tuple(Of String, TipoComandoVocale, String)("apri la rubrica", TipoComandoVocale.ApriSezione, "rubrica"),
+        New Tuple(Of String, TipoComandoVocale, String)("metti in pausa", TipoComandoVocale.ControlloRiproduzione, "pausa"),
+        New Tuple(Of String, TipoComandoVocale, String)("pausa", TipoComandoVocale.ControlloRiproduzione, "pausa"),
+        New Tuple(Of String, TipoComandoVocale, String)("alza il volume", TipoComandoVocale.ControlloRiproduzione, "volume_su"),
+        New Tuple(Of String, TipoComandoVocale, String)("abbassa il volume", TipoComandoVocale.ControlloRiproduzione, "volume_giu"),
+        New Tuple(Of String, TipoComandoVocale, String)("traccia successiva", TipoComandoVocale.ControlloRiproduzione, "successivo"),
+        New Tuple(Of String, TipoComandoVocale, String)("traccia precedente", TipoComandoVocale.ControlloRiproduzione, "precedente"),
+        New Tuple(Of String, TipoComandoVocale, String)("video successivo", TipoComandoVocale.ControlloRiproduzione, "successivo"),
+        New Tuple(Of String, TipoComandoVocale, String)("video precedente", TipoComandoVocale.ControlloRiproduzione, "precedente"),
+        New Tuple(Of String, TipoComandoVocale, String)("canzone successiva", TipoComandoVocale.ControlloRiproduzione, "successivo"),
+        New Tuple(Of String, TipoComandoVocale, String)("canzone precedente", TipoComandoVocale.ControlloRiproduzione, "precedente"),
+        New Tuple(Of String, TipoComandoVocale, String)("riproduci il mio mix", TipoComandoVocale.RiproduciMixYoutube, ""),
+        New Tuple(Of String, TipoComandoVocale, String)("riproduci il mio mix da youtube", TipoComandoVocale.RiproduciMixYoutube, ""),
+        New Tuple(Of String, TipoComandoVocale, String)("metti il mio mix", TipoComandoVocale.RiproduciMixYoutube, ""),
+        New Tuple(Of String, TipoComandoVocale, String)("metti il mio mix di youtube", TipoComandoVocale.RiproduciMixYoutube, ""),
+        New Tuple(Of String, TipoComandoVocale, String)("ferma la musica", TipoComandoVocale.ControlloRiproduzione, "stop"),
+        New Tuple(Of String, TipoComandoVocale, String)("ferma il video", TipoComandoVocale.ControlloRiproduzione, "stop")
     }
 
     Private Shared Function LettereComando(testo As String) As String
@@ -942,22 +1404,7 @@ Public Class InterpreteComandiVocali
             Dim a As String = LettereComando(primo)
             Dim b As String = LettereComando(secondo)
             If a.Length = 0 OrElse b.Length = 0 Then Return 0.0
-            Dim precedente(b.Length) As Integer
-            Dim corrente(b.Length) As Integer
-            For j As Integer = 0 To b.Length
-                precedente(j) = j
-            Next
-            For i As Integer = 1 To a.Length
-                corrente(0) = i
-                For j As Integer = 1 To b.Length
-                    Dim costo As Integer = If(a(i - 1) = b(j - 1), 0, 1)
-                    corrente(j) = Math.Min(Math.Min(corrente(j - 1) + 1, precedente(j) + 1), precedente(j - 1) + costo)
-                Next
-                Dim scambio As Integer() = precedente
-                precedente = corrente
-                corrente = scambio
-            Next
-            Return 1.0 - precedente(b.Length) / CDbl(Math.Max(a.Length, b.Length))
+            Return 1.0 - DistanzaParole(a, b) / CDbl(Math.Max(a.Length, b.Length))
         Catch ex As Exception
             log.ScriviLog("InterpreteComandiVocali.SomiglianzaComando: " & ex.Message & Environment.NewLine & ex.StackTrace)
             Return 0.0

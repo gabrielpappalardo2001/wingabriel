@@ -17,6 +17,73 @@ Imports System.Xml.Linq
 
 ' Gestione dell'aggiornamento automatico del programma e dell'interfaccia grafica dedicata, con chiusura pulita dei lettori di
 ' schermo e supporto per l'audio WASAPI.
+Friend NotInheritable Class ProdottoAggiornato
+
+    Private Shared ReadOnly _scuola As Boolean = Calcola()
+
+    ' L'aggiornatore è uno solo per WinGabriel e per WinGabriel Scuola: aggiorna il prodotto che lo ha avviato. Lo dice l'argomento
+    ' /prodotto:wgscuola, oppure la cartella: con WinGabrielScuola.exe e senza wingabriel.exe è la scuola.
+    Private Shared Function Calcola() As Boolean
+        Try
+            For Each a As String In Environment.GetCommandLineArgs().Skip(1)
+                If String.Equals(a.Trim().TrimStart("/"c, "-"c), "prodotto:wgscuola", StringComparison.OrdinalIgnoreCase) Then Return True
+            Next
+            Dim cartella As String = AppDomain.CurrentDomain.BaseDirectory
+            Return File.Exists(Path.Combine(cartella, "WinGabrielScuola.exe")) AndAlso Not File.Exists(Path.Combine(cartella, "wingabriel.exe"))
+        Catch
+            Return False
+        End Try
+    End Function
+
+    Friend Shared ReadOnly Property Scuola As Boolean
+        Get
+            Return _scuola
+        End Get
+    End Property
+
+    ''' <summary>Il nome del prodotto nel rilascio firmato.</summary>
+    Friend Shared ReadOnly Property Nome As String
+        Get
+            Return If(_scuola, "wgscuola", "wingabriel")
+        End Get
+    End Property
+
+    ''' <summary>Il nome che si sente nei messaggi.</summary>
+    Friend Shared ReadOnly Property Visibile As String
+        Get
+            Return If(_scuola, "WinGabriel Scuola", "WinGabriel")
+        End Get
+    End Property
+
+    Friend Shared ReadOnly Property Eseguibile As String
+        Get
+            Return If(_scuola, "WinGabrielScuola.exe", "wingabriel.exe")
+        End Get
+    End Property
+
+    Friend Shared ReadOnly Property Processo As String
+        Get
+            Return If(_scuola, "WinGabrielScuola", "wingabriel")
+        End Get
+    End Property
+
+    ''' <summary>La cartella dentro Programmi in cui il prodotto si installa.</summary>
+    Friend Shared ReadOnly Property CartellaProgrammi As String
+        Get
+            Return If(_scuola, "WinGabriel Scuola", "WinGabriel")
+        End Get
+    End Property
+
+    ''' <summary>I dati della scuola: nei dati locali dell'utente se installata in Programmi, altrimenti la cartella scuola accanto al programma.</summary>
+    Friend Shared Function CartellaDatiScuola(programma As String) As String
+        If ConfigurazioneAggiornamento.InstallatoInProgrammi(programma) Then
+            Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinGabriel", "scuola")
+        End If
+        Return Path.Combine(programma, "scuola")
+    End Function
+
+End Class
+
 Friend NotInheritable Class ImprontaSha256
 
     Private Shared ReadOnly _costanti As UInteger() = New UInteger() { _
@@ -456,7 +523,7 @@ Friend NotInheritable Class ConfigurazioneAggiornamento
             Dim cercato As String = programma.TrimEnd("\"c)
             For Each cartella As String In cartelleProgrammi
                 If String.IsNullOrWhiteSpace(cartella) Then Continue For
-                If String.Equals(cercato, Path.Combine(cartella, "WinGabriel").TrimEnd("\"c), StringComparison.OrdinalIgnoreCase) Then Return True
+                If String.Equals(cercato, Path.Combine(cartella, ProdottoAggiornato.CartellaProgrammi).TrimEnd("\"c), StringComparison.OrdinalIgnoreCase) Then Return True
             Next
         Catch
         End Try
@@ -469,6 +536,7 @@ Friend NotInheritable Class ConfigurazioneAggiornamento
     '   portatile: config accanto al programma, poi dati\config (versioni di prima), poi i dati locali dell'utente.
     Private Shared Function PercorsoConfigurazioneAggiornamento() As String
         Dim programma As String = AppDomain.CurrentDomain.BaseDirectory.TrimEnd("\"c)
+        If ProdottoAggiornato.Scuola Then Return Path.Combine(ProdottoAggiornato.CartellaDatiScuola(programma), "config", "config.xml")
         Dim primo As String = Path.Combine(programma, "config", "config.xml")
         Try
             Dim datiLocali As String = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinGabriel", "config", "config.xml")
@@ -2167,6 +2235,7 @@ Friend NotInheritable Class CacheImpronte
     Friend Shared Function CartellaCacheAggiornamento(ByVal cartellaBase As String) As String
         Try
             Dim programma As String = cartellaBase.TrimEnd("\"c)
+            If ProdottoAggiornato.Scuola Then Return Path.Combine(ProdottoAggiornato.CartellaDatiScuola(programma), "cache")
             If ConfigurazioneAggiornamento.InstallatoInProgrammi(programma) Then
                 Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinGabriel", "cache")
             End If
@@ -2606,9 +2675,8 @@ End Class
 
 Friend Class GestoreAggiornamento
 
-    Private Const APP_NOME As String = "wingabriel"
+    Private Shared ReadOnly APP_NOME As String = ProdottoAggiornato.Nome
     Private Const NUMERO_MASSIMO_DOWNLOAD_PARALLELI As Integer = 6
-    Private Const TOLLERANZA_SECONDI_DATA As Integer = 2
     ' Giri su tutte le sorgenti (sito e GitHub) per ogni file, e secondi senza dati dopo cui una connessione si considera bloccata.
     Private Const GIRI_PER_FILE As Integer = 3
     Private Const SECONDI_SENZA_DATI As Integer = 60
@@ -4023,7 +4091,7 @@ Friend Class FinestraAvanzamentoAggiornamento
             If _modalitaRipristino Then
                 Text = "Ripristino della versione precedente in corso"
             Else
-                Text = "Aggiornamento di WinGabriel in corso"
+                Text = "Aggiornamento di " & ProdottoAggiornato.Visibile & " in corso"
             End If
 
             StartPosition = FormStartPosition.CenterScreen
@@ -4082,7 +4150,7 @@ Friend Class FinestraAvanzamentoAggiornamento
             _threadAggiornamento.Name = "WgAggiornamento"
             _threadAggiornamento.Start()
 
-            Parla(NomeOperazione() & " di WinGabriel in corso. Premere freccia su o freccia giu per conoscere la percentuale.", True)
+            Parla(NomeOperazione() & " di " & ProdottoAggiornato.Visibile & " in corso. Premere freccia su o freccia giu per conoscere la percentuale.", True)
         Catch ex As Exception
             RegistroAggiornamento.Scrivi("FinestraAvanzamentoAggiornamento.AlCaricamento: " & ex.Message)
         End Try
@@ -4159,7 +4227,7 @@ Friend Class FinestraAvanzamentoAggiornamento
             _barra.Testo = messaggio
             Text = NomeOperazione() & " terminato"
 
-            Parla(messaggio & " Premere invio per riaprire WinGabriel.", True)
+            Parla(messaggio & " Premere invio per riaprire " & ProdottoAggiornato.Visibile & ".", True)
         Catch ex As Exception
             RegistroAggiornamento.Scrivi("FinestraAvanzamentoAggiornamento.AlTermineAggiornamento: " & ex.Message)
         End Try
@@ -4335,7 +4403,7 @@ Friend Class FinestraAvanzamentoAggiornamento
 
     Friend Shared Sub AvviaApplicazionePrincipale()
         Try
-            Dim percorso As String = Path.Combine(Application.StartupPath, "wingabriel.exe")
+            Dim percorso As String = Path.Combine(Application.StartupPath, ProdottoAggiornato.Eseguibile)
 
             If Not File.Exists(percorso) Then
                 Return
@@ -4566,9 +4634,9 @@ Public Class UpdateForm
             _modalitaRipristino = RipristinoRichiesto()
 
             If _modalitaRipristino Then
-                Text = "Ripristino versione precedente di WinGabriel"
+                Text = "Ripristino versione precedente di " & ProdottoAggiornato.Visibile & ""
             Else
-                Text = "Aggiornamento software WinGabriel"
+                Text = "Aggiornamento software " & ProdottoAggiornato.Visibile & ""
             End If
 
             StartPosition = FormStartPosition.CenterScreen
@@ -4594,11 +4662,11 @@ Public Class UpdateForm
             _menu.AccessibleRole = AccessibleRole.List
 
             If _modalitaRipristino Then
-                _menu.Titolo = "Si vuole ripristinare la versione precedente di WinGabriel?"
+                _menu.Titolo = "Si vuole ripristinare la versione precedente di " & ProdottoAggiornato.Visibile & "?"
                 _menu.AggiungiVoce(VOCE_RIPRISTINA)
                 _menu.AggiungiVoce(VOCE_ANNULLA)
             Else
-                _menu.Titolo = "Si vuole aggiornare WinGabriel?"
+                _menu.Titolo = "Si vuole aggiornare " & ProdottoAggiornato.Visibile & "?"
                 _menu.AggiungiVoce(VOCE_INSTALLA)
                 _menu.AggiungiVoce(VOCE_ANNULLA)
             End If
@@ -4627,11 +4695,11 @@ Public Class UpdateForm
     Private Sub AnnunciaAperturaMenu()
         Try
             If _modalitaRipristino Then
-                Parla("Inizializzazione ripristino di WinGabriel.", True)
+                Parla("Inizializzazione ripristino di " & ProdottoAggiornato.Visibile & ".", True)
 
                 If Not GestoreAggiornamento.EsisteVersionePrecedente(Application.StartupPath) Then
                     _menu.Titolo = "Nessuna versione precedente disponibile"
-                    Parla("Nessuna versione precedente disponibile. Premere invio per riaprire WinGabriel.", False)
+                    Parla("Nessuna versione precedente disponibile. Premere invio per riaprire " & ProdottoAggiornato.Visibile & ".", False)
                     Return
                 End If
 
@@ -4641,10 +4709,10 @@ Public Class UpdateForm
                     Parla(descrizione & ".", False)
                 End If
 
-                Parla("Si vuole ripristinare la versione precedente di WinGabriel?", False)
+                Parla("Si vuole ripristinare la versione precedente di " & ProdottoAggiornato.Visibile & "?", False)
             Else
-                Parla("Inizializzazione aggiornamento di WinGabriel.", True)
-                Parla("Si vuole aggiornare WinGabriel?", False)
+                Parla("Inizializzazione aggiornamento di " & ProdottoAggiornato.Visibile & ".", True)
+                Parla("Si vuole aggiornare " & ProdottoAggiornato.Visibile & "?", False)
             End If
 
             Parla(_menu.TestoSelezionato, False)
@@ -4797,7 +4865,7 @@ Public Class UpdateForm
 
             If Not ChiudiApplicazionePrincipale() Then
                 _avviato = False
-                Parla("Impossibile chiudere WinGabriel. Chiudere manualmente il programma e riprovare.", True)
+                Parla("Impossibile chiudere " & ProdottoAggiornato.Visibile & ". Chiudere manualmente il programma e riprovare.", True)
                 Return
             End If
 
@@ -4835,7 +4903,7 @@ Public Class UpdateForm
 
     Private Function ChiudiApplicazionePrincipale() As Boolean
         Try
-            Dim processi() As Process = Process.GetProcessesByName("wingabriel")
+            Dim processi() As Process = Process.GetProcessesByName(ProdottoAggiornato.Processo)
 
             If processi Is Nothing OrElse processi.Length = 0 Then
                 Return True
@@ -4871,7 +4939,7 @@ Public Class UpdateForm
             Catch
             End Try
 
-            Dim rimasti() As Process = Process.GetProcessesByName("wingabriel")
+            Dim rimasti() As Process = Process.GetProcessesByName(ProdottoAggiornato.Processo)
 
             If rimasti IsNot Nothing AndAlso rimasti.Length > 0 Then
                 For Each processo As Process In rimasti

@@ -1,4 +1,5 @@
 ﻿Imports System.IO
+Imports System.Media
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
 Imports wgcontrols
@@ -19,6 +20,10 @@ Partial Friend NotInheritable Class ServiziPlugin
     Private ReadOnly _firmato As Boolean
     Private _nomeVisibile As String
     Private _attivo As Boolean = True
+    Private ReadOnly _suoniBrevi As New List(Of SoundPlayer)()
+    Private ReadOnly _casoSuoni As New Random()
+    Private _suonoContinuo As SoundPlayer
+    Private _nomeContinuo As String = ""
 
     Public Sub New(id As String, firmato As Boolean)
         _id = id
@@ -42,6 +47,7 @@ Partial Friend NotInheritable Class ServiziPlugin
 
     Friend Sub Disattiva()
         _attivo = False
+        FermaSuoni()
         RimuoviVociDaiMenuAperti()
     End Sub
 
@@ -189,6 +195,44 @@ Partial Friend NotInheritable Class ServiziPlugin
             sintesivocale.GetInstance().LeggiTesto(testo, False, If(interrompi, "Alta", "Normale"))
         Catch ex As Exception
             ScriviErrore("ServiziPlugin.Parla", ex)
+        End Try
+    End Sub
+
+    Public Sub Suona(nome As String) Implements IWGServiziPlugin.Suona
+        Try
+            If Not _attivo OrElse Not NomeSuonoValido(nome) Then Return
+            Dim percorso As String = ScegliSuono(nome)
+            If percorso = "" Then Return
+            Dim player As New SoundPlayer(percorso)
+            player.Play()
+            _suoniBrevi.Add(player)
+            While _suoniBrevi.Count > 6
+                Dim vecchio As SoundPlayer = _suoniBrevi(0)
+                _suoniBrevi.RemoveAt(0)
+                vecchio.Dispose()
+            End While
+        Catch ex As Exception
+            ScriviErrore("ServiziPlugin.Suona", ex)
+        End Try
+    End Sub
+
+    Public Sub SuonaContinuo(nome As String, attivo As Boolean) Implements IWGServiziPlugin.SuonaContinuo
+        Try
+            If Not _attivo Then Return
+            If Not attivo Then
+                FermaContinuo()
+                Return
+            End If
+            If Not NomeSuonoValido(nome) Then Return
+            If _suonoContinuo IsNot Nothing AndAlso String.Equals(_nomeContinuo, nome, StringComparison.OrdinalIgnoreCase) Then Return
+            Dim percorso As String = ScegliSuono(nome)
+            If percorso = "" Then Return
+            FermaContinuo()
+            _suonoContinuo = New SoundPlayer(percorso)
+            _suonoContinuo.PlayLooping()
+            _nomeContinuo = nome
+        Catch ex As Exception
+            ScriviErrore("ServiziPlugin.SuonaContinuo", ex)
         End Try
     End Sub
 
@@ -357,6 +401,10 @@ Partial Friend NotInheritable Class ServiziPlugin
         Return New GrigliaPluginImpl(Me, titolo, voci)
     End Function
 
+    Public Function NuovoSchermoGdi(titolo As String) As IWGSchermoGdiPlugin Implements IWGServiziPlugin.NuovoSchermoGdi
+        Return New SchermoGdiPluginImpl(Me, titolo)
+    End Function
+
 #End Region
 
 #Region "Menu principale, scrivania, notifiche"
@@ -464,16 +512,22 @@ Partial Friend NotInheritable Class ServiziPlugin
     Private ReadOnly _bloccoImpostazioni As New Object()
     Private _impostazioni As Dictionary(Of String, String)
 
-    Private Function PercorsoImpostazioni() As String
-        Dim cartella As String = CartellaDati
-        If cartella = "" Then Return ""
-        Return Path.Combine(cartella, "_impostazioni.txt")
+    Private Function PercorsoImpostazioni(Optional creaCartella As Boolean = True) As String
+        If creaCartella Then
+            Dim cartella As String = CartellaDati
+            If cartella = "" Then Return ""
+            Return Path.Combine(cartella, "_impostazioni.txt")
+        End If
+        ' in lettura la cartella non si crea: un plugin che non ha mai scritto niente non deve lasciarne una vuota
+        Dim radice As String = WGDatabase.CartellaBaseDatiEffettiva()
+        If String.IsNullOrWhiteSpace(radice) Then radice = WGDatabase.CartellaBaseDatiPredefinita()
+        Return Path.Combine(radice, "plugin", _id, "_impostazioni.txt")
     End Function
 
     Private Function ImpostazioniCaricate() As Dictionary(Of String, String)
         If _impostazioni Is Nothing Then
             Dim lette As New Dictionary(Of String, String)(StringComparer.Ordinal)
-            Dim percorso As String = PercorsoImpostazioni()
+            Dim percorso As String = PercorsoImpostazioni(False)
             If percorso <> "" AndAlso System.IO.File.Exists(percorso) Then
                 For Each riga As String In System.IO.File.ReadAllLines(percorso)
                     Dim uguale As Integer = riga.IndexOf("="c)
@@ -536,6 +590,59 @@ Partial Friend NotInheritable Class ServiziPlugin
             ScriviErrore("(plugin) " & If(origine, ""), ex)
             ContaErrore()
         Catch
+        End Try
+    End Sub
+
+    Private Shared Function NomeSuonoValido(nome As String) As Boolean
+        If String.IsNullOrWhiteSpace(nome) OrElse nome.Length > 40 Then Return False
+        For Each c As Char In nome
+            If Not (Char.IsLetterOrDigit(c) OrElse c = "_"c) Then Return False
+        Next
+        Return True
+    End Function
+
+    ''' <summary>Un WAV del plugin, nella cartella suoni del suo identificatore: nome.wav oppure nome_2 ... nome_6. Vuoto se non c'è.</summary>
+    Private Function ScegliSuono(nome As String) As String
+        Dim cartella As String = Path.Combine(WGGestorePlugin.CartellaPlugin(), "suoni", _id)
+        If Not Directory.Exists(cartella) Then Return ""
+        Dim trovati As New List(Of String)()
+        Dim primo As String = Path.Combine(cartella, nome & ".wav")
+        If File.Exists(primo) Then trovati.Add(primo)
+        For i As Integer = 2 To 6
+            Dim altro As String = Path.Combine(cartella, nome & "_" & i.ToString() & ".wav")
+            If Not File.Exists(altro) Then Exit For
+            trovati.Add(altro)
+        Next
+        If trovati.Count = 0 Then Return ""
+        Return trovati(_casoSuoni.Next(trovati.Count))
+    End Function
+
+    Private Sub FermaContinuo()
+        If _suonoContinuo Is Nothing Then Return
+        Try
+            _suonoContinuo.Stop()
+            _suonoContinuo.Dispose()
+        Catch ex As Exception
+            log.ScriviLog("ServiziPlugin.FermaContinuo: " & ex.Message)
+        End Try
+        _suonoContinuo = Nothing
+        _nomeContinuo = ""
+    End Sub
+
+    Private Sub FermaSuoni()
+        Try
+            FermaContinuo()
+            For Each player As SoundPlayer In _suoniBrevi
+                Try
+                    player.Stop()
+                    player.Dispose()
+                Catch exUno As Exception
+                    log.ScriviLog("ServiziPlugin.FermaSuoni: " & exUno.Message)
+                End Try
+            Next
+            _suoniBrevi.Clear()
+        Catch ex As Exception
+            log.ScriviLog("ServiziPlugin.FermaSuoni: " & ex.Message)
         End Try
     End Sub
 

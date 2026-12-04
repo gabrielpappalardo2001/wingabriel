@@ -162,12 +162,6 @@ Friend NotInheritable Class MenuPalinsesto
         End Get
     End Property
 
-    Private ReadOnly Property NomeCanali As String
-        Get
-            Return If(ERadio, "radio", "canali")
-        End Get
-    End Property
-
     Private Sub Avviso(testo As String)
         Dim msg As New WGMessaggi()
         msg.Messaggio(testo)

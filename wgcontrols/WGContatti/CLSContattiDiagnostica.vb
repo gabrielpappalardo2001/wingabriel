@@ -248,22 +248,4 @@ Partial Public Class CLSContatti
         Return sb.ToString()
     End Function
 
-    ''' <summary>
-    ''' Salva la diagnostica in diagnostica.txt accanto al log e ne ritorna il percorso
-    ''' ("" se non e' stato possibile scrivere in nessuna cartella).
-    ''' </summary>
-    Public Function SalvaDiagnostica() As String
-        Dim testo As String = Diagnostica()
-        For Each cartella As String In CartelleLog()
-            Try
-                If Not Directory.Exists(cartella) Then Directory.CreateDirectory(cartella)
-                Dim percorso As String = Path.Combine(cartella, "diagnostica.txt")
-                File.WriteAllText(percorso, testo, New UTF8Encoding(False))
-                Return percorso
-            Catch
-            End Try
-        Next
-        Return ""
-    End Function
-
 End Class

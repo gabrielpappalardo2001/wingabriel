@@ -41,6 +41,7 @@ Partial Public Class Campi
     Public Event CampoConfermato(id As String)
 
     Public Sub New()
+        WGDb.WGAccessoNucleo.Richiedi()
         Try
             _motoreGrafico = New CampiFormInterno()
             AddHandler _motoreGrafico.EventoChiusura, AddressOf GestisciEventoChiusura
@@ -661,6 +662,10 @@ Partial Friend Class CampiFormInterno
 
     Private Async Sub OpzioneRiassumiTestoGlobale(sender As Object, e As EventArgs)
         Try
+            If TypeOf _controlloConFocusMenu Is WGWord Then
+                OpzioneRiassumiTestoWord(sender, e)
+                Return
+            End If
             Dim campoAttivo As WGCampiMovimento = TryCast(Me.ActiveControl, WGCampiMovimento)
             If campoAttivo Is Nothing Then Return
 
@@ -1013,7 +1018,7 @@ Partial Friend Class CampiFormInterno
             If menuOpzioniAperto Then Return
             Dim editor As WGWord = TryCast(Me.ActiveControl, WGWord)
             If editor Is Nothing OrElse editor.IsDisposed Then Return
-            editor.MostraMenuFormattazione()
+            apriOpzioni()
         Catch ex As Exception
             _logger.ScriviLog("CampiFormInterno._touk_FlickSu: " & ex.Message)
         End Try
@@ -1599,7 +1604,6 @@ Partial Friend Class CampiFormInterno
                 menuOpzioni.SelectedIndex = 0
             End If
             menuOpzioni.Focus()
-            _sintesiVocale.LeggiTesto(menuOpzioni.Titolo)
 
         Catch ex As Exception
             _logger.ScriviLog("CampiFormInterno.apriOpzioni: " & ex.Message)

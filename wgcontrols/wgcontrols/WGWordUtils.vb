@@ -47,28 +47,11 @@ Public Class WGWordUtils
 
     Private Shared ReadOnly NsW As XNamespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
     Private Shared ReadOnly NsR As XNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    Private Shared ReadOnly NsM As XNamespace = "http://schemas.openxmlformats.org/officeDocument/2006/math"
     Private Shared ReadOnly NsMc As XNamespace = "http://schemas.openxmlformats.org/markup-compatibility/2006"
-    Private Shared ReadOnly NsWp As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
     Private Shared ReadOnly NsA As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/main"
-    Private Shared ReadOnly NsPic As XNamespace = "http://schemas.openxmlformats.org/drawingml/2006/picture"
-    Private Shared ReadOnly NsV As XNamespace = "urn:schemas-microsoft-com:vml"
-    Private Shared ReadOnly NsO As XNamespace = "urn:schemas-microsoft-com:office:office"
     Private Shared ReadOnly NsWps As XNamespace = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
-    Private Shared ReadOnly NsWpg As XNamespace = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"
     Private Shared _bookmarkSaveCounter As Integer = 1
-
-    Private Shared ReadOnly EntriesSostituite As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
-        "word/document.xml",
-        "word/styles.xml",
-        "word/settings.xml",
-        "word/numbering.xml",
-        "word/comments.xml",
-        "word/footnotes.xml",
-        "word/endnotes.xml",
-        "[Content_Types].xml",
-        "_rels/.rels",
-        "word/_rels/document.xml.rels"
-    }
 
     Public Shared Function OttieniDimensioniTipoPagina(tipoPagina As String) As Tuple(Of Integer, Integer)
         Try
@@ -562,30 +545,6 @@ Public Class WGWordUtils
         If pageSettings IsNot Nothing Then
             For Each kvp In state.PageSettings
                 pageSettings(kvp.Key) = kvp.Value
-            Next
-        End If
-        Return state.Elements
-    End Function
-
-    Public Shared Function CaricaDocumentoCompleto(filePath As String, stopCheck As Func(Of Boolean), stiliTitolo As Dictionary(Of String, Integer), commentiPerParagrafo As Dictionary(Of String, List(Of String)), Optional pageSettings As Dictionary(Of String, Integer) = Nothing) As List(Of DocElement)
-        Dim state As New WGDocumentState()
-        If pageSettings IsNot Nothing Then state.PageSettings = pageSettings
-        If stiliTitolo IsNot Nothing Then state.StiliTitolo = stiliTitolo
-        If commentiPerParagrafo IsNot Nothing Then state.CommentiPerParagrafo = commentiPerParagrafo
-        CaricaDocumentoInStato(filePath, stopCheck, state)
-        If pageSettings IsNot Nothing Then
-            For Each kvp In state.PageSettings
-                pageSettings(kvp.Key) = kvp.Value
-            Next
-        End If
-        If stiliTitolo IsNot Nothing Then
-            For Each kvp In state.StiliTitolo
-                stiliTitolo(kvp.Key) = kvp.Value
-            Next
-        End If
-        If commentiPerParagrafo IsNot Nothing Then
-            For Each kvp In state.CommentiPerParagrafo
-                commentiPerParagrafo(kvp.Key) = kvp.Value
             Next
         End If
         Return state.Elements
@@ -1595,10 +1554,6 @@ Public Class WGWordUtils
         End Try
     End Sub
 
-    Private Shared Function state_GetMediaPath(nomeFileMedia As String) As String
-        Return "word/media/" & nomeFileMedia
-    End Function
-
     Private Shared Function OttieniChiaveRisoluzioneImmagine(run As DocRun) As String
         Try
             If run Is Nothing Then Return ""
@@ -1838,6 +1793,13 @@ Public Class WGWordUtils
                                     If Not ContieneSoloTxbx(r) Then runsDaElaborare.Add((r, False, ""))
                                 Next
                             End If
+                        ElseIf el.Name = NsM + "oMath" Then
+                            ' Una formula di Word: diventa testo in notazione matematica, da leggere e modificare.
+                            runsDaElaborare.Add((el, False, ""))
+                        ElseIf el.Name = NsM + "oMathPara" Then
+                            For Each formula As XElement In el.Elements(NsM + "oMath")
+                                runsDaElaborare.Add((formula, False, ""))
+                            Next
                         End If
                     Catch exEl As Exception
                         logger.ScriviLog($"ParseParagraphConMetadati element: {exEl.Message}")
@@ -1846,6 +1808,11 @@ Public Class WGWordUtils
 
                 For Each coppia In runsDaElaborare
                     Try
+                        If coppia.Elemento.Name = NsM + "oMath" Then
+                            Dim notazione As String = WGOmml.ANotazione(coppia.Elemento)
+                            If notazione <> "" Then newPara.Runs.Add(New DocRun() With {.Text = notazione, .IsMath = True})
+                            Continue For
+                        End If
                         Dim run = ParseRun(coppia.Elemento, immaginiMedia, mappaRelazioni)
                         If run Is Nothing Then Continue For
                         If coppia.IsHyperlink Then
@@ -2084,9 +2051,23 @@ Public Class WGWordUtils
                 End If
             End If
 
-            Dim t As XElement = r.Element(NsW + "t")
-            If t IsNot Nothing Then
-                newRun.Text = t.Value
+            ' Un run può avere più testi e a capo (Word scrive "riga uno", a capo, "riga due" nello stesso run): si leggono tutti, in ordine.
+            Dim testoRun As New System.Text.StringBuilder()
+            Dim haTestoRun As Boolean = False
+            For Each figlio As XElement In r.Elements()
+                If figlio.Name = NsW + "t" Then
+                    testoRun.Append(figlio.Value)
+                    haTestoRun = True
+                ElseIf figlio.Name = NsW + "br" Then
+                    Dim tipoBr As XAttribute = figlio.Attribute(NsW + "type")
+                    If tipoBr Is Nothing OrElse tipoBr.Value = "textWrapping" Then
+                        testoRun.Append(ControlChars.Lf)
+                        haTestoRun = True
+                    End If
+                End If
+            Next
+            If haTestoRun Then
+                newRun.Text = testoRun.ToString()
                 If rPr IsNot Nothing Then newRun.RawProperties = rPr.ToString()
                 Return newRun
             End If
@@ -2331,7 +2312,7 @@ Public Class WGWordUtils
         End Try
     End Function
 
-    Private Shared Function ConvertNameColorToHex(name As String) As String
+    Friend Shared Function ConvertNameColorToHex(name As String) As String
         If String.IsNullOrEmpty(name) Then Return "000000"
         Select Case name.Trim().ToLower()
             Case "nero" : Return "000000"
@@ -2351,7 +2332,7 @@ Public Class WGWordUtils
         End Select
     End Function
 
-    Private Shared Function ConvertHexToNameColor(hex As String) As String
+    Friend Shared Function ConvertHexToNameColor(hex As String) As String
         If String.IsNullOrEmpty(hex) OrElse hex.ToLower() = "auto" Then Return "Nero"
         Select Case hex.ToUpper()
             Case "000000" : Return "Nero"
@@ -2370,7 +2351,7 @@ Public Class WGWordUtils
         End Select
     End Function
 
-    Private Shared Function ConvertNameColorToHighlight(name As String) As String
+    Friend Shared Function ConvertNameColorToHighlight(name As String) As String
         If String.IsNullOrEmpty(name) Then Return "none"
         Select Case name.Trim().ToLower()
             Case "nero" : Return "black"
@@ -2387,7 +2368,7 @@ Public Class WGWordUtils
         End Select
     End Function
 
-    Private Shared Function ConvertHighlightToNameColor(hl As String) As String
+    Friend Shared Function ConvertHighlightToNameColor(hl As String) As String
         If String.IsNullOrEmpty(hl) Then Return "Nessuno"
         Select Case hl.Trim().ToLower()
             Case "black" : Return "Nero"
@@ -3451,8 +3432,6 @@ Public Class WGWordUtils
         End Try
     End Sub
 
-
-
     Public Shared Sub SalvaDocumentoDocxOpenXml(elements As List(Of DocElement), outputPath As String, immaginiMedia As Dictionary(Of String, Byte()), stiliTitolo As Dictionary(Of String, Integer), commentiPerParagrafo As Dictionary(Of String, List(Of String)), pageSettings As Dictionary(Of String, Integer), sourcePath As String, headerText As String, footerText As String)
         Dim tempFile As String = Path.Combine(Path.GetTempPath(), "wgword_ox_" & Path.GetRandomFileName() & ".docx")
         Try
@@ -3773,6 +3752,14 @@ Public Class WGWordUtils
 
     Private Shared Sub AggiungiRunOX(paragrafoOX As OX.Paragraph, mainPart As MainDocumentPart, run As DocRun, noteAPiePagina As Dictionary(Of Integer, String), noteDiChiusura As Dictionary(Of Integer, String), mappaHyperlinkRid As Dictionary(Of String, String), mappaRidInOutput As Dictionary(Of String, String), immaginiUsate As Dictionary(Of String, Byte()), mappaImmagineRidOX As Dictionary(Of String, String))
         Try
+            ' Una formula: nel file diventa una formula di Word (m:oMath), costruita dal testo in notazione matematica.
+            If run.IsMath AndAlso Not String.IsNullOrWhiteSpace(run.Text) Then
+                Dim formulaOmml As String = WGOmml.DaNotazione(run.Text)
+                If formulaOmml <> "" Then
+                    paragrafoOX.AppendChild(New DocumentFormat.OpenXml.Math.OfficeMath(formulaOmml))
+                    Return
+                End If
+            End If
             If run.IsImage Then
                 Dim chiave As String = OttieniChiaveRisoluzioneImmagine(run)
                 If String.IsNullOrEmpty(chiave) OrElse Not mappaRidInOutput.ContainsKey(chiave) Then

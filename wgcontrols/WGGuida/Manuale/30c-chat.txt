@@ -1,0 +1,63 @@
+﻿La chat
+
+Che cos'è la chat
+
+La chat consente di scrivere messaggi a una persona alla volta tra gli utenti di WinGabriel. Non ci sono gruppi.
+
+Trovi questa funzione nel {menu}, alla voce "Chat", accanto alla voce "Giochi".
+
+L'account e l'archivio
+
+Per usare la chat utilizzi lo stesso nome utente e la stessa password che usi per i giochi. C'è un solo account per entrambe le cose. Al primo accesso crei l'account oppure entri con quello che hai già.
+
+La password serve anche per aprire l'archivio dei messaggi salvato su questo computer. Il servizio cloud Filen di WinGabriel sincronizza lo storico delle conversazioni, non il dispositivo.
+
+Le notifiche dei messaggi
+
+La chat rimane in ascolto fino a quando WinGabriel è aperto. Se arriva un messaggio mentre la chat è chiusa, compare una notifica nel centro notifiche. WinGabriel chiede se vuoi leggerlo pronunciando "Nuovo messaggio da" seguito dal nome e poi "Vuoi leggerlo?".
+
+Il menu della chat
+
+Nel menu "Chat" trovi quattro voci.
+
+"Scrivi a": apre l'elenco dei tuoi contatti. In cima trovi le persone che ti hanno chiesto di scrivervi. Seguono le persone con messaggi non ancora letti. Dopo ci sono gli altri contatti in ordine alfabetico. In fondo all'elenco trovi le opzioni "A un altro nome utente" e "Con un codice".
+
+"Utenti in linea": mostra l'elenco di chi è collegato in questo momento. Premi Invio su un nome per preparare la richiesta di contatto. Se non c'è nessuno collegato, la voce dice "Nessuno è in linea adesso".
+
+"Utenti bloccati": mostra l'elenco delle persone che hai bloccato. Ogni voce dell'elenco è composta da "Sblocca" seguito dal nome. Se non hai bloccato nessuno, un messaggio lo dice.
+
+"Esci dalla chat": chiude il menu della chat.
+
+Come iniziare una conversazione
+
+Le persone possono individuarti tramite il tuo nome utente. Per iniziare tu una conversazione usa le voci in fondo all'elenco dei contatti.
+
+"A un altro nome utente": scrivi il nome utente della persona. WinGabriel prepara una richiesta. Quando la persona si collega e accetta, vi potete scrivere. Se la persona non è collegata, la richiesta arriva più tardi, anche a chat chiusa. Se la persona non viene individuata o non può essere contattata, un messaggio ti avvisa.
+
+"Con un codice": scrivi o incolla il codice della persona, che comincia con WGC1. Anche in questo caso parte una richiesta di contatto.
+
+Quando qualcuno ti chiede di scrivere, il suo nome compare nell'elenco dei contatti. Premi Invio sul suo nome per ascoltare il messaggio che chiede se "vuole scriverti. Accetti?". Trovi le scelte "Sì, accetta" e "No, rifiuta".
+
+Se la persona a cui hai scritto non ha ancora accettato, aprendo il suo nome ascolti un messaggio. Un messaggio dice che non ha ancora accettato e che la richiesta arriverà quando sarà collegata.
+
+Leggere e inviare i messaggi
+
+La conversazione è un elenco di messaggi, come nell'intelligenza artificiale. L'elenco si apre sull'ultimo messaggio.
+
+Premi Invio su un messaggio per leggerlo per intero.
+
+In fondo all'elenco trovi la voce "Scrivi un messaggio". Premi Invio su questa voce per aprire il campo in cui scrivere.
+
+Le opzioni della conversazione
+
+Nella conversazione premi Alt per aprire il pannello delle opzioni.
+
+"Cambia il nome": modifica il nome con cui compare il contatto nell'elenco. Questa scelta vale solo per te.
+
+"Blocca": blocca la persona. Se è già bloccata, trovi la voce "Sblocca". La persona bloccata non ti può più scrivere e non può entrare nelle tue partite. Non saprà di essere stata bloccata e tu non ricevi più niente da lei. WinGabriel chiede una conferma prima di procedere.
+
+"Elimina la conversazione": elimina il contatto e cancella i messaggi da questo computer. Anche per questa scelta WinGabriel chiede una conferma.
+
+Scrivere durante una partita
+
+Nel pannello delle opzioni che apri con Alt durante una partita, per ogni altro giocatore trovi la voce "Scrivi in privato a" seguita dal suo nome. Se la premi, apri direttamente la chat con lui.

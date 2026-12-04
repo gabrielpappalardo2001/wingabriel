@@ -26,9 +26,23 @@ Public NotInheritable Class WGModalita
     Private Sub New()
     End Sub
 
+    ''' <summary>Vero se gira WinGabriel Scuola, il programma a parte.</summary>
+    Public Shared ReadOnly Property ProgrammaScuola As Boolean
+        Get
+            Return WGDb.WGScuolaNucleo.ProgrammaScuola
+        End Get
+    End Property
+
     ''' <summary>Vero in modalità smart (predefinita). Resta uguale per tutta la sessione.</summary>
     Public Shared ReadOnly Property Smart As Boolean
         Get
+            ' La modalità scuola, la verifica e la stretta usano sempre la classica: un solo menu, senza scrivania, notifiche e applicazioni separate.
+            ' In WinGabriel Scuola la scrivania (modalità smart) c'è solo se scelta, e mai in verifica.
+            If WGDb.WGScuolaNucleo.Attiva AndAlso (Not WGDb.WGScuolaNucleo.ProgrammaScuola OrElse WGDb.WGScuolaNucleo.Ristretta) Then Return False
+            If WGDb.WGScuolaNucleo.ProgrammaScuola Then
+                If _smart < 0 Then _smart = If(Salvata() = ValoreSmart, 1, 0)
+                Return _smart = 1
+            End If
             If _smart < 0 Then _smart = If(Salvata() = ValoreClassica, 0, 1)
             Return _smart = 1
         End Get

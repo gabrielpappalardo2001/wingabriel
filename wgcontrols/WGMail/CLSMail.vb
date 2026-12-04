@@ -685,12 +685,24 @@ Partial Public Class CLSMail
         End Try
     End Function
 
-    Public Function OttieniElencoAccount(Optional soloAttivi As Boolean = False) As List(Of ImpostazioniAccountMail)
+    ''' <summary>
+    ''' Un account che serve solo per agenda e rubrica (per esempio Nextcloud): niente server di posta, solo indirizzi CalDAV o CardDAV.
+    ''' Non è una casella di posta, quindi non compare nei menu della posta.
+    ''' </summary>
+    Public Shared Function AccountSoloDav(a As ImpostazioniAccountMail) As Boolean
+        If a Is Nothing Then Return False
+        If Not String.IsNullOrWhiteSpace(a.ServerImap) OrElse Not String.IsNullOrWhiteSpace(a.ServerPop3) OrElse Not String.IsNullOrWhiteSpace(a.ServerSmtp) Then Return False
+        If String.IsNullOrWhiteSpace(a.NomeUtente) Then Return False
+        Return Not String.IsNullOrWhiteSpace(a.UrlRubricaCardDav) OrElse Not String.IsNullOrWhiteSpace(a.UrlAgendaCalDav)
+    End Function
+
+    Public Function OttieniElencoAccount(Optional soloAttivi As Boolean = False, Optional includiSoloDav As Boolean = False) As List(Of ImpostazioniAccountMail)
         Dim risultato As New List(Of ImpostazioniAccountMail)
         Try
             Dim tabella As DataTable = _db.OttieniTuttiIRecord(NomeTabellaAccount, "NomeVisualizzato ASC")
             For Each riga As DataRow In tabella.Rows
                 Dim impostazioni As ImpostazioniAccountMail = RigaVersoImpostazioniAccount(riga)
+                If Not includiSoloDav AndAlso AccountSoloDav(impostazioni) Then Continue For
                 If Not soloAttivi OrElse impostazioni.Attivo Then risultato.Add(impostazioni)
             Next
         Catch ex As Exception
@@ -1076,11 +1088,30 @@ Partial Public Class CLSMail
     ' INVIO - con e senza allegati, dall'account indicato
     ' ============================================================================================
 
+    ''' <summary>Vero se in questa sessione la posta può inviare: no in verifica e in stretta, in scuola solo se l'insegnante ha attivato la voce Mail.</summary>
+    Public Shared Function InvioConsentito() As Boolean
+        Try
+            If Not WGDb.WGScuolaNucleo.Attiva Then Return True
+            If WGDb.WGScuolaNucleo.Ristretta Then Return False
+            Return WGDb.WGScuolaNucleo.VoceMenuConsentita("Mail", False)
+        Catch ex As Exception
+            Dim l As New Logger()
+            l.ScriviLog("CLSMail.InvioConsentito: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    Public Const TestoNonConsentito As String = "Operazione non consentita in modalità scuola."
+
     Public Function InviaMessaggio(chiaveAccount As String, destinatari As List(Of String), oggetto As String, corpo As String, corpoHtml As Boolean,
                                     Optional cc As List(Of String) = Nothing,
                                     Optional ccn As List(Of String) = Nothing,
                                     Optional percorsiAllegati As List(Of String) = Nothing) As Boolean
         _ultimoErrore = ""
+        If Not InvioConsentito() Then
+            _ultimoErrore = TestoNonConsentito
+            Return False
+        End If
         Try
             Dim impostazioni As ImpostazioniAccountMail = OttieniAccount(chiaveAccount)
             If impostazioni Is Nothing Then
@@ -3792,7 +3823,7 @@ Partial Public Class CLSMail
     Public Function SincronizzaRubricaTuttiGliAccount(contatti As CLSContatti) As Integer
         Dim totale As Integer = 0
         Try
-            For Each impostazioni As ImpostazioniAccountMail In OttieniElencoAccount(True)
+            For Each impostazioni As ImpostazioniAccountMail In OttieniElencoAccount(True, True)
                 If AccountSupportaRubrica(impostazioni) Then
                     totale += SincronizzaRubrica(impostazioni.Chiave, contatti)
                 Else
@@ -3892,7 +3923,7 @@ Partial Public Class CLSMail
     Public Function SincronizzaEliminazioniContattiTuttiGliAccount(contatti As CLSContatti) As Integer
         Dim totale As Integer = 0
         Try
-            For Each impostazioni As ImpostazioniAccountMail In OttieniElencoAccount(True)
+            For Each impostazioni As ImpostazioniAccountMail In OttieniElencoAccount(True, True)
                 If AccountSupportaRubrica(impostazioni) Then
                     totale += SincronizzaEliminazioniContatti(impostazioni.Chiave, contatti)
                 End If
@@ -3957,7 +3988,7 @@ Partial Public Class CLSMail
     Public Function SincronizzaContattiManualiVersoServerTuttiGliAccount(contatti As CLSContatti) As Integer
         Dim totale As Integer = 0
         Try
-            For Each impostazioni As ImpostazioniAccountMail In OttieniElencoAccount(True)
+            For Each impostazioni As ImpostazioniAccountMail In OttieniElencoAccount(True, True)
                 If AccountSupportaRubrica(impostazioni) Then
                     totale += SincronizzaContattiManualiVersoServer(impostazioni.Chiave, contatti)
                 End If
@@ -5375,7 +5406,7 @@ Partial Public Class CLSMail
     ' Almeno un account attivo con CardDAV configurato.
     Public Function EsisteAccountConRubrica() As Boolean
         Try
-            For Each a As ImpostazioniAccountMail In OttieniElencoAccount(True)
+            For Each a As ImpostazioniAccountMail In OttieniElencoAccount(True, True)
                 If AccountSupportaRubrica(a) Then Return True
             Next
         Catch ex As Exception
@@ -5387,7 +5418,7 @@ Partial Public Class CLSMail
     Public Function OttieniAccountConRubrica(Optional soloAttivi As Boolean = True) As List(Of ImpostazioniAccountMail)
         Dim risultato As New List(Of ImpostazioniAccountMail)
         Try
-            For Each a As ImpostazioniAccountMail In OttieniElencoAccount(soloAttivi)
+            For Each a As ImpostazioniAccountMail In OttieniElencoAccount(soloAttivi, True)
                 If AccountSupportaRubrica(a) Then risultato.Add(a)
             Next
         Catch ex As Exception
@@ -7844,7 +7875,7 @@ Partial Public Class CLSMail
 
     Public Function EsisteAccountConAgenda() As Boolean
         Try
-            For Each a As ImpostazioniAccountMail In OttieniElencoAccount(True)
+            For Each a As ImpostazioniAccountMail In OttieniElencoAccount(True, True)
                 If AccountSupportaAgenda(a) Then Return True
             Next
         Catch ex As Exception
@@ -7856,7 +7887,7 @@ Partial Public Class CLSMail
     Public Function OttieniAccountConAgenda(Optional soloAttivi As Boolean = True) As List(Of ImpostazioniAccountMail)
         Dim risultato As New List(Of ImpostazioniAccountMail)
         Try
-            For Each a As ImpostazioniAccountMail In OttieniElencoAccount(soloAttivi)
+            For Each a As ImpostazioniAccountMail In OttieniElencoAccount(soloAttivi, True)
                 If AccountSupportaAgenda(a) Then risultato.Add(a)
             Next
         Catch ex As Exception

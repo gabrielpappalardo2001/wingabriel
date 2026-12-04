@@ -305,11 +305,6 @@ Public Class NavidromeClient
         Return risultato
     End Function
 
-    Public Async Function BraniPerGenereAsync(genere As String, quanti As Integer, inizio As Integer) As Task(Of List(Of NavidromeBrano))
-        Dim r As JObject = Await ChiamaAsync("getSongsByGenre", Coppia("genre", genere), Coppia("count", quanti), Coppia("offset", Math.Max(inizio, 0)))
-        Return LeggiBrani(r("songsByGenre"), "song")
-    End Function
-
     Public Async Function BraniCasualiAsync(quanti As Integer, Optional genere As String = "") As Task(Of List(Of NavidromeBrano))
         Dim par As New List(Of KeyValuePair(Of String, String)) From {Coppia("size", Math.Min(Math.Max(quanti, 1), 500))}
         If Not String.IsNullOrWhiteSpace(genere) Then par.Add(Coppia("genre", genere))

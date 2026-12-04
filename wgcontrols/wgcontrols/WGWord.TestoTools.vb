@@ -30,7 +30,6 @@ Partial Public Class WGWord
                 _menuSuggerimenti = Nothing
             End If
 
-
             _menuSuggerimenti = New WGMenuLista()
             _menuSuggerimenti.impostaTitolo("Suggerimenti")
 
@@ -73,7 +72,6 @@ Partial Public Class WGWord
                         j += 1
                     End While
 
-
                     _caretCharIndex = i
                     _selectionActive = True
                     _selAnchorIndex = _caretIndex
@@ -85,7 +83,6 @@ Partial Public Class WGWord
                     For Each c In testo
                         InsertChar(c)
                     Next
-
 
                     _isModified = True
                     TriggerLayout()
@@ -118,7 +115,6 @@ Partial Public Class WGWord
                     _menuInserisciEmogi.aggiungiElemento(kvp.Value, kvp.Key)
                 Next
             End If
-
 
             AddHandler _menuInserisciEmogi.ElementoSelezionato, AddressOf AzioneInserisciEmogi
             AddHandler _menuInserisciEmogi.escPremuto, AddressOf ChiudiMenuEmogi
@@ -205,7 +201,6 @@ Partial Public Class WGWord
             logger.ScriviLog(ex.Message)
         End Try
     End Sub
-
 
     Public Sub AumentaZoom()
         Try
@@ -1014,7 +1009,6 @@ Partial Public Class WGWord
                 _menuElencoLink = Nothing
             End If
 
-
             _menuElencoLink = New WGMenuLista()
             _menuElencoLink.impostaTitolo("Elenco Link")
 
@@ -1192,43 +1186,6 @@ Partial Public Class WGWord
         Catch ex As Exception
             logger.ScriviLog(ex.Message)
 
-        End Try
-    End Sub
-
-    Public Sub EsportaTestoPuro(percorso As String)
-        Try
-            Dim sb As New StringBuilder()
-            SyncLock _elementsLock
-                If _elements IsNot Nothing Then
-                    For Each el In _elements
-                        If TypeOf el Is DocParagraph Then
-                            sb.AppendLine(DirectCast(el, DocParagraph).GetText())
-                        ElseIf TypeOf el Is DocTable Then
-
-                            Dim tbl As DocTable = DirectCast(el, DocTable)
-                            For Each r In tbl.Rows
-                                Dim rowText As New List(Of String)
-
-                                For Each c In r.Cells
-                                    Dim cellText As New StringBuilder()
-
-                                    For Each p In c.Paragraphs
-                                        cellText.Append(p.GetText() & " ")
-                                    Next
-
-                                    rowText.Add(cellText.ToString().Trim())
-                                Next
-                                sb.AppendLine(String.Join(vbTab, rowText))
-
-                            Next
-                        End If
-                    Next
-                End If
-            End SyncLock
-
-            File.WriteAllText(percorso, sb.ToString())
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
         End Try
     End Sub
 

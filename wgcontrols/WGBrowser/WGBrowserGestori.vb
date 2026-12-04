@@ -501,12 +501,18 @@ Friend NotInheritable Class WGBrowserGestoreDownload
             For Each c As Char In Path.GetInvalidFileNameChars()
                 risultato = risultato.Replace(c, "_"c)
             Next
-            If String.IsNullOrWhiteSpace(risultato) Then risultato = "file scaricato"
             If risultato.Length > 150 Then
                 Dim estensione As String = Path.GetExtension(risultato)
                 If estensione.Length > 10 Then estensione = ""
                 risultato = risultato.Substring(0, 150 - estensione.Length) & estensione
             End If
+            ' Windows toglie punti e spazi finali: meglio toglierli subito, così il nome resta quello che si vede.
+            risultato = risultato.TrimEnd("."c, " "c)
+            If String.IsNullOrWhiteSpace(risultato) Then risultato = "file scaricato"
+            Dim radice As String = risultato.Split("."c)(0).TrimEnd(" "c).ToUpperInvariant()
+            Dim riservato As Boolean = radice = "CON" OrElse radice = "PRN" OrElse radice = "AUX" OrElse radice = "NUL"
+            If Not riservato AndAlso radice.Length = 4 AndAlso (radice.StartsWith("COM", StringComparison.Ordinal) OrElse radice.StartsWith("LPT", StringComparison.Ordinal)) AndAlso radice(3) >= "1"c AndAlso radice(3) <= "9"c Then riservato = True
+            If riservato Then risultato = "_" & risultato
             Return risultato
         Catch ex As Exception
             Dim registro As New Logger()

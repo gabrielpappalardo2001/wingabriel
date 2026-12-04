@@ -146,7 +146,7 @@ final class MazzoItaliano
     {
         try {
             $mazzo = range(0, 39);
-            shuffle($mazzo);
+            $mazzo = (new \Random\Randomizer())->shuffleArray($mazzo);
             return $mazzo;
         } catch (Throwable $e) {
             registra_errore('MazzoItaliano::mescolato', $e);

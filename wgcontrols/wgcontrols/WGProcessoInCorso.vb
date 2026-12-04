@@ -95,6 +95,108 @@ Public Class WGProcessoInCorso
         End Try
     End Function
 
+    ''' <summary>
+    ''' Come EseguiAsync, con la percentuale: il lavoro riceve una funzione a cui passare l'avanzamento (da 0 a 100), che l'attesa mostra
+    ''' e legge. Si può chiamare da qualunque filo, anche prima che l'attesa compaia: compare con l'ultimo valore.
+    ''' </summary>
+    Public Shared Async Function EseguiConPercentualeAsync(testoAttesa As String, lavoro As Func(Of Action(Of Integer), Task)) As Task
+        Dim blocco As New Object()
+        Dim processo As WGProcessoInCorso = Nothing
+        Dim ultimo As Integer = -1
+        Dim riporta As Action(Of Integer) = Sub(valore As Integer)
+                                                Try
+                                                    SyncLock blocco
+                                                        ultimo = valore
+                                                        If processo IsNot Nothing Then processo.AggiornaPercentuale(valore)
+                                                    End SyncLock
+                                                Catch ex As Exception
+                                                    Call New Logger().ScriviLog("EseguiConPercentualeAsync (avanzamento): " & ex.Message)
+                                                End Try
+                                            End Sub
+        Dim attivita As Task = lavoro(riporta)
+        If Await FinisceSubitoAsync(attivita) Then
+            Await attivita
+            Return
+        End If
+        Dim nuovo As New WGProcessoInCorso()
+        nuovo.Avvia(testoAttesa, False)
+        SyncLock blocco
+            processo = nuovo
+            If ultimo >= 0 Then nuovo.AggiornaPercentuale(ultimo)
+        End SyncLock
+        Try
+            Await attivita
+        Finally
+            nuovo.Fine()
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Come EseguiAsync, con le fasi: il lavoro riceve una funzione a cui passare il testo di quello che sta succedendo (per esempio "Scansione
+    ''' della pagina 2"), che l'attesa mostra e legge al posto del testo di partenza. Si può chiamare da qualunque filo, anche prima che
+    ''' l'attesa compaia: compare con l'ultima fase.
+    ''' </summary>
+    Public Shared Async Function EseguiConFasiAsync(Of T)(testoAttesa As String, lavoro As Func(Of Action(Of String), Task(Of T))) As Task(Of T)
+        Dim blocco As New Object()
+        Dim processo As WGProcessoInCorso = Nothing
+        Dim ultima As String = ""
+        Dim riporta As Action(Of String) = Sub(fase As String)
+                                               Try
+                                                   If String.IsNullOrWhiteSpace(fase) Then Return
+                                                   SyncLock blocco
+                                                       ultima = fase
+                                                       If processo IsNot Nothing Then processo.AggiornaTesto(fase)
+                                                   End SyncLock
+                                               Catch ex As Exception
+                                                   Call New Logger().ScriviLog("EseguiConFasiAsync (fase): " & ex.Message)
+                                               End Try
+                                           End Sub
+        Dim attivita As Task(Of T) = lavoro(riporta)
+        If Await FinisceSubitoAsync(attivita) Then Return Await attivita
+        Dim nuovo As New WGProcessoInCorso()
+        Dim partenza As String
+        SyncLock blocco
+            partenza = If(ultima <> "", ultima, testoAttesa)
+        End SyncLock
+        nuovo.Avvia(partenza, False)
+        SyncLock blocco
+            processo = nuovo
+            If ultima <> "" AndAlso ultima <> partenza Then nuovo.AggiornaTesto(ultima)
+        End SyncLock
+        Try
+            Return Await attivita
+        Finally
+            nuovo.Fine()
+        End Try
+    End Function
+
+    ''' <summary>Cambia il testo dell'attesa con quello che sta succedendo adesso e lo legge.</summary>
+    Public Sub AggiornaTesto(nuovoTesto As String)
+        Try
+            If _isDisposed OrElse String.IsNullOrWhiteSpace(nuovoTesto) Then Return
+            If Me.IsHandleCreated AndAlso Me.InvokeRequired Then
+                Me.BeginInvoke(New Action(Of String)(AddressOf AggiornaTesto), nuovoTesto)
+                Return
+            End If
+
+            SyncLock _lock
+                messaggio = nuovoTesto
+                testo = nuovoTesto
+                percentuale = ""
+                _ultimaPercentuale = -1
+            End SyncLock
+
+            AggiornaVisualizzazione()
+
+            If _mostrato AndAlso lettura IsNot Nothing AndAlso Not InSecondoPiano() Then
+                InterrompiCicloAttesa()
+                lettura.LeggiTesto(nuovoTesto, escludiPunteggiatura:=True)
+            End If
+        Catch ex As Exception
+            WriteLog.ScriviLog("AggiornaTesto: " & ex.Message)
+        End Try
+    End Sub
+
     Private Const DT_CENTER As Integer = &H1
     Private Const DT_VCENTER As Integer = &H4
     Private Const DT_WORDBREAK As Integer = &H10
@@ -126,16 +228,6 @@ Public Class WGProcessoInCorso
     <DllImport("gdi32.dll")>
     Private Shared Function SetBkMode(hdc As IntPtr, iBkMode As Integer) As Integer
     End Function
-
-    Public Shared ReadOnly Property OverlayAttivo As Boolean
-        Get
-            Try
-                Return Interlocked.CompareExchange(_overlayAttiviCount, 0, 0) > 0
-            Catch ex As Exception
-                Return False
-            End Try
-        End Get
-    End Property
 
     Public Sub New()
         Try

@@ -100,3 +100,6 @@ wgcontrols/WGCifraturaNativa/WGSegreto.h
 # Python
 __pycache__/
 *.pyc
+
+# WinGabriel Scuola ha il suo repository: si clona qui dentro
+/WinGabrielScuola/

@@ -693,10 +693,8 @@ Public Class MenuLibriVox
             Dim elemento As String = elementi(0)
             idLibroSelezionato = elemento
 
-            Dim cartellaDati As String = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Dati", "Libri")
-            If Not Directory.Exists(cartellaDati) Then
-                Directory.CreateDirectory(cartellaDati)
-            End If
+            Dim cartellaDati As String = WGDb.WGDatabase.CartellaDati("Libri")
+            If String.IsNullOrWhiteSpace(cartellaDati) Then Return
 
             Dim ids As New List(Of String)()
             ids.Add(idLibroSelezionato)

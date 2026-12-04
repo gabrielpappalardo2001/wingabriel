@@ -200,19 +200,6 @@ Friend Class WikipediaAPI
         Return contenuto
     End Function
 
-    Public Function GetPageContent(pageId As String) As String
-        If String.IsNullOrWhiteSpace(pageId) Then Return "Pagina non trovata."
-        Dim contenuto As WikipediaContenuto = GetContenuto(pageId)
-        If contenuto.Errore Then Return ""
-        If String.IsNullOrWhiteSpace(contenuto.Testo) Then Return "Il contenuto della pagina è vuoto."
-        Return contenuto.Testo
-    End Function
-
-    Public Function GetSectionText(pageId As String, sectionId As String) As String
-        If String.IsNullOrWhiteSpace(pageId) OrElse String.IsNullOrWhiteSpace(sectionId) Then Return ""
-        Return GetContenuto(pageId, sectionId).Testo
-    End Function
-
     ''' <summary>Pulisce la risposta json di action=parse (compatibilità con il codice esistente).</summary>
     Public Function CleanAndConvertHtml(response As String) As String
         Try

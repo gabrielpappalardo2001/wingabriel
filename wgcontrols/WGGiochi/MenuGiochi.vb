@@ -35,7 +35,6 @@ Partial Public Class MenuGiochi
     Public Shared Property ScriviInPrivato As Action(Of String)
 
     Private Const SECONDI_ATTESA_LUNGA As Integer = 15
-    Private Const SECONDI_ATTESA_BREVE As Integer = 2
 
     Public Async Sub Avvia()
         Try

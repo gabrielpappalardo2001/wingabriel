@@ -121,14 +121,6 @@ Partial Public Class WGTelefono
         Return InviaComando("ATA", 5000)
     End Function
 
-    Public Function RichiamaUltimo() As Boolean
-        Return InviaComando("AT+BLDN", 8000)
-    End Function
-
-    Public Function InviaDtmf(carattere As Char) As Boolean
-        Return InviaComando("AT+VTS=" & carattere, 4000)
-    End Function
-
     Public Async Function ImportaRubrica(idDispositivo As String) As Task(Of List(Of Contatto))
         Try
             Dim addr As BluetoothAddress = Await RisolviIndirizzo(idDispositivo)

@@ -1,0 +1,43 @@
+﻿Materie e diario
+
+Dal menu "Scuola" del {menu}, che trovi dopo aver installato WinGabriel Scuola, oppure direttamente nel menu principale se usi WinGabriel Scuola, accedi a "Materie" e "Diario".
+
+Registrazione delle lezioni
+
+Dentro il menu di ogni materia trovi "Registra la lezione" e "Lezioni registrate". Registri la lezione con il registratore vocale. Ogni tasto che premi durante la registrazione mette un segnalibro senza emettere suoni, per non finire nella voce. Il registratore vocale ha l'opzione "Segnalibri", che mostra l'elenco con i tempi per ascoltare la registrazione partendo da quel punto. I segnalibri funzionano anche fuori dalla scuola, in ogni registrazione.
+
+Gestione delle materie
+
+Ogni materia ha una sua cartella in Documenti\Scuola, con le sottocartelle "Appunti" e "Scansioni". Nel menu di una materia trovi:
+
+Documenti.
+Nuovo documento.
+Appunti.
+Nuovo appunto.
+Scansione del libro per scansionare le pagine con lo scanner e portarle in Word, nella cartella della materia.
+Scadenze.
+Ore nell'orario.
+
+Nell'elenco dei documenti e degli appunti, premendo Alt su un file compaiono "Apri", "Nuovo", "Copia negli appunti" di Windows, "Copia in un'altra materia", "Rinomina", "Stampa", "Elimina", senza passare da Gestione file. Se l'elenco è vuoto, una domanda ti propone di crearne uno nuovo. Con "Ore nell'orario" indichi in quali ore del giorno c'è quella materia, giorno per giorno.
+
+Diario e scadenze
+
+Nel diario trovi le voci:
+
+Cosa ho domani.
+Orario, con "Ore al giorno" e "Orari delle ore" per indicare a che ora comincia ogni ora e quanto dura.
+Compiti.
+Verifiche.
+Interrogazioni.
+Nuova scadenza.
+Promemoria per scegliere quanto prima avvisare di default.
+
+Quando crei una nuova scadenza compili i campi Tipo, scegliendo tra Compito, Verifica e Interrogazione, Data, Descrizione su più righe e Promemoria. Dopo il modulo WinGabriel ti chiede la materia e propone solo quelle che hanno lezione in quel giorno secondo l'orario. Se nessuna ha lezione quel giorno, te lo dice. La scadenza vale dall'inizio della prima ora di quella materia in quel giorno, e l'avviso è uno solo, legato a quella prima ora.
+
+Promemoria e agenda
+
+Il promemoria si sceglie tra inizio dell'ora, 5, 10, 15, 30 minuti prima, 1 o 2 ore prima, 12 ore prima, oppure 1, 2, 3 o 7 giorni prima. La scadenza finisce anche nell'agenda nella categoria "Scuola", con un oggetto come "Compito di Matematica". Nell'elenco scadenze, premendo Invio su una scadenza apri i dettagli con tipo, materia, data, quando scade con l'ora della lezione, stato da fare o svolto, descrizione, file e promemoria. Invio sulla descrizione la apre in un campo di sola lettura, e Invio sul file lo apre. Con Alt apri le opzioni, che cambiano a seconda dello stato in "Modifica", "Elimina", "Segna come svolto" oppure "Segna da fare", "Assegna un file" oppure "Togli il file".
+
+File e cartella portatile
+
+Scegliendo "Assegna un file" si apre un menu con "Scegli da materie", che mostra l'elenco delle materie e dei documenti, e "Scegli da altro percorso". Il file scelto viene copiato nella cartella della materia nella sottocartella Allegati, così resta anche se l'originale sparisce. Anche le note degli appuntamenti in Agenda sono su più righe e, nei dettagli, Invio sulla nota la apre in sola lettura. Se copii la cartella Documenti\Scuola da un computer a un altro, WinGabriel se ne accorge e la usa con materie, scadenze, file assegnati e orario, e i promemoria dell'agenda vengono ricreati da soli. Se la sincronizzazione delle cartelle è attiva, la cartella viaggia da sola.

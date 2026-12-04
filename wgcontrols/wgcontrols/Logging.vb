@@ -55,8 +55,6 @@ Public Class Logger
     Private Const FILE_SHARE_READ As UInteger = &H1
     Private Const FILE_SHARE_WRITE As UInteger = &H2
     Private Const FILE_END As UInteger = 2
-    Private Const FORMAT_MESSAGE_FROM_SYSTEM As UInteger = &H1000
-    Private Const FORMAT_MESSAGE_IGNORE_INSERTS As UInteger = &H200
 
     <DllImport("kernel32.dll", SetLastError:=True, CharSet:=CharSet.Auto)>
     Private Shared Function CreateFile(
@@ -117,8 +115,6 @@ Public Class Logger
 
         CreaCartellaSeManca()
     End Sub
-
-
 
     Private Sub CreaCartellaSeManca()
         Try
@@ -214,9 +210,4 @@ Public Class Logger
         End Try
     End Sub
 
-    Private Function GetErrorMessage(errorCode As Integer) As String
-        Dim message As New StringBuilder(512)
-        FormatMessage(FORMAT_MESSAGE_FROM_SYSTEM Or FORMAT_MESSAGE_IGNORE_INSERTS, IntPtr.Zero, CUInt(errorCode), 0, message, message.Capacity, IntPtr.Zero)
-        Return message.ToString().Trim()
-    End Function
 End Class

@@ -3125,10 +3125,6 @@ Public Class WGTouk
     Private Shared Function WindowFromPoint(punto As PUNTOSCHERMO) As IntPtr
     End Function
 
-    <DllImport("user32.dll")>
-    Private Shared Function IsChild(hWndParent As IntPtr, hWnd As IntPtr) As Boolean
-    End Function
-
     <StructLayout(LayoutKind.Sequential)>
     Private Structure PUNTOSCHERMO
         Public x As Integer

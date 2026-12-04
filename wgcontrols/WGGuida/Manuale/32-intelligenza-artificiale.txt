@@ -136,6 +136,14 @@ Minerva è l'assistente vocale integrata in WinGabriel. Quando attivata, rimane 
 
 È possibile richiederle di aprire una specifica sezione del programma, impartire comandi o porre domande, esattamente come avverrebbe in una conversazione scritta.
 
+Mentre Minerva ascolta, la musica o il video in riproduzione nel centro di controllo si abbassano da soli.
+
+Si possono chiedere i comandi di riproduzione: traccia o video successivo e precedente, alzare e abbassare il volume, mettere in pausa o fermare l'ascolto, se una riproduzione è in corso.
+
+Si può chiedere di creare un appuntamento in agenda e di chiamare un contatto o un numero, se il telefono è collegato.
+
+Un ascolto avviato da YouTube con Minerva parte sempre in sottofondo, senza chiedere la modalità.
+
 Minerva si configura accedendo alle Impostazioni, alla voce "Applicazioni", poi "Intelligenza artificiale" e infine "Assistente vocale".
 
 "Attivazione": consente di accendere o spegnere l'assistente Minerva.

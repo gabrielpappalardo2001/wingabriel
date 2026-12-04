@@ -337,16 +337,25 @@
     </Compile>
     <Compile Include="WGCampoTestoRender.vb" />
     <Compile Include="WGCentroDiControllo.vb" />
+    <Compile Include="WGCentroDiControllo.Bluetooth.vb">
+      <DependentUpon>WGCentroDiControllo.vb</DependentUpon>
+    </Compile>
     <Compile Include="WGCentroDiControllo.ConversioneMp3.vb">
       <DependentUpon>WGCentroDiControllo.vb</DependentUpon>
     </Compile>
     <Compile Include="WGCentroDiControllo.Spartiti.vb">
       <DependentUpon>WGCentroDiControllo.vb</DependentUpon>
     </Compile>
+    <Compile Include="WGCentroDiControllo.AudioYoutube.vb">
+      <DependentUpon>WGCentroDiControllo.vb</DependentUpon>
+    </Compile>
     <Compile Include="WGCentroDiControllo.Youtube.vb">
       <DependentUpon>WGCentroDiControllo.vb</DependentUpon>
     </Compile>
     <Compile Include="WGCentroDiControllo.Modelli.vb">
+      <DependentUpon>WGCentroDiControllo.vb</DependentUpon>
+    </Compile>
+    <Compile Include="WGCentroDiControllo.Cloud.vb">
       <DependentUpon>WGCentroDiControllo.vb</DependentUpon>
     </Compile>
     <Compile Include="WGCloudFile.vb" />
@@ -442,6 +451,23 @@
     <Compile Include="WGCestino.vb" />
     <Compile Include="WGRiproduzione.vb" />
     <Compile Include="WGModalita.vb" />
+    <Compile Include="WGScuolaRete.vb" />
+    <Compile Include="WGFormule.vb" />
+    <Compile Include="NotazioneMatematica.vb" />
+    <Compile Include="InstallazioneProdotto.vb" />
+    <Compile Include="MenuBraille.vb" />
+    <Compile Include="ImpostazioniVoce.vb" />
+    <Compile Include="RilevatoreLettoreSchermo.vb" />
+    <Compile Include="ImpostazioniTastiera.vb" />
+    <Compile Include="ImpostazioniLetturaScrittura.vb" />
+    <Compile Include="ComponentiOpzionali.vb" />
+    <Compile Include="MenuCalcolatrice.vb" />
+    <Compile Include="MenuMatematica.vb" />
+    <Compile Include="WGOmml.vb" />
+    <Compile Include="WGMatematicaDisegno.vb" />
+    <Compile Include="WGMatematicaParlato.vb" />
+    <Compile Include="WGEsploraFormula.vb" />
+    <Compile Include="WGWord.Matematica.vb" />
     <Compile Include="WGRecenti.vb" />
     <Compile Include="WGRicerca.vb" />
     <Compile Include="WGGui.vb" />
@@ -470,8 +496,38 @@
     <Compile Include="WGTastiera.vb" />
     <Compile Include="WGUtils.vb" />
     <Compile Include="WGGestoreTasti.vb" />
+    <Compile Include="WGAggiornamentoModelli.vb" />
     <Compile Include="WGAiutiAmbiente.vb" />
     <Compile Include="WGFfmpeg.vb" />
+    <Compile Include="WGWord.Collaborazione.vb">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="WGWordCollab.vb" />
+    <Compile Include="WGUnioneDocumento.vb" />
+    <Compile Include="WGEuroOfficeFormato.vb" />
+    <Compile Include="WGEuroOfficeModello.vb" />
+    <Compile Include="WGEuroOfficeIds.vb" />
+    <Compile Include="WGEuroOfficeModifiche.vb" />
+    <Compile Include="WGEuroOfficeSocket.vb" />
+    <Compile Include="WGEuroOfficeSessione.vb" />
+    <Compile Include="WGTestoParagrafo.vb" />
+    <Compile Include="WGWordCollabLive.vb" />
+    <Compile Include="WGTracciaLive.vb" />
+    <Compile Include="WGWord.CollabImpostazioni.vb" />
+    <Compile Include="WGAccountNextcloud.vb" />
+    <Compile Include="WGClientCloud.vb" />
+    <Compile Include="WGOneDriveRclone.vb" />
+    <Compile Include="WGModificheNextcloud.vb" />
+    <Compile Include="WGCartelleSincronizzate.vb" />
+    <Compile Include="WGNotificheNextcloud.vb" />
+    <Compile Include="WGAttivitaNextcloudNascoste.vb" />
+    <Compile Include="WGStreamingNextcloud.vb" />
+    <Compile Include="WGEditorJson.vb" />
+    <Compile Include="WGEditorNascosto.vb" />
+    <Compile Include="WGEditorSessione.vb" />
+    <Compile Include="WGEditorSincro.vb" />
+    <Compile Include="WGWordCollabEditor.vb" />
+    <Compile Include="WGNextcloudDav.vb" />
     <Compile Include="WGWord.Editing.vb">
       <SubType>Component</SubType>
     </Compile>

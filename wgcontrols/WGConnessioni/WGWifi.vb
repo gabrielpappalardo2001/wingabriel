@@ -77,14 +77,12 @@ Public NotInheritable Class WGWifi
     Private Const WLAN_PROFILE_USER As UInteger = 2
     Private Const WLAN_AVAILABLE_NETWORK_CONNECTED As UInteger = 1
     Private Const WLAN_AVAILABLE_NETWORK_HAS_PROFILE As UInteger = 2
-    Private Const OPCODE_RADIO As Integer = 4
     Private Const OPCODE_CONNESSIONE_CORRENTE As Integer = 7
     Private Const STATO_CONNESSO As Integer = 1
     Private Const STATO_DISCONNESSO As Integer = 4
     Private Const MODO_PROFILO As Integer = 0
     Private Const DOT11_BSS_INFRASTRUTTURA As Integer = 1
     Private Const DIMENSIONE_RETE As Integer = 628
-    Private Const DIMENSIONE_INTERFACCIA As Integer = 532
 
     Friend Const AUTH_OPEN As Integer = 1
     Friend Const AUTH_SHARED As Integer = 2
@@ -96,10 +94,8 @@ Public NotInheritable Class WGWifi
     Friend Const AUTH_WPA3_SAE As Integer = 9
     Friend Const AUTH_OWE As Integer = 10
     Friend Const AUTH_WPA3_ENT As Integer = 11
-    Private Const CIPHER_NESSUNA As Integer = 0
     Private Const CIPHER_WEP40 As Integer = 1
     Private Const CIPHER_TKIP As Integer = 2
-    Private Const CIPHER_CCMP As Integer = 4
     Private Const CIPHER_WEP104 As Integer = 5
     Private Const CIPHER_WEP As Integer = &H101
 

@@ -1469,22 +1469,22 @@ Partial Public Class MenuGiochi
                                      Continue For
                                  End If
                                  Dim salti As Integer = gestiti
+                                 Dim daDire As String = seg
+                                 ' Un flag rimasto acceso senza audio bloccherebbe la frase nuova: si spegne e si riparte.
+                                 If voce.StaParlando Then
+                                     Try
+                                         voce.FermaVoce()
+                                     Catch exLog As Exception
+                                         RegistroErrori.Registra("MenuGiochi.LeggiASegmenti", exLog)
+                                     End Try
+                                 End If
                                  Try
                                      SegnaLettura()
-                                     voce.LeggiTesto(seg)
+                                     voce.LeggiTesto(daDire)
                                  Catch exLog As Exception
                                      RegistroErrori.Registra("MenuGiochi.LeggiASegmenti", exLog)
                                  End Try
-                                 Dim atteso As Integer = 0
-                                 While Not voce.StaParlando AndAlso s.Salti = salti AndAlso GenLettura = gen AndAlso atteso < 1500
-                                     Await Task.Delay(50)
-                                     atteso += 50
-                                 End While
-                                 atteso = 0
-                                 While voce.StaParlando AndAlso s.Salti = salti AndAlso GenLettura = gen AndAlso Not s.Esito.Task.IsCompleted AndAlso atteso < 120000
-                                     Await Task.Delay(50)
-                                     atteso += 50
-                                 End While
+                                 Await AspettaVoceAsync(voce, s, gen, salti, daDire)
                                  If s.Salti > gestiti Then gestiti += 1   ' saltata mentre si leggeva: Shift ha già fermato la voce
                              Next
                          Catch ex As Exception
@@ -1499,11 +1499,53 @@ Partial Public Class MenuGiochi
         End Try
     End Sub
 
+    ''' <summary>
+    ''' Aspetta che la frase parta e finisca. Se non parte, la ripete una volta. Se il flag resta acceso senza fine, lo spegne:
+    ''' la partita non resta bloccata in silenzio.
+    ''' </summary>
+    Private Async Function AspettaVoceAsync(voce As sintesivocale, s As SessioneSchermo, gen As Integer, salti As Integer, testo As String) As Task
+        Try
+            Dim atteso As Integer = 0
+            While Not voce.StaParlando AndAlso s.Salti = salti AndAlso GenLettura = gen AndAlso Not s.Esito.Task.IsCompleted AndAlso atteso < 1500
+                Await Task.Delay(50)
+                atteso += 50
+            End While
+            If Not voce.StaParlando AndAlso s.Salti = salti AndAlso GenLettura = gen AndAlso Not s.Esito.Task.IsCompleted Then
+                Try
+                    SegnaLettura()
+                    voce.LeggiTesto(testo)
+                Catch exLog As Exception
+                    RegistroErrori.Registra("MenuGiochi.AspettaVoceAsync", exLog)
+                End Try
+                atteso = 0
+                While Not voce.StaParlando AndAlso s.Salti = salti AndAlso GenLettura = gen AndAlso Not s.Esito.Task.IsCompleted AndAlso atteso < 1500
+                    Await Task.Delay(50)
+                    atteso += 50
+                End While
+            End If
+            Dim limite As Integer = Math.Min(25000, 2000 + If(testo, "").Length * 70)
+            atteso = 0
+            While voce.StaParlando AndAlso s.Salti = salti AndAlso GenLettura = gen AndAlso Not s.Esito.Task.IsCompleted AndAlso atteso < limite
+                Await Task.Delay(50)
+                atteso += 50
+            End While
+            If voce.StaParlando AndAlso s.Salti = salti AndAlso GenLettura = gen AndAlso Not s.Esito.Task.IsCompleted Then
+                Try
+                    voce.FermaVoce()
+                Catch exLog As Exception
+                    RegistroErrori.Registra("MenuGiochi.AspettaVoceAsync", exLog)
+                End Try
+            End If
+        Catch ex As Exception
+            RegistroErrori.Registra("MenuGiochi.AspettaVoceAsync", ex)
+        End Try
+    End Function
+
     Private Async Function AttendiFineLetturaAsync(s As SessioneSchermo) As Task
         Try
-            ' prima finisce la lettura a messaggi, se c'è
+            ' prima finisce la lettura a messaggi, se c'è. Il tetto è corto: una voce che non parte non tiene ferma la partita.
             Dim a0 As Integer = 0
-            While s.Sequenza AndAlso Not s.Esito.Task.IsCompleted AndAlso a0 < 120000
+            While s.Sequenza AndAlso Not s.Esito.Task.IsCompleted AndAlso a0 < 45000
                 Await Task.Delay(50)
                 a0 += 50
             End While
@@ -1511,15 +1553,22 @@ Partial Public Class MenuGiochi
             ' si aspetta che la voce cominci solo se una lettura è stata chiesta da pochissimo: se la voce è ferma (per esempio perché si è premuto
             ' Shift per saltare i messaggi) non c'è niente da aspettare e la domanda parte subito
             Dim atteso As Integer = 0
-            While Not voce.StaParlando AndAlso Not s.Esito.Task.IsCompleted AndAlso LetturaRecente(1500) AndAlso atteso < 1500
+            While Not voce.StaParlando AndAlso Not s.Esito.Task.IsCompleted AndAlso LetturaRecente(2000) AndAlso atteso < 2000
                 Await Task.Delay(50)
                 atteso += 50
             End While
             atteso = 0
-            While voce.StaParlando AndAlso Not s.Esito.Task.IsCompleted AndAlso atteso < 120000
+            While voce.StaParlando AndAlso Not s.Esito.Task.IsCompleted AndAlso atteso < 20000
                 Await Task.Delay(50)
                 atteso += 50
             End While
+            If voce.StaParlando AndAlso Not s.Esito.Task.IsCompleted Then
+                Try
+                    voce.FermaVoce()
+                Catch exLog As Exception
+                    RegistroErrori.Registra("MenuGiochi.AttendiFineLetturaAsync", exLog)
+                End Try
+            End If
         Catch exLog As Exception
             RegistroErrori.Registra("MenuGiochi.AttendiFineLetturaAsync", exLog)
         End Try

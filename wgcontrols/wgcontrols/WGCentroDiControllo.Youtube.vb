@@ -18,6 +18,8 @@ Partial Public Class WGCentroDiControllo
         Public Cartella As String = ""
         Public SoloAudio As Boolean
         Public Intero As Boolean
+        ''' <summary>Quanti video al massimo di una playlist (0 = tutti): i mix di YouTube non finiscono mai.</summary>
+        Public Massimo As Integer = 0
         Public Progresso As Integer = 0
         Public Info As String = ""
         Public ElementoCorrente As Integer = 0
@@ -31,7 +33,7 @@ Partial Public Class WGCentroDiControllo
     ''' Preleva da YouTube. intero è vero per una playlist o per un canale (tutti i suoi video), falso per un singolo video.
     ''' I file vanno nella cartella indicata (le playlist e i canali in una sottocartella con il loro nome); con soloAudio si fa un mp3.
     ''' </summary>
-    Public Sub AggiungiDownloadYoutube(indirizzo As String, titolo As String, cartella As String, soloAudio As Boolean, intero As Boolean)
+    Public Sub AggiungiDownloadYoutube(indirizzo As String, titolo As String, cartella As String, soloAudio As Boolean, intero As Boolean, Optional massimo As Integer = 0)
         Try
             If String.IsNullOrWhiteSpace(indirizzo) Then
                 NotificaFineOperazione("Indirizzo YouTube non indicato.")
@@ -47,6 +49,7 @@ Partial Public Class WGCentroDiControllo
             lavoro.Cartella = cartella
             lavoro.SoloAudio = soloAudio
             lavoro.Intero = intero
+            lavoro.Massimo = massimo
             lavoro.Info = "Preparazione del prelievo"
             lavoro.TempoInizio = DateTime.Now
             RegistraLavoro(lavoro, "Prelievo da YouTube: " & lavoro.Titolo, StatoOperazioneCorrente.ScaricamentoYoutube)
@@ -97,6 +100,7 @@ Partial Public Class WGCentroDiControllo
             argomenti.Append(" --newline --ignore-errors --no-overwrites --continue --windows-filenames --retries 10 --fragment-retries 10")
             argomenti.Append(" --progress-template ""download:WGP %(progress._percent_str)s""")
             argomenti.Append(If(lavoro.Intero, " --yes-playlist", " --no-playlist"))
+            If lavoro.Intero AndAlso lavoro.Massimo > 0 Then argomenti.Append(" --playlist-end ").Append(lavoro.Massimo.ToString())
             If lavoro.SoloAudio Then
                 argomenti.Append(" -x --audio-format mp3 --audio-quality 0")
             Else

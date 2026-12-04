@@ -188,9 +188,24 @@ Partial Public Class MenuGiochi
             Await Task.Delay(400)
             Dim voce As sintesivocale = sintesivocale.GetInstance()
             Dim t As Integer = 0
+            Dim voceAccesa As Integer = 0
             While (SuoniGiochi.InCorso() OrElse voce.StaParlando) AndAlso t < 20000
                 Await Task.Delay(100)
                 t += 100
+                If voce.StaParlando Then
+                    voceAccesa += 100
+                    ' Una voce che non finisce (flag acceso, nessun errore) non tiene fermi i colpi.
+                    If voceAccesa >= 12000 Then
+                        Try
+                            voce.FermaVoce()
+                        Catch exLog As Exception
+                            RegistroErrori.Registra("MenuGiochi.AttendiFineAudioAsync", exLog)
+                        End Try
+                        voceAccesa = 0
+                    End If
+                Else
+                    voceAccesa = 0
+                End If
             End While
             Await Task.Delay(250)
         Catch exLog As Exception

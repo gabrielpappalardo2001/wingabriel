@@ -1,12 +1,10 @@
-Imports System.IO
+﻿Imports System.IO
 Imports System.Net
 Imports System.Security.Policy
 Imports System.Runtime.InteropServices
 Imports System.Runtime.CompilerServices
 Imports System.Text
 Imports wgcontrols
-Imports WGFileManager
-Imports WGDati
 Imports System.Threading
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
@@ -14,26 +12,15 @@ Imports System.Xml
 Imports System.ComponentModel
 Imports System.Security
 Imports System.Diagnostics
-Imports WGYoutube
 Imports System.Linq
 Imports System.Collections.Concurrent
 Imports System.Security.Principal
 Imports System.Management
-Imports WGRadioTv
-Imports WGSalute
-Imports WGOpenStrictMap
 Imports Newtonsoft.Json.Linq
 Imports HtmlAgilityPack
 Imports System.Text.RegularExpressions
 Imports System.Data.SQLite
-Imports WGLibriTesto
-Imports WGInternetArchive
-Imports WGMediaPlayer
-Imports WGIA
-Imports WGMail
 Imports WGStampante
-Imports WGContatti
-Imports WGConnessioni
 
 ' Controllo diretto del volume audio di sistema e delle sessioni audio tramite le interfacce Core Audio di Windows.
 Public NotInheritable Class WGVolumeWindows

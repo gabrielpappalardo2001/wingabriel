@@ -1,4 +1,4 @@
-Imports System.IO
+﻿Imports System.IO
 Imports System.Net
 Imports System.Security.Policy
 Imports System.Runtime.InteropServices
@@ -25,6 +25,7 @@ Imports WGOpenStrictMap
 Imports Newtonsoft.Json.Linq
 Imports HtmlAgilityPack
 Imports System.Text.RegularExpressions
+Imports System.Data
 Imports System.Data.SQLite
 Imports WGLibriTesto
 Imports WGInternetArchive
@@ -34,6 +35,7 @@ Imports WGMail
 Imports WGStampante
 Imports WGContatti
 Imports WGConnessioni
+Imports WGPlayerMpv
 
 ' Gestione dell'assistente vocale, riconoscimento vocale offline con modelli Vosk e interazione con i comandi.
 Public Class AssistenteVocale
@@ -69,6 +71,7 @@ Public Class AssistenteVocale
     Public Enum ParolaAttivazione
         HeyJarvis
         EhiMinerva
+        EhiWinGabriel
     End Enum
 
     Public Enum MotoreComandiLocale
@@ -116,9 +119,10 @@ Public Class AssistenteVocale
     Private Const RAPPORTO_TEMPO_REALE_MASSIMO As Double = 0.5
     Private Const RAPPORTO_TEMPO_REALE_MASSIMO_FRASI As Double = 1.5
     Private Const MILLISECONDI_PROVA_PRESTAZIONI As Integer = 2000
-    Private Const ALTERNATIVE_COMANDI As Integer = 5
+    Private Const ALTERNATIVE_ATTIVAZIONE As Integer = 6
+    Private Const ALTERNATIVE_COMANDI As Integer = 8
     Private Const PF_SSE3_INSTRUCTIONS_AVAILABLE As Integer = 13
-    Private Const MODELLO_STOP_LOCALE As String = "^(?:stop|basta|fine|chiudi|ferma(?:ti)?|esci|grazie\s+basta|ho\s+finito)\b"
+    Private Const MODELLO_STOP_LOCALE As String = "^(?:stop|basta|fine|chiudi|ferma(?:ti)?|esci|grazie\s+basta|ho\s+finito)(?:\s+(?:per\s+favore|grazie))?$"
     Private Const MODELLO_ERRORE_RETE_O_QUOTA As String = "\b(?:429|50[234])\b|quota|resource[_\s]?exhausted|rate[_\s]?limit|too\s+many\s+requests|\blimit|esaurit|time[d]?\s?out|scadut|connessi|connect|network|\brete\b|resolv|risolt|risolver|\bhost\b|internet|\bdns\b|unavailable|raggiungibil|socket|\bssl\b|\btls\b|webexception|httprequestexception|taskcanceled|operationcanceled"
     Private Const URL_LIBRERIE As String = "https://github.com/alphacep/vosk-api/releases/download/v0.3.45/vosk-win64-0.3.45.zip"
     ' l'impronta SHA-256 di quell'archivio: contiene librerie che si caricano nel programma, quindi deve essere esattamente quello
@@ -144,7 +148,6 @@ Public Class AssistenteVocale
     Private Const BYTE_MINIMI_ANTICIPO_PARAKEET As Integer = BYTE_PER_SECONDO \ 10
     Private Const BYTE_MASSIMI_TESTO_EMAIL As Integer = BYTE_PER_SECONDO * 90
     Private Const MINUTI_VALIDITA_DIALOGO_EMAIL As Integer = 3
-    Private Const NOME_FILE_SOSTITUZIONI As String = "sostituzioni_vocali.txt"
     Private Const INDIRIZZO_SUGGERIMENTI_YOUTUBE As String = "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=it&q="
     Private Const SOMIGLIANZA_MINIMA_SUGGERIMENTO As Double = 0.6
     Private Const MODELLO_ANNULLA_EMAIL As String = "^(?:annulla(?:re)?|annulla\s+(?:la\s+)?(?:mail|e-?mail|posta)|lascia\s+perdere|non\s+inviare|non\s+la\s+mandare|stop)$"
@@ -162,9 +165,6 @@ Public Class AssistenteVocale
         Conferma
     End Enum
 
-    Private Shared ReadOnly _bloccoSostituzioni As New Object()
-    Private Shared _sostituzioni As New List(Of Tuple(Of Regex, String))
-    Private Shared _dataFileSostituzioni As DateTime = DateTime.MinValue
     Private Const MS_MINIMI_PARLATO As Integer = 300
     Private Const SECONDI_SILENZIO_CHIUSURA As Integer = 30
     Private Const SECONDI_SILENZIO_PRIMA_FRASE As Integer = 10
@@ -180,14 +180,14 @@ Public Class AssistenteVocale
     Private Const GRAMMATICA_ATTIVAZIONE As String = "[""ehi minerva"", ""ei minerva"", ""hey minerva"", ""eh minerva"", ""e minerva"", ""minerva"", ""[unk]""]"
     Private Const MODELLO_PAROLA_ATTIVAZIONE As String = "\bminerv"
     Private Const MODELLO_PREFISSO_ATTIVAZIONE As String = "^(?:ehi|ei|hey|hei|eh|e)$"
-    Private Const MODELLO_PREFISSO_ATTIVAZIONE_LIBERO As String = "^(?:ehi|ei|hey|hei|eh|e|ah|ai)$"
+    Private Const MODELLO_PREFISSO_ATTIVAZIONE_LIBERO As String = "^(?:ehi|ei|ey|hey|hei|eh|e|ah|ai|ay|he|eka|eca|eik)$"
     Private Const MODELLO_VERIFICA_ATTIVAZIONE As String = "minerv|inerva|nerva|minerb|inerba"
     Private Const MODELLO_PAROLA_BREVE_INIZIALE As String = "^\p{L}{1,3}$"
-    Private Const SOGLIA_CONFIDENZA_ATTIVAZIONE As Double = 0.7
-    Private Const SOGLIA_CONFIDENZA_ATTIVAZIONE_LIBERA As Double = 0.65
+    Private Const SOGLIA_CONFIDENZA_ATTIVAZIONE As Double = 0.6
+    Private Const SOGLIA_CONFIDENZA_ATTIVAZIONE_LIBERA As Double = 0.55
     Private Const SOGLIA_CONFIDENZA_SENZA_VERIFICA As Double = 0.9
     Private Const SECONDI_MASSIMI_FRASE_ATTIVAZIONE As Integer = 4
-    Private Const SOGLIA_CONFIDENZA_VERIFICA As Double = 0.45
+    Private Const SOGLIA_CONFIDENZA_VERIFICA As Double = 0.35
     Private Const MODELLO_ATTIVAZIONE As String = "\b(?:(?:e[hiy]|ehi|hey|hei|ei)[\s,]+)?(?:jarvis|giarvis|jarvi|minerva)\b"
     Private Const CONFERME_ATTIVAZIONE As Integer = 2
     Private Const SECONDI_MASSIMI_ATTESA_AVVIO As Integer = 180
@@ -209,7 +209,7 @@ Public Class AssistenteVocale
     Private Const MILLISECONDI_SENZA_DATI_REGISTRAZIONE As Integer = 1000
     Private Const RIAVVII_MASSIMI_MICROFONO_SESSIONE As Integer = 3
     Private Const MILLISECONDI_VALIDITA_SEGMENTO_PARAKEET As Integer = 3000
-    Private Const URL_BASE_OPENWAKEWORD As String = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1/"
+    Private Const URL_BASE_OPENWAKEWORD As String = "https://github.com/dscripka/openWakeWord/releases/latest/download/"
     Private Const NOME_FILE_MEL As String = "melspectrogram.onnx"
     Private Const NOME_FILE_EMBEDDING As String = "embedding_model.onnx"
     Private Const NOME_FILE_JARVIS As String = "hey_jarvis_v0.1.onnx"
@@ -410,10 +410,7 @@ Public Class AssistenteVocale
     Private Shared _motivoOnnx As String = ""
 
     Private Shared _scaricamentoInCorso As Boolean = False
-    Private Shared _scaricamentoAnnullato As Boolean = False
-    Private Shared _attesaScaricamento As WGProcessoInCorso
     Private Shared _marshalScaricamento As System.Windows.Forms.Control
-    Private Shared _esitoScaricamento As String = ""
 
     Private Shared _attesaVerifica As WGProcessoInCorso
     Private Shared _modoVerificato As ModoAttivazione = ModoAttivazione.Nessuno
@@ -451,6 +448,9 @@ Public Class AssistenteVocale
     Private _modelloComandi As IntPtr = IntPtr.Zero
     Private _riconoscitore As IntPtr = IntPtr.Zero
     Private _riconoscitoreAttivazione As IntPtr = IntPtr.Zero
+    Private _modelloGrammatica As IntPtr = IntPtr.Zero
+    Private _riconoscitoreGrammatica As IntPtr = IntPtr.Zero
+    Private _confermeGrammatica As Integer = 0
     Private _riconoscitoreComandi As IntPtr = IntPtr.Zero
     Private _timerRilascioComandi As System.Threading.Timer
     Private _qualitaAttivazione As QualitaVosk = QualitaVosk.Bassa
@@ -610,9 +610,79 @@ Public Class AssistenteVocale
         End Try
     End Sub
 
+    ' Vero mentre l'utente registra la sua voce (Impostazioni, Assistente, Riconoscimento della voce dell'utente): l'assistente non ascolta e non si attiva.
+    Public Shared Property RegistrazioneVoceInCorso As Boolean
+
+    Private Const ID_CONFIG_VOCE_UTENTE As String = "assistente_vocale_voce_utente"
+    Private _sessioneDaTasto As Boolean = False
+
+    ' Vero se l'impronta della voce dell'utente è stata registrata (anche se il riconoscimento è disattivato).
+    Public Shared Function VoceRegistrata() As Boolean
+        Try
+            Return ImprontaVoce.Presente()
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.VoceRegistrata: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    ' Vero se il riconoscimento della voce dell'utente è attivo: acceso nelle impostazioni e con l'impronta registrata.
+    Public Shared Function VoceUtenteAttiva() As Boolean
+        Try
+            Return LeggiValoreConfigurazione(ID_CONFIG_VOCE_UTENTE) = "1" AndAlso ImprontaVoce.Presente()
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.VoceUtenteAttiva: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    Public Shared Sub ImpostaVoceUtente(valore As Boolean)
+        Try
+            ScriviValoreConfigurazione(ID_CONFIG_VOCE_UTENTE, If(valore, "1", "0"))
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ImpostaVoceUtente: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Attiva il riconoscimento della voce dell'utente. Se la voce non è ancora registrata parte tutta la registrazione guidata, che alla fine
+    ' lo attiva; se è già registrata si riattiva soltanto.
+    Public Shared Sub AttivaRiconoscimentoVoce()
+        Try
+            If ImprontaVoce.Presente() Then
+                ImpostaVoceUtente(True)
+                MostraMessaggio(TestiRegistrazioneVoce.Testo("msg_attivato"))
+            Else
+                AmbienteRegistrazioneVoce.Avvia(False)
+            End If
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.AttivaRiconoscimentoVoce: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Disattiva tutto: l'assistente risponde a chiunque e non impara più. L'impronta registrata resta salvata.
+    Public Shared Sub DisattivaRiconoscimentoVoce()
+        Try
+            ImpostaVoceUtente(False)
+            MostraMessaggio(TestiRegistrazioneVoce.Testo("msg_disattivato"))
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.DisattivaRiconoscimentoVoce: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Rifà la registrazione guidata e sostituisce l'impronta.
+    Public Shared Sub CalibraRiconoscimentoVoce()
+        Try
+            AmbienteRegistrazioneVoce.Avvia(True)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.CalibraRiconoscimentoVoce: " & ex.Message)
+        End Try
+    End Sub
+
     Public Shared Function ParolaImpostata() As ParolaAttivazione
         Try
-            If String.Equals(LeggiValoreConfigurazione(ID_CONFIG_PAROLA_ATTIVAZIONE).Trim(), "minerva", StringComparison.OrdinalIgnoreCase) Then Return ParolaAttivazione.EhiMinerva
+            Dim valore As String = LeggiValoreConfigurazione(ID_CONFIG_PAROLA_ATTIVAZIONE).Trim()
+            If String.Equals(valore, "minerva", StringComparison.OrdinalIgnoreCase) Then Return ParolaAttivazione.EhiMinerva
+            If String.Equals(valore, "wingabriel", StringComparison.OrdinalIgnoreCase) Then Return ParolaAttivazione.EhiWinGabriel
             Return ParolaAttivazione.HeyJarvis
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.ParolaImpostata: " & ex.Message)
@@ -622,7 +692,15 @@ Public Class AssistenteVocale
 
     Private Shared Sub SalvaParola(parola As ParolaAttivazione)
         Try
-            ScriviValoreConfigurazione(ID_CONFIG_PAROLA_ATTIVAZIONE, If(parola = ParolaAttivazione.EhiMinerva, "minerva", "jarvis"))
+            _profiloWinGabriel = -1
+            Select Case parola
+                Case ParolaAttivazione.EhiMinerva
+                    ScriviValoreConfigurazione(ID_CONFIG_PAROLA_ATTIVAZIONE, "minerva")
+                Case ParolaAttivazione.EhiWinGabriel
+                    ScriviValoreConfigurazione(ID_CONFIG_PAROLA_ATTIVAZIONE, "wingabriel")
+                Case Else
+                    ScriviValoreConfigurazione(ID_CONFIG_PAROLA_ATTIVAZIONE, "jarvis")
+            End Select
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.SalvaParola: " & ex.Message)
         End Try
@@ -988,7 +1066,14 @@ Public Class AssistenteVocale
 
     Public Shared Function DescrizioneParola(parola As ParolaAttivazione) As String
         Try
-            Return If(parola = ParolaAttivazione.EhiMinerva, "Ehi Minerva", "Hey Jarvis")
+            Select Case parola
+                Case ParolaAttivazione.EhiMinerva
+                    Return "Ehi Minerva"
+                Case ParolaAttivazione.EhiWinGabriel
+                    Return "Ehi Gabriel"
+                Case Else
+                    Return "Hey Jarvis"
+            End Select
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.DescrizioneParola: " & ex.Message)
             Return ""
@@ -1008,11 +1093,11 @@ Public Class AssistenteVocale
         Try
             Dim precedente As ParolaAttivazione = ParolaImpostata()
 
-            If parola = ParolaAttivazione.EhiMinerva AndAlso MotoreMinervaImpostato() = MotoreMinerva.Vosk Then
+            If (parola = ParolaAttivazione.EhiMinerva OrElse parola = ParolaAttivazione.EhiWinGabriel) AndAlso MotoreMinervaImpostato() = MotoreMinerva.Vosk Then
                 Dim qualita As QualitaVosk = QualitaImpostata()
                 Dim motivo As String = ""
                 If Not SistemaLocaleSupportato(qualita, motivo) AndAlso Not SistemaLocaleSupportato(QualitaVosk.Bassa, motivo) Then
-                    MostraMessaggio("La parola di attivazione Ehi Minerva richiede il riconoscimento vocale locale, che non è disponibile su questo computer: " & motivo & ".")
+                    MostraMessaggio("La parola di attivazione " & DescrizioneParola(parola) & " richiede il riconoscimento vocale locale, che non è disponibile su questo computer: " & motivo & ".")
                     Exit Sub
                 End If
                 SalvaParola(parola)
@@ -1020,7 +1105,7 @@ Public Class AssistenteVocale
                     _parolaDaRipristinare = precedente
                     _ripristinoParolaInSospeso = (precedente <> parola)
                     _ripristinoQualitaInSospeso = False
-                    ChiediScaricamento("La parola di attivazione Ehi Minerva richiede il modello vocale italiano in " & DescrizioneQualita(qualita) & ", non ancora scaricato. Scaricarlo adesso, " & DimensioneScaricamento(qualita) & "?")
+                    ChiediScaricamento("La parola di attivazione " & DescrizioneParola(parola) & " richiede il modello vocale italiano in " & DescrizioneQualita(qualita) & ", non ancora scaricato. Scaricarlo adesso, " & DimensioneScaricamento(qualita) & "?")
                     Exit Sub
                 End If
             Else
@@ -1107,6 +1192,95 @@ Public Class AssistenteVocale
 
     Private Shared Function PercorsoModelloVad() As String
         Return PercorsoFileAssistente(NOME_FILE_VAD)
+    End Function
+
+    ' ---- Vosk: sempre l'ultima versione -------------------------------------------------------------------------------------------
+    ' Il nome dei file di Vosk contiene il numero di versione: l'ultima si cerca nell'elenco ufficiale dei modelli (model-list.json) e,
+    ' per la libreria, nell'ultima uscita di vosk-api su GitHub che ha il pacchetto per Windows a 64 bit. Se il server non risponde
+    ' valgono gli indirizzi conosciuti.
+
+    Private Shared Function LeggiJson(indirizzo As String) As JToken
+        ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol Or SecurityProtocolType.Tls12
+        Using client As New System.Net.Http.HttpClient()
+            client.Timeout = TimeSpan.FromSeconds(15)
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("WinGabriel")
+            Return JToken.Parse(client.GetStringAsync(indirizzo).GetAwaiter().GetResult())
+        End Using
+    End Function
+
+    ''' <summary>L'indirizzo dell'ultimo modello italiano di Vosk del tipo indicato ("small" o "big").</summary>
+    Private Shared Function UltimoModelloVosk(tipo As String) As String
+        Dim predefinito As String = If(tipo = "big", URL_MODELLO_ALTA, URL_MODELLO)
+        Try
+            Dim migliore As String = ""
+            Dim versioneMigliore As Version = Nothing
+            For Each m As JToken In CType(LeggiJson("https://alphacephei.com/vosk/models/model-list.json"), JArray)
+                If CStr(m("lang")) <> "it" OrElse CStr(m("type")) <> tipo OrElse CStr(m("obsolete")) = "true" Then Continue For
+                Dim v As Version = Nothing
+                If Not Version.TryParse(CStr(m("version")), v) Then Continue For
+                If versioneMigliore Is Nothing OrElse v > versioneMigliore Then
+                    versioneMigliore = v
+                    migliore = CStr(m("url"))
+                End If
+            Next
+            Return If(String.IsNullOrWhiteSpace(migliore), predefinito, migliore)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.UltimoModelloVosk: " & ex.Message)
+            Return predefinito
+        End Try
+    End Function
+
+    ''' <summary>L'indirizzo dell'ultima libreria di Vosk per Windows a 64 bit e la sua impronta, se GitHub la dichiara.</summary>
+    Private Shared Function UltimeLibrerieVosk(ByRef impronta As String) As String
+        impronta = IMPRONTA_LIBRERIE
+        Try
+            For Each uscita As JToken In CType(LeggiJson("https://api.github.com/repos/alphacep/vosk-api/releases?per_page=20"), JArray)
+                If CBool(If(uscita("prerelease"), False)) OrElse CBool(If(uscita("draft"), False)) Then Continue For
+                For Each pacchetto As JToken In CType(uscita("assets"), JArray)
+                    Dim nome As String = CStr(pacchetto("name"))
+                    If Not Regex.IsMatch(nome, "^vosk-win64-[\d.]+\.zip$", RegexOptions.IgnoreCase) Then Continue For
+                    Dim indirizzo As String = CStr(pacchetto("browser_download_url"))
+                    Dim digest As String = If(CStr(pacchetto("digest")), "")
+                    If digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) Then
+                        impronta = digest.Substring(7).ToLowerInvariant()
+                    ElseIf Not String.Equals(indirizzo, URL_LIBRERIE, StringComparison.OrdinalIgnoreCase) Then
+                        impronta = ""
+                    End If
+                    Return indirizzo
+                Next
+            Next
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.UltimeLibrerieVosk: " & ex.Message)
+        End Try
+        impronta = IMPRONTA_LIBRERIE
+        Return URL_LIBRERIE
+    End Function
+
+    Private Shared Function ElementiVosk(librerie As Boolean, bassa As Boolean, alta As Boolean) As List(Of ElementoModello)
+        Dim elementi As New List(Of ElementoModello)()
+        If librerie Then
+            Dim impronta As String = ""
+            Dim indirizzo As String = UltimeLibrerieVosk(impronta)
+            elementi.Add(New ElementoModello() With {.Indirizzo = indirizzo, .NomeFile = "librerie.zip", .ImprontaSha256 = impronta, .DimensioneMinima = 1000000L, .Estrazione = TipoEstrazioneModello.Zip})
+        End If
+        If bassa Then elementi.Add(New ElementoModello() With {.Indirizzo = UltimoModelloVosk("small"), .NomeFile = "modello_bassa.zip", .DimensioneMinima = 10000000L, .Estrazione = TipoEstrazioneModello.Zip})
+        If alta Then elementi.Add(New ElementoModello() With {.Indirizzo = UltimoModelloVosk("big"), .NomeFile = "modello_alta.zip", .DimensioneMinima = 100000000L, .Estrazione = TipoEstrazioneModello.Zip})
+        Return elementi
+    End Function
+
+    ''' <summary>Il gruppo di Vosk per gli aggiornamenti: la libreria e i modelli già installati.</summary>
+    Private Shared Function GruppoVosk() As GruppoModelli
+        Return New GruppoModelli With {
+            .Chiave = "vosk",
+            .Descrizione = "modello vocale italiano",
+            .Elementi = Function() ElementiVosk(LibreriePresenti(), Not String.IsNullOrEmpty(PercorsoModelloEffettivo(QualitaVosk.Bassa)), Not String.IsNullOrEmpty(PercorsoModelloEffettivo(QualitaVosk.Alta))),
+            .Installato = Function() LibreriePresenti(),
+            .Installa = Function(temporanea As String, elementi As List(Of ElementoModello)) As String
+                            Return InstallaDaScaricamento(temporanea, QualitaImpostata(),
+                                                          elementi.Any(Function(e) e.NomeFile = "librerie.zip"),
+                                                          elementi.Any(Function(e) e.NomeFile = "modello_bassa.zip"),
+                                                          elementi.Any(Function(e) e.NomeFile = "modello_alta.zip"))
+                        End Function}
     End Function
 
     Private Shared Function LibreriePresenti() As Boolean
@@ -1680,51 +1854,100 @@ Public Class AssistenteVocale
 
     ' I file piccoli del modello (rilevamento della voce, riduzione del rumore, parola di attivazione) si scaricano dal centro di controllo, senza
     ' attese a video: qui, su un thread di sottofondo, si aspetta solo la fine dello scaricamento. Restituisce vero se tutti i file ci sono.
-    Private Shared Function AssicuraFileScaricati(chiave As String, descrizione As String, voci As List(Of Tuple(Of String, String, Long))) As Boolean
+    ' I file piccoli dell'assistente: rilevamento della voce, riduzione del rumore, parola di attivazione. Sempre l'ultima versione
+    ' pubblicata: AggiornamentoModelli li scarica e li aggiorna da solo quando cambiano sul server.
+    Private Shared Function VociVad() As List(Of Tuple(Of String, String, Long))
+        Return New List(Of Tuple(Of String, String, Long)) From {Tuple.Create(URL_MODELLO_VAD, PercorsoModelloVad(), 100000L)}
+    End Function
+
+    Private Shared Function VociRiduttore() As List(Of Tuple(Of String, String, Long))
+        Return New List(Of Tuple(Of String, String, Long)) From {
+            Tuple.Create(URL_RIDUTTORE_1, PercorsoFileAssistente(NOME_FILE_RIDUTTORE_1), DIMENSIONE_MINIMA_RIDUTTORE),
+            Tuple.Create(URL_RIDUTTORE_2, PercorsoFileAssistente(NOME_FILE_RIDUTTORE_2), DIMENSIONE_MINIMA_RIDUTTORE)}
+    End Function
+
+    Private Shared Function VociJarvis() As List(Of Tuple(Of String, String, Long))
+        Return New List(Of Tuple(Of String, String, Long)) From {
+            Tuple.Create(URL_BASE_OPENWAKEWORD & NOME_FILE_MEL, PercorsoFileAssistente(NOME_FILE_MEL), DIMENSIONE_MINIMA_MODELLO_PAROLA),
+            Tuple.Create(URL_BASE_OPENWAKEWORD & NOME_FILE_EMBEDDING, PercorsoFileAssistente(NOME_FILE_EMBEDDING), DIMENSIONE_MINIMA_MODELLO_PAROLA),
+            Tuple.Create(URL_BASE_OPENWAKEWORD & NOME_FILE_JARVIS, PercorsoFileAssistente(NOME_FILE_JARVIS), DIMENSIONE_MINIMA_MODELLO_PAROLA)}
+    End Function
+
+    Private Shared Function GruppoFile(chiave As String, descrizione As String, voci As Func(Of List(Of Tuple(Of String, String, Long)))) As GruppoModelli
+        Return New GruppoModelli With {
+            .Chiave = chiave,
+            .Descrizione = descrizione,
+            .Elementi = Function() voci.Invoke().Select(Function(v) New ElementoModello() With {.Indirizzo = v.Item1, .NomeFile = Path.GetFileName(v.Item2), .DimensioneMinima = v.Item3}).ToList(),
+            .Installato = Function() voci.Invoke().All(Function(v) File.Exists(v.Item2)),
+            .Installa = Function(temporanea As String, elementi As List(Of ElementoModello)) As String
+                            Try
+                                For Each v As Tuple(Of String, String, Long) In voci.Invoke()
+                                    If Not elementi.Any(Function(e) String.Equals(e.NomeFile, Path.GetFileName(v.Item2), StringComparison.OrdinalIgnoreCase)) Then Continue For
+                                    Dim origine As String = Path.Combine(temporanea, Path.GetFileName(v.Item2))
+                                    If Not File.Exists(origine) Then Return "Manca il file " & Path.GetFileName(v.Item2) & "."
+                                    Directory.CreateDirectory(Path.GetDirectoryName(v.Item2))
+                                    If File.Exists(v.Item2) Then File.Delete(v.Item2)
+                                    File.Move(origine, v.Item2)
+                                Next
+                                Return ""
+                            Catch exInstalla As Exception
+                                log.ScriviLog("AssistenteVocale.GruppoFile (" & chiave & "): " & exInstalla.Message)
+                                Return exInstalla.Message
+                            End Try
+                        End Function}
+    End Function
+
+    Private Shared Function GruppoVad() As GruppoModelli
+        Return GruppoFile("assistente-vad", "modello di rilevamento della voce", AddressOf VociVad)
+    End Function
+
+    Private Shared Function GruppoRiduttore() As GruppoModelli
+        Return GruppoFile("assistente-riduttore", "modello di riduzione del rumore", AddressOf VociRiduttore)
+    End Function
+
+    Private Shared Function GruppoJarvis() As GruppoModelli
+        Return GruppoFile("assistente-jarvis", "modelli della parola di attivazione Hey Jarvis", AddressOf VociJarvis)
+    End Function
+
+    ''' <summary>Registra i modelli dell'assistente (file piccoli e Vosk) per l'aggiornamento automatico.</summary>
+    Public Shared Sub RegistraAggiornamenti()
         Try
-            Dim mancanti As New List(Of Tuple(Of String, String, Long))()
-            For Each voce As Tuple(Of String, String, Long) In voci
-                If Not (File.Exists(voce.Item2) AndAlso New FileInfo(voce.Item2).Length >= voce.Item3) Then mancanti.Add(voce)
-            Next
+            AggiornamentoModelli.Registra(GruppoVad())
+            AggiornamentoModelli.Registra(GruppoRiduttore())
+            AggiornamentoModelli.Registra(GruppoJarvis())
+            AggiornamentoModelli.Registra(GruppoVosk())
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.RegistraAggiornamenti: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Su un thread di sottofondo si aspetta solo la fine dello scaricamento (che va avanti nel centro di controllo). Vero se tutti i file ci sono.
+    Private Shared Function AssicuraFileScaricati(gruppo As GruppoModelli, voci As List(Of Tuple(Of String, String, Long))) As Boolean
+        Try
+            Dim mancanti As List(Of Tuple(Of String, String, Long)) = voci.Where(Function(v) Not (File.Exists(v.Item2) AndAlso New FileInfo(v.Item2).Length >= v.Item3)).ToList()
             If mancanti.Count = 0 Then Return True
-
-            Dim elementi As New List(Of ElementoModello)()
-            For Each voce As Tuple(Of String, String, Long) In mancanti
-                elementi.Add(New ElementoModello() With {.Indirizzo = voce.Item1, .NomeFile = Path.GetFileName(voce.Item2), .DimensioneMinima = voce.Item3})
-            Next
-
-            Dim installa As Func(Of String, String) =
-                Function(temporanea As String) As String
-                    For Each voce As Tuple(Of String, String, Long) In mancanti
-                        Directory.CreateDirectory(Path.GetDirectoryName(voce.Item2))
-                        If File.Exists(voce.Item2) Then File.Delete(voce.Item2)
-                        File.Move(Path.Combine(temporanea, Path.GetFileName(voce.Item2)), voce.Item2)
-                    Next
-                    Return ""
-                End Function
-
+            Dim nomiMancanti As New HashSet(Of String)(mancanti.Select(Function(v) Path.GetFileName(v.Item2)), StringComparer.OrdinalIgnoreCase)
+            Dim elementi As List(Of ElementoModello) = gruppo.Elementi.Invoke().Where(Function(e) nomiMancanti.Contains(e.NomeFile)).ToList()
             Using fine As New ManualResetEventSlim(False)
-                Dim avviato As Boolean = WGCentroDiControllo.GetInstance().AggiungiScaricamentoModelli(chiave, descrizione, elementi, installa, Sub(esito As String) fine.Set())
+                Dim avviato As Boolean = AggiornamentoModelli.Scarica(gruppo, elementi, Sub(esito As String) fine.Set())
                 If avviato Then fine.Wait(TimeSpan.FromMinutes(60))
                 ' se lo stesso scaricamento era già in corso lo si aspetta controllando i file
                 Dim scadenza As DateTime = DateTime.Now.AddMinutes(60)
                 While Not avviato AndAlso DateTime.Now < scadenza
-                    If mancanti.All(Function(voce) File.Exists(voce.Item2) AndAlso New FileInfo(voce.Item2).Length >= voce.Item3) Then Exit While
+                    If mancanti.All(Function(v) File.Exists(v.Item2) AndAlso New FileInfo(v.Item2).Length >= v.Item3) Then Exit While
                     Thread.Sleep(2000)
                 End While
             End Using
-
-            Return mancanti.All(Function(voce) File.Exists(voce.Item2) AndAlso New FileInfo(voce.Item2).Length >= voce.Item3)
+            Return mancanti.All(Function(v) File.Exists(v.Item2) AndAlso New FileInfo(v.Item2).Length >= v.Item3)
         Catch ex As Exception
-            log.ScriviLog("AssistenteVocale.AssicuraFileScaricati (" & chiave & "): " & ex.Message & Environment.NewLine & ex.StackTrace)
+            log.ScriviLog("AssistenteVocale.AssicuraFileScaricati (" & gruppo.Chiave & "): " & ex.Message & Environment.NewLine & ex.StackTrace)
             Return False
         End Try
     End Function
 
     Private Shared Function AssicuraModelloVad() As Boolean
         Try
-            Return AssicuraFileScaricati("assistente-vad", "modello di rilevamento della voce", New List(Of Tuple(Of String, String, Long)) From {
-                Tuple.Create(URL_MODELLO_VAD, PercorsoModelloVad(), 100000L)})
+            Return AssicuraFileScaricati(GruppoVad(), VociVad())
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.AssicuraModelloVad: " & ex.Message & Environment.NewLine & ex.StackTrace)
             Return False
@@ -1733,9 +1956,7 @@ Public Class AssistenteVocale
 
     Private Shared Function AssicuraRiduttoreRumore() As Boolean
         Try
-            Return AssicuraFileScaricati("assistente-riduttore", "modello di riduzione del rumore", New List(Of Tuple(Of String, String, Long)) From {
-                Tuple.Create(URL_RIDUTTORE_1, PercorsoFileAssistente(NOME_FILE_RIDUTTORE_1), DIMENSIONE_MINIMA_RIDUTTORE),
-                Tuple.Create(URL_RIDUTTORE_2, PercorsoFileAssistente(NOME_FILE_RIDUTTORE_2), DIMENSIONE_MINIMA_RIDUTTORE)})
+            Return AssicuraFileScaricati(GruppoRiduttore(), VociRiduttore())
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.AssicuraRiduttoreRumore: " & ex.Message & Environment.NewLine & ex.StackTrace)
             Return False
@@ -1744,10 +1965,7 @@ Public Class AssistenteVocale
 
     Private Shared Function AssicuraModelliJarvis() As Boolean
         Try
-            Return AssicuraFileScaricati("assistente-jarvis", "modelli della parola di attivazione Hey Jarvis", New List(Of Tuple(Of String, String, Long)) From {
-                Tuple.Create(URL_BASE_OPENWAKEWORD & NOME_FILE_MEL, PercorsoFileAssistente(NOME_FILE_MEL), DIMENSIONE_MINIMA_MODELLO_PAROLA),
-                Tuple.Create(URL_BASE_OPENWAKEWORD & NOME_FILE_EMBEDDING, PercorsoFileAssistente(NOME_FILE_EMBEDDING), DIMENSIONE_MINIMA_MODELLO_PAROLA),
-                Tuple.Create(URL_BASE_OPENWAKEWORD & NOME_FILE_JARVIS, PercorsoFileAssistente(NOME_FILE_JARVIS), DIMENSIONE_MINIMA_MODELLO_PAROLA)})
+            Return AssicuraFileScaricati(GruppoJarvis(), VociJarvis())
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.AssicuraModelliJarvis: " & ex.Message & Environment.NewLine & ex.StackTrace)
             Return False
@@ -1988,6 +2206,7 @@ Public Class AssistenteVocale
 
             If _modo = ModoAttivazione.Parakeet Then
                 Dim erroreParakeet As String = ""
+                AssicuraParoleSuggerite()
                 If WGTrascrittoreLocale.Precarica(erroreParakeet) Then
                     WGTrascrittoreLocale.MantieniInMemoria = True
                     If Not _arrestato Then PubblicaSuInterfaccia(AddressOf AvviaMicrofonoSuInterfaccia, Nothing)
@@ -2527,7 +2746,7 @@ Public Class AssistenteVocale
 
     Private Shared Function PreparaTestoEmail(testo As String) As String
         Try
-            Dim risultato As String = WGDettatura.ApplicaPunteggiaturaDettata(ApplicaSostituzioni(If(testo, "")))
+            Dim risultato As String = WGDettatura.ApplicaPunteggiaturaDettata(PulisciTrascrizione(If(testo, "")))
             Return risultato.Trim()
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.PreparaTestoEmail: " & ex.Message & Environment.NewLine & ex.StackTrace)
@@ -2577,7 +2796,7 @@ Public Class AssistenteVocale
 
                 Select Case _passoEmail
                     Case PassoEmail.Destinatario
-                        _emailDestinatario = ConvertiIndirizzoDettato(ApplicaSostituzioni(testo))
+                        _emailDestinatario = ConvertiIndirizzoDettato(PulisciTrascrizione(testo))
                         If String.IsNullOrWhiteSpace(_emailDestinatario) Then
                             risultato.Risposta = DomandaPassoEmail(PassoEmail.Destinatario)
                             Exit Sub
@@ -2669,109 +2888,12 @@ Public Class AssistenteVocale
         End Try
     End Sub
 
-    Private Shared Function PercorsoSostituzioni() As String
-        Try
-            Return Path.Combine(WGDb.WGPercorsiApplicazione.CartellaConfig(), NOME_FILE_SOSTITUZIONI)
-        Catch ex As Exception
-            log.ScriviLog("AssistenteVocale.PercorsoSostituzioni: " & ex.Message)
-            Return NOME_FILE_SOSTITUZIONI
-        End Try
-    End Function
-
-    Private Shared Sub CreaSostituzioniPredefinite(percorso As String)
-        Try
-            If File.Exists(percorso) Then Exit Sub
-            Dim cartella As String = Path.GetDirectoryName(percorso)
-            If Not String.IsNullOrEmpty(cartella) AndAlso Not Directory.Exists(cartella) Then Directory.CreateDirectory(cartella)
-            Dim righe As String() = {
-                "iu tub = YouTube",
-                "iutub = YouTube",
-                "iu tube = YouTube",
-                "you tub = YouTube",
-                "uotsap = WhatsApp",
-                "uatsap = WhatsApp",
-                "uazzap = WhatsApp",
-                "wazzap = WhatsApp",
-                "feisbuk = Facebook",
-                "feisbuc = Facebook",
-                "feis buk = Facebook",
-                "gugol = Google",
-                "gugl = Google",
-                "spotifai = Spotify",
-                "spoti fai = Spotify",
-                "instagram = Instagram",
-                "tic toc = TikTok",
-                "tik tok = TikTok",
-                "aifon = iPhone",
-                "ai fon = iPhone",
-                "pleilist = playlist",
-                "plei list = playlist",
-                "treiler = trailer",
-                "liriks = lyrics",
-                "ofiscial = official",
-                "laiv = live",
-                "podcast = podcast"
-            }
-            File.WriteAllLines(percorso, righe, New UTF8Encoding(False))
-        Catch ex As Exception
-            log.ScriviLog("AssistenteVocale.CreaSostituzioniPredefinite: " & ex.Message & Environment.NewLine & ex.StackTrace)
-        End Try
-    End Sub
-
-    Private Shared Sub CaricaSostituzioniSeCambiate()
-        Try
-            Dim percorso As String = PercorsoSostituzioni()
-            CreaSostituzioniPredefinite(percorso)
-            If Not File.Exists(percorso) Then Exit Sub
-            Dim dataFile As DateTime = File.GetLastWriteTimeUtc(percorso)
-            SyncLock _bloccoSostituzioni
-                If dataFile = _dataFileSostituzioni Then Exit Sub
-                Dim nuove As New List(Of Tuple(Of Regex, String))
-                Dim numeroRiga As Integer = 0
-                For Each riga As String In File.ReadAllLines(percorso, Encoding.UTF8)
-                    numeroRiga += 1
-                    If String.IsNullOrWhiteSpace(riga) Then Continue For
-                    Dim separatore As Integer = riga.IndexOf("="c)
-                    If separatore <= 0 Then
-                        log.ScriviLog("AssistenteVocale.CaricaSostituzioniSeCambiate: riga " & numeroRiga.ToString(System.Globalization.CultureInfo.InvariantCulture) & " di " & NOME_FILE_SOSTITUZIONI & " senza il segno uguale, ignorata: " & riga)
-                        Continue For
-                    End If
-                    Dim parlato As String = riga.Substring(0, separatore).Trim()
-                    Dim scritto As String = riga.Substring(separatore + 1).Trim()
-                    If parlato = "" Then Continue For
-                    Dim parole As String = Regex.Escape(parlato).Replace("\ ", "\s+")
-                    Try
-                        nuove.Add(New Tuple(Of Regex, String)(New Regex("(?<![\p{L}\p{N}])" & parole & "(?![\p{L}\p{N}])", RegexOptions.IgnoreCase Or RegexOptions.CultureInvariant), scritto))
-                    Catch exRiga As Exception
-                        log.ScriviLog("AssistenteVocale.CaricaSostituzioniSeCambiate (riga " & numeroRiga.ToString(System.Globalization.CultureInfo.InvariantCulture) & "): " & exRiga.Message)
-                    End Try
-                Next
-                nuove.Sort(Function(a As Tuple(Of Regex, String), b As Tuple(Of Regex, String)) b.Item1.ToString().Length.CompareTo(a.Item1.ToString().Length))
-                _sostituzioni = nuove
-                _dataFileSostituzioni = dataFile
-            End SyncLock
-        Catch ex As Exception
-            log.ScriviLog("AssistenteVocale.CaricaSostituzioniSeCambiate: " & ex.Message & Environment.NewLine & ex.StackTrace)
-        End Try
-    End Sub
-
-    Private Shared Function ApplicaSostituzioni(testo As String) As String
+    Private Shared Function PulisciTrascrizione(testo As String) As String
         Try
             If String.IsNullOrWhiteSpace(testo) Then Return If(testo, "")
-            testo = WGTrascrittoreLocale.CorreggiTrascrizione(testo)
-            CaricaSostituzioniSeCambiate()
-            Dim elenco As List(Of Tuple(Of Regex, String))
-            SyncLock _bloccoSostituzioni
-                elenco = _sostituzioni
-            End SyncLock
-            Dim risultato As String = testo
-            For Each sostituzione As Tuple(Of Regex, String) In elenco
-                Dim scritto As String = sostituzione.Item2
-                risultato = sostituzione.Item1.Replace(risultato, Function(m As Match) scritto)
-            Next
-            Return risultato
+            Return WGTrascrittoreLocale.CorreggiTrascrizione(testo)
         Catch ex As Exception
-            log.ScriviLog("AssistenteVocale.ApplicaSostituzioni: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            log.ScriviLog("AssistenteVocale.PulisciTrascrizione: " & ex.Message & Environment.NewLine & ex.StackTrace)
             Return testo
         End Try
     End Function
@@ -2950,7 +3072,7 @@ Public Class AssistenteVocale
         Try
             If comando Is Nothing Then Return ""
             Select Case comando.Tipo
-                Case TipoComandoVocale.RiproduciVideo, TipoComandoVocale.CercaVideo
+                Case TipoComandoVocale.RiproduciVideo, TipoComandoVocale.CercaVideo, TipoComandoVocale.RiproduciMixYoutube
                     Return "usare YouTube"
                 Case TipoComandoVocale.AscoltaRadio
                     Return "ascoltare la radio"
@@ -2996,6 +3118,8 @@ Public Class AssistenteVocale
         Dim modelloPiccolo As IntPtr = IntPtr.Zero
         Dim riconoscitoreVerifica As IntPtr = IntPtr.Zero
         Dim riconoscitoreAttivazione As IntPtr = IntPtr.Zero
+        Dim modelloGrammatica As IntPtr = IntPtr.Zero
+        Dim riconoscitoreGrammatica As IntPtr = IntPtr.Zero
         Dim riduttoreAscolto As RiduttoreRumore = Nothing
         Dim riduttoreFrasi As RiduttoreRumore = Nothing
         Dim assegnati As Boolean = False
@@ -3033,6 +3157,26 @@ Public Class AssistenteVocale
                         motivo = "non è stato possibile preparare il riconoscimento della parola di attivazione"
                         Return False
                     End If
+                    ' Il modello grande non accetta la grammatica: se il modello piccolo è presente, lo si affianca solo per la parola di attivazione
+                    Try
+                        If ModelloPresente(QualitaVosk.Bassa) Then
+                            modelloGrammatica = CaricaModelloVosk(PercorsoModelloEffettivo(QualitaVosk.Bassa))
+                            If modelloGrammatica <> IntPtr.Zero Then
+                                riconoscitoreGrammatica = vosk_recognizer_new_grm(modelloGrammatica, CSng(FREQUENZA_CAMPIONAMENTO), Encoding.UTF8.GetBytes(GrammaticaAttivazione(modelloGrammatica) & ChrW(0)))
+                                If riconoscitoreGrammatica <> IntPtr.Zero Then vosk_recognizer_set_words(riconoscitoreGrammatica, 1)
+                            End If
+                        End If
+                    Catch exGrammatica As Exception
+                        log.ScriviLog("AssistenteVocale.CaricaLocale (grammatica): " & exGrammatica.Message)
+                        If riconoscitoreGrammatica <> IntPtr.Zero Then vosk_recognizer_free(riconoscitoreGrammatica)
+                        riconoscitoreGrammatica = IntPtr.Zero
+                        If modelloGrammatica <> IntPtr.Zero Then vosk_model_free(modelloGrammatica)
+                        modelloGrammatica = IntPtr.Zero
+                    End Try
+                    If riconoscitoreGrammatica = IntPtr.Zero AndAlso modelloGrammatica <> IntPtr.Zero Then
+                        vosk_model_free(modelloGrammatica)
+                        modelloGrammatica = IntPtr.Zero
+                    End If
                 End If
                 vosk_recognizer_set_words(riconoscitoreAttivazione, 1)
             End If
@@ -3052,6 +3196,9 @@ Public Class AssistenteVocale
                     _qualitaAttivazione = qualitaAttivazione
                     _riconoscitore = riconoscitoreVerifica
                     _riconoscitoreAttivazione = riconoscitoreAttivazione
+                    _modelloGrammatica = modelloGrammatica
+                    _riconoscitoreGrammatica = riconoscitoreGrammatica
+                    _confermeGrammatica = 0
                     _preElaborazioneAscolto = If(conAttivazione, New PreElaborazioneVoce(riduttoreAscolto), Nothing)
                     _preElaborazioneFrasi = New PreElaborazioneVoce(riduttoreFrasi)
                     assegnati = True
@@ -3067,6 +3214,8 @@ Public Class AssistenteVocale
                 Try
                     If riconoscitoreVerifica <> IntPtr.Zero Then vosk_recognizer_free(riconoscitoreVerifica)
                     If riconoscitoreAttivazione <> IntPtr.Zero Then vosk_recognizer_free(riconoscitoreAttivazione)
+                    If riconoscitoreGrammatica <> IntPtr.Zero Then vosk_recognizer_free(riconoscitoreGrammatica)
+                    If modelloGrammatica <> IntPtr.Zero Then vosk_model_free(modelloGrammatica)
                     If modelloPiccolo <> IntPtr.Zero Then vosk_model_free(modelloPiccolo)
                     If riduttoreAscolto IsNot Nothing Then riduttoreAscolto.Dispose()
                     If riduttoreFrasi IsNot Nothing Then riduttoreFrasi.Dispose()
@@ -3246,8 +3395,35 @@ Public Class AssistenteVocale
         Return presenti
     End Function
 
+    Private Shared Function GrammaticaWinGabriel(modello As IntPtr) As String
+        Try
+            Dim nomi As List(Of String) = FiltraVocabolario(modello, New String() {"gabriel", "gabriele"})
+            Dim saluti As List(Of String) = FiltraVocabolario(modello, New String() {"ehi", "ei", "hey", "eh", "e"})
+            Dim win As List(Of String) = FiltraVocabolario(modello, New String() {"win", "wing", "wine", "uin", "vin", "ewing", "edwin", "ewin"})
+            If nomi.Count = 0 Then Return "[""gabriel"", ""[unk]""]"
+            Dim frasi As New JArray()
+            For Each nome As String In nomi
+                frasi.Add(nome)
+                For Each davanti As String In saluti.Concat(win)
+                    frasi.Add(davanti & " " & nome)
+                Next
+                For Each saluto As String In saluti
+                    For Each w As String In win
+                        frasi.Add(saluto & " " & w & " " & nome)
+                    Next
+                Next
+            Next
+            frasi.Add("[unk]")
+            Return frasi.ToString(Newtonsoft.Json.Formatting.None)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.GrammaticaWinGabriel: " & ex.Message)
+            Return "[""gabriel"", ""[unk]""]"
+        End Try
+    End Function
+
     Private Shared Function GrammaticaAttivazione(modello As IntPtr) As String
         Try
+            If ProfiloWinGabriel() Then Return GrammaticaWinGabriel(modello)
             Dim nomi As List(Of String) = FiltraVocabolario(modello, NOMI_ATTIVAZIONE)
             Dim prefissi As List(Of String) = FiltraVocabolario(modello, PREFISSI_ATTIVAZIONE)
 
@@ -3288,6 +3464,10 @@ Public Class AssistenteVocale
                     _riconoscitore = IntPtr.Zero
                     If _riconoscitoreAttivazione <> IntPtr.Zero Then vosk_recognizer_free(_riconoscitoreAttivazione)
                     _riconoscitoreAttivazione = IntPtr.Zero
+                    If _riconoscitoreGrammatica <> IntPtr.Zero Then vosk_recognizer_free(_riconoscitoreGrammatica)
+                    _riconoscitoreGrammatica = IntPtr.Zero
+                    If _modelloGrammatica <> IntPtr.Zero Then vosk_model_free(_modelloGrammatica)
+                    _modelloGrammatica = IntPtr.Zero
                     RilasciaComandiInterno()
                     If _modelloAttivazione <> IntPtr.Zero Then vosk_model_free(_modelloAttivazione)
                     _modelloAttivazione = IntPtr.Zero
@@ -3589,6 +3769,8 @@ Public Class AssistenteVocale
                     _azzeramentoRichiesto = False
                     AzzeraSegmentazione()
                     If _riconoscitoreAttivazione <> IntPtr.Zero Then vosk_recognizer_reset(_riconoscitoreAttivazione)
+                    If _riconoscitoreGrammatica <> IntPtr.Zero Then vosk_recognizer_reset(_riconoscitoreGrammatica)
+                    _confermeGrammatica = 0
                     If _preElaborazioneAscolto IsNot Nothing Then _preElaborazioneAscolto.Azzera()
                     If _rilevatoreParola IsNot Nothing Then _rilevatoreParola.Azzera()
                     _bufferElaborato.Azzera()
@@ -3614,7 +3796,8 @@ Public Class AssistenteVocale
                     End If
                     If elaborato IsNot Nothing AndAlso elaborato.Length > 0 Then
                         _bufferElaborato.Accoda(elaborato, elaborato.Length)
-                        attivazioneRilevata = ControllaAttivazioneVosk(elaborato, elaborato.Length)
+                        If _riconoscitoreGrammatica <> IntPtr.Zero Then attivazioneRilevata = ControllaAttivazioneGrammatica(elaborato, elaborato.Length)
+                        If Not attivazioneRilevata Then attivazioneRilevata = ControllaAttivazioneVosk(elaborato, elaborato.Length)
                     End If
                 End If
             End SyncLock
@@ -3690,10 +3873,27 @@ Public Class AssistenteVocale
             Dim testo As String = WGTrascrittoreLocale.TrascriviPcm16ConTempi(PreElaborazioneVoce.PreparaPerParakeet(audio), FREQUENZA_CAMPIONAMENTO, errore, paroleTempi)
             If Not String.IsNullOrEmpty(errore) Then log.ScriviLog("AssistenteVocale.LavoroVerificaParakeet: " & errore)
             If String.IsNullOrWhiteSpace(testo) OrElse _arrestato Then Exit Sub
+            ' l'audio dato a Parakeet ha mezzo secondo di silenzio in testa: i tempi delle parole tornano riferiti all'audio originale
+            If paroleTempi IsNot Nothing Then
+                For indiceTempo As Integer = 0 To paroleTempi.Count - 1
+                    paroleTempi(indiceTempo) = New Tuple(Of String, Single)(paroleTempi(indiceTempo).Item1, CSng(Math.Max(0.0, paroleTempi(indiceTempo).Item2 - PreElaborazioneVoce.SECONDI_SILENZIO_PARAKEET)))
+                Next
+            End If
 
             Dim pulito As String = Regex.Replace(testo, "[^\p{L}\s']", " ")
             Dim parole As List(Of String) = ParoleDaTesto(pulito)
             Dim indiceAttivazione As Integer = IndiceParolaAttivazione(parole, MODELLO_PREFISSO_ATTIVAZIONE_LIBERO)
+            ' "Gabriele" da solo dentro una frase ("Gabriele passami il sale") è un nome di persona, non una chiamata
+            If indiceAttivazione = 0 AndAlso ProfiloWinGabriel() AndAlso NomeSoloGabriel(parole(0)) AndAlso parole.Count > 2 Then
+                RegistraAttivazioneScartata("il nome da solo si trova dentro una frase", testo)
+                indiceAttivazione = -1
+            End If
+            ' Parakeet sente male il nome detto piano ("Hey guy", "Ain't got many"): ma una frase breve che somiglia da vicino alla chiamata registrata
+            ' dall'utente, con la sua voce, è la chiamata.
+            If indiceAttivazione < 0 AndAlso parole.Count > 0 AndAlso ChiamataRiconosciutaDallaVoce(audio, parole.Count) Then
+                log.ScriviLog("AssistenteVocale.LavoroVerificaParakeet: chiamata riconosciuta dalla voce registrata, Parakeet aveva scritto: " & testo)
+                indiceAttivazione = parole.Count - 1
+            End If
             If indiceAttivazione >= 0 Then
                 SyncLock _bloccoParakeet
                     _segmentoParakeetInAttesa = Nothing
@@ -3706,7 +3906,7 @@ Public Class AssistenteVocale
                     If datiAttivazione.AudioRichiesta Is Nothing Then log.ScriviLog("AssistenteVocale.LavoroVerificaParakeet: non è stato possibile separare la richiesta dalla parola di attivazione, la richiesta viene inviata come testo trascritto sul computer")
                 End If
                 PubblicaSuInterfaccia(AddressOf AttivazioneParakeetSuInterfaccia, datiAttivazione)
-            ElseIf Regex.IsMatch(pulito, MODELLO_PAROLA_ATTIVAZIONE, RegexOptions.IgnoreCase) Then
+            ElseIf Regex.IsMatch(pulito, ModelloParolaAttiva(), RegexOptions.IgnoreCase) Then
                 RegistraAttivazioneScartata("il nome si trova dentro una frase", testo)
             End If
         Catch ex As Exception
@@ -3716,6 +3916,25 @@ Public Class AssistenteVocale
             AvviaSegmentoParakeetInAttesa()
         End Try
     End Sub
+
+    ' Vero se l'audio è una chiamata breve (al massimo tre parole e circa tre secondi e mezzo) molto vicina alle frasi registrate dall'utente
+    ' per la parola di attivazione scelta, e con il suo timbro. Senza registrazione della voce, o con un'altra parola, è sempre falso.
+    Friend Shared Function ChiamataRiconosciutaDallaVoce(audio As Byte(), numeroParole As Integer) As Boolean
+        Try
+            If numeroParole > 3 OrElse audio Is Nothing OrElse audio.Length > BYTE_PER_SECONDO * 7 \ 2 Then Return False
+            If Not VoceUtenteAttiva() OrElse RegistrazioneVoceInCorso Then Return False
+            Dim profilo As ImprontaVoce.Profilo = ImprontaVoce.Carica()
+            If profilo Is Nothing OrElse Not String.Equals(profilo.Parola, NomeParolaRegistrata(), StringComparison.Ordinal) Then Return False
+            Dim distanzaFrase As Double = 0.0
+            ImprontaVoce.ChiamataDiUtente(audio, distanzaFrase)
+            If distanzaFrase <= 0.0 OrElse distanzaFrase > profilo.SogliaFrase Then Return False
+            Dim distanzaVoce As Double = 0.0
+            Return ImprontaVoce.VoceDiUtente(audio, distanzaVoce, 1.3)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ChiamataRiconosciutaDallaVoce: " & ex.Message)
+            Return False
+        End Try
+    End Function
 
     Private Sub AvviaSegmentoParakeetInAttesa()
         Try
@@ -3782,7 +4001,7 @@ Public Class AssistenteVocale
             If vosk_recognizer_accept_waveform(_riconoscitoreAttivazione, buffer, lunghezza) <> 0 Then
                 _confermeAttivazione = 0
                 risultatoAttivazione = LeggiStringaUtf8(vosk_recognizer_result(_riconoscitoreAttivazione))
-                If Not Regex.IsMatch(LeggiCampoJson(risultatoAttivazione, "text"), MODELLO_PAROLA_ATTIVAZIONE, RegexOptions.IgnoreCase) Then Return False
+                If Not Regex.IsMatch(LeggiCampoJson(risultatoAttivazione, "text"), ModelloParolaAttiva(), RegexOptions.IgnoreCase) Then Return False
             Else
                 Dim parziale As String = LeggiCampoJson(LeggiStringaUtf8(vosk_recognizer_partial_result(_riconoscitoreAttivazione)), "partial")
                 If IndiceParolaAttivazione(ParoleDaTesto(parziale), modelloPrefisso) < 0 Then
@@ -3811,7 +4030,7 @@ Public Class AssistenteVocale
                 RegistraAttivazioneScartata("livello del microfono sotto la soglia minima", risultatoAttivazione)
                 Return False
             End If
-            If confidenza < SOGLIA_CONFIDENZA_SENZA_VERIFICA AndAlso Not VerificaAttivazioneVosk() Then
+            If (confidenza < SOGLIA_CONFIDENZA_SENZA_VERIFICA OrElse (ProfiloWinGabriel() AndAlso _qualitaAttivazione = QualitaVosk.Bassa)) AndAlso Not VerificaAttivazioneVosk() Then
                 RegistraAttivazioneScartata("il riconoscimento di controllo non conferma il nome", risultatoAttivazione)
                 Return False
             End If
@@ -3820,6 +4039,52 @@ Public Class AssistenteVocale
             Return True
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.ControllaAttivazioneVosk: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    ' Parola di attivazione con il modello piccolo e la grammatica, affiancato al modello grande: la grammatica limita il riconoscimento al solo nome e dà confidenze molto più stabili
+    Private Function ControllaAttivazioneGrammatica(buffer As Byte(), lunghezza As Integer) As Boolean
+        Try
+            Dim risultato As String
+            If vosk_recognizer_accept_waveform(_riconoscitoreGrammatica, buffer, lunghezza) <> 0 Then
+                _confermeGrammatica = 0
+                risultato = LeggiStringaUtf8(vosk_recognizer_result(_riconoscitoreGrammatica))
+                If Not Regex.IsMatch(LeggiCampoJson(risultato, "text"), ModelloParolaAttiva(), RegexOptions.IgnoreCase) Then Return False
+            Else
+                Dim parziale As String = LeggiCampoJson(LeggiStringaUtf8(vosk_recognizer_partial_result(_riconoscitoreGrammatica)), "partial")
+                If IndiceParolaAttivazione(ParoleDaTesto(parziale), MODELLO_PREFISSO_ATTIVAZIONE) < 0 Then
+                    _confermeGrammatica = 0
+                    Return False
+                End If
+                _confermeGrammatica += 1
+                If _confermeGrammatica < CONFERME_ATTIVAZIONE Then Return False
+                _confermeGrammatica = 0
+                risultato = LeggiStringaUtf8(vosk_recognizer_final_result(_riconoscitoreGrammatica))
+            End If
+            vosk_recognizer_reset(_riconoscitoreGrammatica)
+
+            Dim confidenza As Double = ConfidenzaAttivazione(risultato, MODELLO_PREFISSO_ATTIVAZIONE)
+            If confidenza < 0 Then Return False
+            If confidenza < SOGLIA_CONFIDENZA_ATTIVAZIONE Then
+                RegistraAttivazioneScartata("confidenza " & confidenza.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) & " inferiore alla soglia " & SOGLIA_CONFIDENZA_ATTIVAZIONE.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) & " (grammatica)", risultato)
+                Return False
+            End If
+            If DateTime.Now < _attivazioneBloccataFino Then Return False
+            If Not LivelloVoceSufficiente() Then
+                RegistraAttivazioneScartata("livello del microfono sotto la soglia minima", risultato)
+                Return False
+            End If
+
+            If ProfiloWinGabriel() AndAlso Not VerificaConModelloGrande() Then
+                RegistraAttivazioneScartata("il modello grande non conferma il nome", risultato)
+                Return False
+            End If
+
+            AvviaFaseRegistrazione(False)
+            Return True
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ControllaAttivazioneGrammatica: " & ex.Message)
             Return False
         End Try
     End Function
@@ -3878,6 +4143,212 @@ Public Class AssistenteVocale
 
     Private Shared ReadOnly _chiaveMinerva As String = ChiaveMinerva("minerva")
 
+    ' Il nome della parola di attivazione scelta: con "Ehi WinGabriel" il nome da riconoscere è "gabriel" (o "gabriele"), preceduto da un
+    ' "win" che il modello sente in tanti modi (ewing, edwin, wine, ewy...). Il valore si ricorda e si azzera quando si cambia parola.
+    Private Shared _profiloWinGabriel As Integer = -1
+
+    Private Shared Function ProfiloWinGabriel() As Boolean
+        Try
+            If _profiloWinGabriel < 0 Then _profiloWinGabriel = If(ParolaImpostata() = ParolaAttivazione.EhiWinGabriel, 1, 0)
+            Return _profiloWinGabriel = 1
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ProfiloWinGabriel: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    Private Shared Function ModelloParolaAttiva() As String
+        ' con la erre moscia "gabriel" si sente "gabiel", "gabwiel", "gabliel", "gabghiel": la erre può mancare o diventare l, w, h, g
+        Return If(ProfiloWinGabriel(), "\bgabb?[rlwhgjy]{0,2}[iy]?[ae]l", MODELLO_PAROLA_ATTIVAZIONE)
+    End Function
+
+    Private Shared Function ModelloVerificaAttiva() As String
+        Return If(ProfiloWinGabriel(), "gabriel|abriel|gabrie|gabb?[lwhgjy]{1,2}[iy]?[ae]l|abb?[iy][ae]l", MODELLO_VERIFICA_ATTIVAZIONE)
+    End Function
+
+    Private Shared Function SoloLettere(testo As String) As String
+        Try
+            Dim scomposto As String = If(testo, "").ToLowerInvariant().Normalize(NormalizationForm.FormD)
+            Dim lettere As New StringBuilder()
+            For Each carattere As Char In scomposto
+                If carattere >= "a"c AndAlso carattere <= "z"c Then lettere.Append(carattere)
+            Next
+            Return lettere.ToString()
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.SoloLettere: " & ex.Message)
+            Return ""
+        End Try
+    End Function
+
+    ' Vero se la parola somiglia a "win" come lo sente il modello dopo "ei": win, wing, wine, uin, vin, edwin, ewing, ewy, ehiwin...
+    Private Shared Function SembraWin(parola As String) As Boolean
+        Try
+            Dim lettere As String = SoloLettere(parola)
+            If lettere.Length < 2 OrElse lettere.Length > 7 Then Return False
+            If Regex.IsMatch(lettere, "^(?:e|ed|eh|ehi|ei|ey|hey|hei|ah|ai|a|i)?(?:w|u|v|gu|b)(?:i|y|e|ui)?(?:n|m|l{1,2})?(?:g|e|y|d)?$") Then Return True
+            Return EVarianteImparata(lettere)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.SembraWin: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    ' ---- varianti sentite e imparate -------------------------------------------------------------------------------------------------
+    ' Quando una chiamata è confermata (la grammatica e il riconoscimento libero sono d'accordo) la parola sentita subito prima del nome, se
+    ' somiglia a "win" ma la regola non la conosce ("eaming"), si ricorda: alla seconda volta diventa una variante valida per quell'utente e
+    ' quel microfono. Il file sta nella cartella della configurazione. Parole che non somigliano a "win" non si imparano mai.
+    Private Shared ReadOnly _bloccoVarianti As New Object()
+    Private Shared _varianti As Dictionary(Of String, Integer) = Nothing
+
+    Private Shared Function PercorsoVarianti() As String
+        Return Path.Combine(WGDb.WGPercorsiApplicazione.CartellaConfig(), "varianti-attivazione.txt")
+    End Function
+
+    Private Shared Function CaricaVarianti() As Dictionary(Of String, Integer)
+        SyncLock _bloccoVarianti
+            If _varianti IsNot Nothing Then Return _varianti
+            Dim elenco As New Dictionary(Of String, Integer)(StringComparer.Ordinal)
+            Try
+                Dim percorso As String = PercorsoVarianti()
+                If File.Exists(percorso) Then
+                    For Each riga As String In File.ReadAllLines(percorso, Encoding.UTF8)
+                        Dim pezzi As String() = riga.Split(";"c)
+                        Dim quante As Integer = 0
+                        If pezzi.Length = 2 AndAlso pezzi(0).Length > 0 AndAlso Integer.TryParse(pezzi(1), quante) Then elenco(pezzi(0)) = quante
+                    Next
+                End If
+            Catch ex As Exception
+                log.ScriviLog("AssistenteVocale.CaricaVarianti: " & ex.Message)
+            End Try
+            _varianti = elenco
+            Return _varianti
+        End SyncLock
+    End Function
+
+    Private Shared Function EVarianteImparata(lettere As String) As Boolean
+        Try
+            Dim elenco As Dictionary(Of String, Integer) = CaricaVarianti()
+            Dim quante As Integer = 0
+            SyncLock _bloccoVarianti
+                Return elenco.TryGetValue(lettere, quante) AndAlso quante >= 2
+            End SyncLock
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.EVarianteImparata: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    Private Shared Sub ImparaVariante(parola As String)
+        Try
+            Dim lettere As String = SoloLettere(parola)
+            If lettere.Length < 3 OrElse lettere.Length > 8 Then Return
+            If SembraWin(lettere) OrElse Regex.IsMatch(lettere, MODELLO_PREFISSO_ATTIVAZIONE_LIBERO) Then Return
+            ' deve somigliare a una delle forme note: "questo" o "aldrin" non si imparano
+            Dim somiglia As Boolean = False
+            For Each nota As String In New String() {"ewing", "edwin", "win", "wing", "ewin", "uin"}
+                If SomiglianzaTesti(lettere, nota) >= 0.6 Then somiglia = True
+            Next
+            If Not somiglia Then Return
+            Dim elenco As Dictionary(Of String, Integer) = CaricaVarianti()
+            SyncLock _bloccoVarianti
+                Dim quante As Integer = 0
+                elenco.TryGetValue(lettere, quante)
+                elenco(lettere) = quante + 1
+                Dim righe As New List(Of String)
+                For Each voce As KeyValuePair(Of String, Integer) In elenco
+                    righe.Add(voce.Key & ";" & voce.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                Next
+                File.WriteAllLines(PercorsoVarianti(), righe, New UTF8Encoding(False))
+            End SyncLock
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ImparaVariante: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Con più alternative per la stessa frase: vero se una di loro è una chiamata ("ewing gabriel dopodomani" anche quando la migliore è
+    ' "edwin aldrin dopodomani"). Con il nome da solo dentro una frase ("Gabriele passami il sale") non vale. Se la chiamata ha una parola
+    ' dall'aspetto di "win" non ancora nota, la ricorda per la prossima volta.
+    Private Shared Function AlternativeConChiamata(json As String) As Boolean
+        Try
+            If String.IsNullOrWhiteSpace(json) Then Return False
+            Dim alternative As JArray = TryCast(JObject.Parse(json)("alternatives"), JArray)
+            If alternative Is Nothing Then Return False
+            For Each elemento As JToken In alternative
+                Dim voce As JObject = TryCast(elemento, JObject)
+                If voce Is Nothing OrElse voce("text") Is Nothing Then Continue For
+                Dim parole As List(Of String) = ParoleDaTesto(Convert.ToString(voce("text"), System.Globalization.CultureInfo.InvariantCulture))
+                If parole.Count = 0 Then Continue For
+                Dim indice As Integer = IndiceParolaAttivazione(parole, MODELLO_PREFISSO_ATTIVAZIONE_LIBERO)
+                ' le alternative servono a recuperare una chiamata sentita male, non a prendere il nome da solo: serve sempre qualcosa davanti
+                ' ("wingabriel" attaccato conta, "gabriele" da solo no)
+                If indice = 0 AndAlso NomeSoloGabriel(parole(0)) Then indice = -1
+                If indice = 0 AndAlso Not SembraWin(Regex.Replace(SoloLettere(parole(0)), "gabriele?$", "")) Then indice = -1
+                If indice < 0 AndAlso SembraWin(parole(0)) AndAlso Not Regex.IsMatch(parole(0), MODELLO_PREFISSO_ATTIVAZIONE_LIBERO, RegexOptions.IgnoreCase) Then
+                    For posizione As Integer = 1 To Math.Min(3, parole.Count - 1)
+                        Dim lettereNome As String = SoloLettere(parole(posizione))
+                        If SembraGabriel(parole(posizione)) OrElse lettereNome = "gabriella" OrElse lettereNome = "gabriela" OrElse lettereNome = "gabrielle" Then
+                            indice = posizione
+                            Exit For
+                        End If
+                    Next
+                End If
+                If indice >= 0 Then
+                    ImparaDalleAlternative(alternative)
+                    Return True
+                End If
+            Next
+            Return False
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.AlternativeConChiamata: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    ' La chiamata è confermata da una delle alternative: le altre, dello stesso audio, mostrano come il modello ha sentito il "win" ("eaming
+    ' gabriel"). Se somiglia a "win" ma non è ancora noto, si ricorda.
+    Private Shared Sub ImparaDalleAlternative(alternative As JArray)
+        Try
+            For Each elemento As JToken In alternative
+                Dim voce As JObject = TryCast(elemento, JObject)
+                If voce Is Nothing OrElse voce("text") Is Nothing Then Continue For
+                Dim parole As List(Of String) = ParoleDaTesto(Convert.ToString(voce("text"), System.Globalization.CultureInfo.InvariantCulture))
+                If parole.Count >= 2 AndAlso SembraGabriel(parole(1)) AndAlso Not PrefissoAmmesso(parole(0), MODELLO_PREFISSO_ATTIVAZIONE_LIBERO) Then ImparaVariante(parole(0))
+            Next
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ImparaDalleAlternative: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Shared Function NomeSoloGabriel(parola As String) As Boolean
+        Dim lettere As String = SoloLettere(parola)
+        Return lettere = "gabriel" OrElse lettere = "gabriele" OrElse lettere = "gabri"
+    End Function
+
+    ' Il nome "gabriel" o "gabriele", anche con il "win" attaccato ("wingabriel"); non "gabriella" né "gabriela".
+    Private Shared Function SembraGabriel(parola As String) As Boolean
+        Try
+            Dim lettere As String = SoloLettere(parola)
+            If lettere.Length < 5 OrElse lettere.Length > 14 Then Return False
+            If lettere.EndsWith("ella", StringComparison.Ordinal) OrElse lettere.EndsWith("ela", StringComparison.Ordinal) Then Return False
+            For Each coda As String In New String() {"gabriele", "gabriel"}
+                If lettere.EndsWith(coda, StringComparison.Ordinal) Then
+                    Dim davanti As String = lettere.Substring(0, lettere.Length - coda.Length)
+                    Return davanti.Length = 0 OrElse SembraWin(davanti)
+                End If
+            Next
+            Dim chiave As String = ChiaveMinerva(lettere)
+            If chiave.Length < 4 OrElse chiave.Length > 8 Then Return False
+            Return SomiglianzaTesti(chiave, ChiaveMinerva("gabriel")) >= 0.8
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.SembraGabriel: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    Private Shared Function SembraNomeAttivo(parola As String) As Boolean
+        Return If(ProfiloWinGabriel(), SembraGabriel(parola), SembraMinerva(parola))
+    End Function
+
     Private Shared Function ChiaveMinerva(testo As String) As String
         Try
             Dim scomposto As String = If(testo, "").ToLowerInvariant().Normalize(NormalizationForm.FormD)
@@ -3905,28 +4376,73 @@ Public Class AssistenteVocale
         End Try
     End Function
 
+    ' Una parola che può stare davanti al nome. Con "Ehi Gabriel" non basta che sia breve ("dai Gabriele", "da Gabriele" sono frasi normali):
+    ' deve essere un "ehi" o un modo in cui il modello lo sente ("è il", "a", "el"), oppure somigliare a "win".
+    Private Shared Function PrefissoAmmesso(davanti As String, modelloPrefisso As String) As Boolean
+        Try
+            If Regex.IsMatch(If(davanti, ""), modelloPrefisso, RegexOptions.IgnoreCase) Then Return True
+            If ProfiloWinGabriel() Then
+                Return SembraWin(davanti) OrElse Regex.IsMatch(If(davanti, ""), "^(?:a|e|è|i|il|el|al|ah|ai|eh|oh|o|un|in|ed|okay|ok|ok[eé]i|allora|senti|ciao|beh|dunque|bene|su)$", RegexOptions.IgnoreCase)
+            End If
+            Return Regex.IsMatch(If(davanti, ""), MODELLO_PAROLA_BREVE_INIZIALE, RegexOptions.IgnoreCase)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.PrefissoAmmesso: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
     Private Shared Function IndiceParolaAttivazione(parole As List(Of String), modelloPrefisso As String) As Integer
         Try
             If parole Is Nothing OrElse parole.Count = 0 Then Return -1
             For indice As Integer = 0 To parole.Count - 1
                 Dim parola As String = If(parole(indice), "")
                 Dim fine As Integer = indice
-                If Not SembraMinerva(parola) Then
-                    If indice + 1 < parole.Count AndAlso SembraMinerva(parola & If(parole(indice + 1), "")) Then
+                If Not SembraNomeAttivo(parola) Then
+                    If indice + 1 < parole.Count AndAlso SembraNomeAttivo(parola & If(parole(indice + 1), "")) Then
                         fine = indice + 1
+                    ElseIf indice + 2 < parole.Count AndAlso SembraNomeAttivo(parola & If(parole(indice + 1), "") & If(parole(indice + 2), "")) Then
+                        fine = indice + 2
                     Else
                         Continue For
                     End If
                 End If
                 If indice = 0 Then Return fine
-                If indice <> 1 Then Return -1
-                Dim primaParola As String = If(parole(0), "")
-                If Regex.IsMatch(primaParola, modelloPrefisso, RegexOptions.IgnoreCase) OrElse Regex.IsMatch(primaParola, MODELLO_PAROLA_BREVE_INIZIALE, RegexOptions.IgnoreCase) Then Return fine
-                Return -1
+                ' "ehi" viene sentito spesso come "a il", "e il", "el": fino a due parole brevi (o il prefisso vero) davanti al nome
+                If indice > 2 Then Return -1
+                For precedente As Integer = 0 To indice - 1
+                    Dim davanti As String = If(parole(precedente), "")
+                    If Not PrefissoAmmesso(davanti, modelloPrefisso) Then Return -1
+                Next
+                Return fine
             Next
             Return -1
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.IndiceParolaAttivazione: " & ex.Message)
+            Return -1
+        End Try
+    End Function
+
+    ' Posizione del nome "gabriel" nei primi quattro pezzi, quando le parole davanti non sono un prefisso riconosciuto ma sono sentite con poca
+    ' confidenza (rumore, un'altra voce): "questo è will gabriel". Se una parola davanti è sicura e non è un "ehi" o un "win" (per esempio
+    ' "scrivi una mail a Gabriele") il nome non è una chiamata.
+    Private Shared Function IndiceNomeConParoleIncerte(testi As List(Of String), parole As JArray) As Integer
+        Try
+            For indice As Integer = 1 To Math.Min(3, testi.Count - 1)
+                If Not SembraGabriel(testi(indice)) Then Continue For
+                Dim valido As Boolean = True
+                For davanti As Integer = 0 To indice - 1
+                    Dim testo As String = testi(davanti)
+                    If PrefissoAmmesso(testo, MODELLO_PREFISSO_ATTIVAZIONE_LIBERO) Then Continue For
+                    Dim pezzo As JObject = TryCast(parole(davanti), JObject)
+                    If pezzo IsNot Nothing AndAlso ConfidenzaParola(pezzo) < 0.6 Then Continue For
+                    valido = False
+                    Exit For
+                Next
+                If valido Then Return indice
+            Next
+            Return -1
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.IndiceNomeConParoleIncerte: " & ex.Message)
             Return -1
         End Try
     End Function
@@ -3943,11 +4459,35 @@ Public Class AssistenteVocale
             Next
 
             Dim indice As Integer = IndiceParolaAttivazione(testi, modelloPrefisso)
+            If ProfiloWinGabriel() Then
+                ' il nome da solo ("Gabriele passami il sale") non è una chiamata: vale solo se è tutto quello che si è sentito
+                If indice = 0 AndAlso NomeSoloGabriel(testi(0)) AndAlso testi.Count > 2 Then Return -1.0
+                ' davanti al nome possono esserci parole sentite male, con poca confidenza: non fanno cadere la chiamata
+                If indice < 0 Then indice = IndiceNomeConParoleIncerte(testi, parole)
+            End If
             If indice < 0 Then Return -1.0
 
-            Dim nome As JObject = TryCast(parole(indice), JObject)
-            If nome Is Nothing Then Return -1.0
-            Return ConfidenzaParola(nome)
+            ' il nome può essere spezzato dal modello ("mine va", "mi ne va"): si usa la confidenza media dei pezzi
+            Dim inizio As Integer = indice
+            If Not SembraNomeAttivo(testi(indice)) Then
+                inizio = Math.Max(0, indice - 2)
+                While inizio < indice AndAlso Not SembraNomeAttivo(String.Join("", testi.GetRange(inizio, indice - inizio + 1)))
+                    inizio += 1
+                End While
+            End If
+            Dim somma As Double = 0.0
+            Dim quanti As Integer = 0
+            For posizione As Integer = inizio To indice
+                Dim pezzo As JObject = TryCast(parole(posizione), JObject)
+                If pezzo Is Nothing Then Continue For
+                somma += ConfidenzaParola(pezzo)
+                quanti += 1
+            Next
+            If quanti = 0 Then Return -1.0
+            Dim media As Double = somma / quanti
+            ' "Gabriele" da solo è un nome comune: serve una confidenza molto alta per prenderlo come chiamata
+            If ProfiloWinGabriel() AndAlso indice = 0 AndAlso NomeSoloGabriel(testi(indice)) Then media -= 0.1
+            Return media
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.ConfidenzaAttivazione: " & ex.Message)
             Return -1.0
@@ -3959,12 +4499,21 @@ Public Class AssistenteVocale
             Dim parole As JArray = ParoleRiconosciute(json)
             If parole Is Nothing Then Return -1.0
             Dim migliore As Double = -1.0
-            For Each elemento As JToken In parole
-                Dim parola As JObject = TryCast(elemento, JObject)
+            For indice As Integer = 0 To parole.Count - 1
+                Dim parola As JObject = TryCast(parole(indice), JObject)
                 If parola Is Nothing Then Continue For
-                If Not Regex.IsMatch(TestoParola(parola), MODELLO_VERIFICA_ATTIVAZIONE, RegexOptions.IgnoreCase) Then Continue For
+                Dim testo As String = TestoParola(parola).ToLowerInvariant()
                 Dim confidenza As Double = ConfidenzaParola(parola)
-                If confidenza > migliore Then migliore = confidenza
+                Dim riconosciuta As Boolean = SembraNomeAttivo(testo) OrElse Regex.IsMatch(testo, ModelloVerificaAttiva(), RegexOptions.IgnoreCase)
+                ' il modello libero spesso spezza il nome ("mine va", "mi nerva"): si prova a unire le parole vicine
+                If Not riconosciuta AndAlso indice + 1 < parole.Count Then
+                    Dim successiva As JObject = TryCast(parole(indice + 1), JObject)
+                    If successiva IsNot Nothing AndAlso SembraNomeAttivo(testo & TestoParola(successiva).ToLowerInvariant()) Then
+                        riconosciuta = True
+                        confidenza = Math.Max(confidenza, ConfidenzaParola(successiva))
+                    End If
+                End If
+                If riconosciuta AndAlso confidenza > migliore Then migliore = confidenza
             Next
             Return migliore
         Catch ex As Exception
@@ -4011,17 +4560,70 @@ Public Class AssistenteVocale
         End Try
     End Function
 
+    ' Con "Ehi WinGabriel" la verifica guarda la chiamata intera (prefisso e posizione del nome), non solo che "gabriel" ci sia
+    Private Shared Function ConfidenzaVerificaAttiva(json As String) As Double
+        If Not ProfiloWinGabriel() Then Return ConfidenzaVerifica(json)
+        Dim confidenza As Double = ConfidenzaAttivazione(json, MODELLO_PREFISSO_ATTIVAZIONE_LIBERO)
+        ' il riconoscimento libero a volte sbaglia proprio il nome ("edwin aldrin"): se la frase comincia con un "win" e la grammatica ha già
+        ' sentito "gabriel", la chiamata è credibile. "Scrivi una mail a Gabriele" non comincia con un "win" e resta scartata.
+        If confidenza < SOGLIA_CONFIDENZA_VERIFICA AndAlso PrimaParolaWin(json) Then confidenza = SOGLIA_CONFIDENZA_VERIFICA
+        Return confidenza
+    End Function
+
+    Private Shared Function PrimaParolaWin(json As String) As Boolean
+        Try
+            Dim parole As List(Of String) = ParoleDaTesto(LeggiCampoJson(json, "text"))
+            Return parole.Count > 0 AndAlso SembraWin(parole(0)) AndAlso Not Regex.IsMatch(parole(0), MODELLO_PREFISSO_ATTIVAZIONE_LIBERO, RegexOptions.IgnoreCase)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.PrimaParolaWin: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    ' Conferma di una chiamata trovata con la grammatica del modello piccolo: la grammatica dà confidenze alte anche a parole che non c'entrano
+    ' ("scrivi una mail a Gabriele" diventa "vin gabriele"), quindi si riascoltano gli ultimi due secondi con il modello grande, libero.
+    Private Function VerificaConModelloGrande() As Boolean
+        Try
+            If _modelloAttivazione = IntPtr.Zero OrElse _qualitaAttivazione <> QualitaVosk.Alta Then Return True
+            Dim anticipo As Byte() = _bufferElaborato.Ultimi(BYTE_ANTICIPO_VERIFICA)
+            If anticipo.Length = 0 Then Return False
+            Dim riconoscitore As IntPtr = vosk_recognizer_new(_modelloAttivazione, CSng(FREQUENZA_CAMPIONAMENTO))
+            If riconoscitore = IntPtr.Zero Then Return True
+            Try
+                vosk_recognizer_set_words(riconoscitore, 1)
+                vosk_recognizer_set_max_alternatives(riconoscitore, ALTERNATIVE_ATTIVAZIONE)
+                vosk_recognizer_accept_waveform(riconoscitore, anticipo, anticipo.Length)
+                Return AlternativeConChiamata(LeggiStringaUtf8(vosk_recognizer_final_result(riconoscitore)))
+            Finally
+                vosk_recognizer_free(riconoscitore)
+            End Try
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.VerificaConModelloGrande: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
     Private Function VerificaAttivazioneVosk() As Boolean
         Try
             If _riconoscitore = IntPtr.Zero Then Return True
             Dim anticipo As Byte() = _bufferElaborato.Ultimi(BYTE_ANTICIPO_VERIFICA)
             If anticipo.Length = 0 Then Return False
             vosk_recognizer_reset(_riconoscitore)
+            If ProfiloWinGabriel() Then
+                vosk_recognizer_set_max_alternatives(_riconoscitore, ALTERNATIVE_ATTIVAZIONE)
+                Try
+                    vosk_recognizer_accept_waveform(_riconoscitore, anticipo, anticipo.Length)
+                    Return AlternativeConChiamata(LeggiStringaUtf8(vosk_recognizer_final_result(_riconoscitore)))
+                Finally
+                    vosk_recognizer_set_max_alternatives(_riconoscitore, 0)
+                    vosk_recognizer_reset(_riconoscitore)
+                End Try
+            End If
             Dim confidenza As Double = -1.0
             If vosk_recognizer_accept_waveform(_riconoscitore, anticipo, anticipo.Length) <> 0 Then
-                confidenza = ConfidenzaVerifica(LeggiStringaUtf8(vosk_recognizer_result(_riconoscitore)))
+                confidenza = ConfidenzaVerificaAttiva(LeggiStringaUtf8(vosk_recognizer_result(_riconoscitore)))
             End If
-            confidenza = Math.Max(confidenza, ConfidenzaVerifica(LeggiStringaUtf8(vosk_recognizer_final_result(_riconoscitore))))
+            confidenza = Math.Max(confidenza, ConfidenzaVerificaAttiva(LeggiStringaUtf8(vosk_recognizer_final_result(_riconoscitore))))
             vosk_recognizer_reset(_riconoscitore)
             Return confidenza >= SOGLIA_CONFIDENZA_VERIFICA
         Catch ex As Exception
@@ -4220,8 +4822,47 @@ Public Class AssistenteVocale
         End Try
     End Function
 
-    Private Sub AvviaFaseRegistrazione(conAnticipo As Boolean, Optional byteAnticipo As Integer = BYTE_ANTICIPO_ATTIVAZIONE)
+    ' Come si chiama, nel profilo della voce, la parola di attivazione scelta adesso.
+    Friend Shared Function NomeParolaRegistrata() As String
+        Select Case ParolaImpostata()
+            Case ParolaAttivazione.EhiWinGabriel
+                Return "wingabriel"
+            Case ParolaAttivazione.EhiMinerva
+                Return "minerva"
+            Case Else
+                Return "jarvis"
+        End Select
+    End Function
+
+    ' Dopo la registrazione della voce, una chiamata parlata parte solo se somiglia alle frasi registrate dall'utente e ha il suo timbro.
+    ' Con il tasto (Ctrl, Maiuscole, Spazio) è l'utente stesso: nessun controllo.
+    Private Function ChiamataDellUtente() As Boolean
         Try
+            If RegistrazioneVoceInCorso Then Return False
+            If Not VoceUtenteAttiva() Then Return True
+            Dim audio As Byte() = _bufferNonAmplificato.Ultimi(BYTE_BUFFER_CIRCOLARE)
+            If audio Is Nothing OrElse audio.Length < BYTE_PER_SECONDO Then Return True
+            Dim distanzaFrase As Double = 0.0
+            Dim distanzaTimbro As Double = 0.0
+            ' le frasi registrate valgono per la parola di attivazione con cui sono state registrate; con un'altra (o con Hey Jarvis) conta il timbro
+            Dim fraseGiusta As Boolean = True
+            If String.Equals(ImprontaVoce.Carica().Parola, NomeParolaRegistrata(), StringComparison.Ordinal) Then fraseGiusta = ImprontaVoce.ChiamataDiUtente(audio, distanzaFrase)
+            ' lo stesso margine dei comandi (1,6): la voce vera sta sotto 1,2, le voci sintetiche altrui sopra 1,7; con il limite a 1 una chiamata vera detta
+            ' un po' più piano o lontano dal microfono veniva scartata ("timbro 1,14") e l'assistente sembrava sordo
+            Dim voceGiusta As Boolean = ImprontaVoce.VoceDiUtente(audio, distanzaTimbro, 1.6)
+            If fraseGiusta AndAlso voceGiusta Then Return True
+            RegistraAttivazioneScartata("la voce non è quella registrata (frase " & distanzaFrase.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture) & ", timbro " & distanzaTimbro.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) & ")", "")
+            Return False
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ChiamataDellUtente: " & ex.Message)
+            Return True
+        End Try
+    End Function
+
+    Private Sub AvviaFaseRegistrazione(conAnticipo As Boolean, Optional byteAnticipo As Integer = BYTE_ANTICIPO_ATTIVAZIONE, Optional daTasto As Boolean = False)
+        Try
+            If Not daTasto AndAlso Not ChiamataDellUtente() Then Exit Sub
+            _sessioneDaTasto = daTasto
             AzzeraSegmentazione()
             _inizioSessione = DateTime.Now
             _ultimaVoce = _inizioSessione
@@ -4273,9 +4914,22 @@ Public Class AssistenteVocale
             _risposteNellaSessione = 0
             If _conversazione Is Nothing Then _conversazione = New CLSAi()
             _conversazione.NuovaConversazione()
+            Try
+                WGRiproduzione.AttenuaPerAssistente()
+            Catch exAttenua As Exception
+                log.ScriviLog("AssistenteVocale.InizioRegistrazioneSuInterfaccia (volume): " & exAttenua.Message)
+            End Try
             SegnaleAttivazione(Nothing)
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.InizioRegistrazioneSuInterfaccia: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub RipristinaVolumeAssistenteSuInterfaccia(stato As Object)
+        Try
+            WGRiproduzione.RipristinaDopoAssistente()
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.RipristinaVolumeAssistenteSuInterfaccia: " & ex.Message)
         End Try
     End Sub
 
@@ -4286,7 +4940,7 @@ Public Class AssistenteVocale
                     MostraMessaggio("L'assistente vocale sta ancora caricando i modelli.")
                     Exit Sub
                 End If
-                AvviaFaseRegistrazione(False)
+                AvviaFaseRegistrazione(False, BYTE_ANTICIPO_ATTIVAZIONE, True)
             End SyncLock
             InizioRegistrazioneSuInterfaccia(Nothing)
         Catch ex As Exception
@@ -4308,6 +4962,7 @@ Public Class AssistenteVocale
                 _attivazioneBloccataFino = DateTime.Now.AddMilliseconds(MILLISECONDI_BLOCCO_DOPO_CHIUSURA)
             End SyncLock
             _inAttesaRisposta = False
+            If eraInRegistrazione Then PubblicaSuInterfaccia(AddressOf RipristinaVolumeAssistenteSuInterfaccia, Nothing)
             If eraInRegistrazione AndAlso _modo = ModoAttivazione.Windows Then Task.Run(New Action(AddressOf RiarmaRiconoscimentoServizio))
             If eraInRegistrazione AndAlso conSegnale Then SegnaleChiusura()
         Catch ex As Exception
@@ -4347,6 +5002,33 @@ Public Class AssistenteVocale
         End Try
     End Function
 
+    ' Con la voce registrata, la frase con un timbro diverso (televisione, telefono, un'altra persona) si scarta. Le frasi molto brevi non hanno
+    ' abbastanza voce per giudicare e passano.
+    Private Function FraseDellUtente(richiesta As RichiestaVocale) As Boolean
+        Try
+            If Not VoceUtenteAttiva() OrElse richiesta.Audio.Length < BYTE_PER_SECONDO Then Return True
+            Dim distanza As Double = 0.0
+            ' la chiamata ha già verificato la voce: per i comandi si scartano solo le voci chiaramente diverse (chi parla piano si allontana dalla media)
+            If ImprontaVoce.VoceDiUtente(richiesta.Audio, distanza, 1.6) Then Return True
+            RegistraAttivazioneScartata("frase scartata: il timbro non è quello della voce registrata (" & distanza.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) & ")", "")
+            Return False
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.FraseDellUtente: " & ex.Message)
+            Return True
+        End Try
+    End Function
+
+    ' La voce migliora con l'uso (se il riconoscimento della voce dell'utente è attivo): fuori dal thread dell'interfaccia.
+    Private Shared Sub ImparaVoceDallUso(audio As Byte(), certa As Boolean)
+        Try
+            If audio Is Nothing OrElse audio.Length < BYTE_PER_SECONDO OrElse Not VoceUtenteAttiva() Then Return
+            Dim copia As Byte() = CType(audio.Clone(), Byte())
+            Task.Run(Sub() ImprontaVoce.ImparaDaUso(copia, certa))
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ImparaVoceDallUso: " & ex.Message)
+        End Try
+    End Sub
+
     Private Sub FraseSuInterfaccia(stato As Object)
         Try
             Dim richiesta As RichiestaVocale = TryCast(stato, RichiestaVocale)
@@ -4356,6 +5038,8 @@ Public Class AssistenteVocale
                 Exit Sub
             End If
             If richiesta.Audio Is Nothing OrElse richiesta.Audio.Length < BYTE_PER_SECONDO \ 3 Then Exit Sub
+            If Not FraseDellUtente(richiesta) Then Exit Sub
+            ImparaVoceDallUso(richiesta.Audio, _sessioneDaTasto)
             If _frasiNellaSessione = 0 AndAlso Not DialogoEmailAttivo() AndAlso richiesta.Audio.Length < BYTE_MASSIMI_FRASE_SPURIA AndAlso (DateTime.Now - _inizioSessione).TotalMilliseconds < MS_FINESTRA_FRASI_SPURIE Then
                 _ultimaVoce = DateTime.Now
                 Exit Sub
@@ -4372,6 +5056,236 @@ Public Class AssistenteVocale
             log.ScriviLog("AssistenteVocale.FraseSuInterfaccia: " & ex.Message & Environment.NewLine & ex.StackTrace)
         End Try
     End Sub
+
+    ' ---- adattamento alla voce dell'utente (registrazione guidata) ---------------------------------------------------------------------------
+    ' Il modello di Parakeet e quello di Vosk sono file fissi e non si addestrano; quello che si adatta alla voce di chi parla è il modo di
+    ' darglieli: il livello a cui si porta l'audio prima di Parakeet (chi parla piano o forte, chi sta lontano dal microfono) e il motore dei
+    ' comandi. La registrazione guidata prova le prese dell'utente in tutti i modi e tiene quello che capisce meglio.
+    Private Const ID_CONFIG_LIVELLO_PARAKEET As String = "assistente_vocale_livello_parakeet"
+    Private Shared _livelloParakeet As Double = -1.0
+    Private Const LIVELLO_PARAKEET_PREDEFINITO As Double = 0.05
+
+    ' Il livello (valore efficace, da 0 a 1) a cui si porta l'audio dell'utente prima di Parakeet.
+    Friend Shared Function LivelloParakeetUtente() As Double
+        Try
+            If _livelloParakeet > 0.0 Then Return _livelloParakeet
+            Dim valore As Double = LIVELLO_PARAKEET_PREDEFINITO
+            If Not Double.TryParse(LeggiValoreConfigurazione(ID_CONFIG_LIVELLO_PARAKEET), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, valore) OrElse valore < 0.02 OrElse valore > 0.2 Then
+                valore = LIVELLO_PARAKEET_PREDEFINITO
+            End If
+            _livelloParakeet = valore
+            Return valore
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.LivelloParakeetUtente: " & ex.Message)
+            Return LIVELLO_PARAKEET_PREDEFINITO
+        End Try
+    End Function
+
+    Private Shared Sub ImpostaLivelloParakeetUtente(valore As Double)
+        Try
+            _livelloParakeet = valore
+            ScriviValoreConfigurazione(ID_CONFIG_LIVELLO_PARAKEET, valore.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture))
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ImpostaLivelloParakeetUtente: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Il punteggio di un modo di trascrivere sulle prese dell'utente: una chiamata vale 1 se la parola di attivazione si riconosce; un comando
+    ' vale 1 se si capisce quello giusto più la somiglianza del testo con la frase che doveva dire (da 0 a 1).
+    Private Shared Function PunteggioPrese(trascrivi As Func(Of Byte(), String), chiamate As List(Of Byte()), comandi As List(Of Byte()), attesi As List(Of TipoComandoVocale), frasi As List(Of String)) As Double
+        Try
+            Dim somma As Double = 0.0
+            Dim massimo As Double = 0.0
+            Dim interprete As New InterpreteComandiVocali()
+            For Each pcm As Byte() In chiamate
+                massimo += 1.0
+                If ChiamataInTesto(trascrivi(pcm)) Then somma += 1.0
+            Next
+            For indice As Integer = 0 To comandi.Count - 1
+                massimo += 2.0
+                Dim testo As String = TogliParolaAttivazione(trascrivi(comandi(indice)))
+                testo = PulisciTrascrizione(If(testo, "").Trim().TrimEnd("."c, "!"c, "?"c)).Trim()
+                If testo = "" Then Continue For
+                Dim comando As ComandoVocale = interprete.Interpreta(testo)
+                If comando IsNot Nothing AndAlso comando.Tipo = attesi(indice) Then somma += 1.0
+                somma += SomiglianzaTesti(testo, frasi(indice))
+            Next
+            Return If(massimo > 0.0, somma / massimo, 0.0)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.PunteggioPrese: " & ex.Message)
+            Return 0.0
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Con il motore scelto dall'utente (solo se è Parakeet, e il modello è sul computer) prova le prese della registrazione guidata a diversi
+    ''' livelli e tiene il livello dell'audio che capisce meglio. Il motore non cambia mai: motore torna vuoto.
+    ''' </summary>
+    Friend Shared Sub AdattaAllaVoce(chiamate As List(Of Byte()), comandi As List(Of Byte()), attesi As List(Of TipoComandoVocale), frasi As List(Of String), ByRef motore As String)
+        motore = ""
+        Try
+            ' si lavora solo con il motore scelto dall'utente: se è Vosk, o se il modello Parakeet non è sul computer, non c'è niente da regolare
+            If Not ParakeetPerComandi() OrElse Not WGTrascrittoreLocale.ModelloPresente() Then Return
+            Dim migliore As Double = -1.0
+            Dim livelloMigliore As Double = LIVELLO_PARAKEET_PREDEFINITO
+            For Each livello As Double In New Double() {0.05, 0.03, 0.08, 0.12}
+                Dim l As Double = livello
+                Dim punteggio As Double = PunteggioPrese(
+                    Function(pcm As Byte()) As String
+                        Dim errore As String = ""
+                        Return WGTrascrittoreLocale.TrascriviPcm16(PreElaborazioneVoce.PreparaPerParakeet(pcm, l), FREQUENZA_CAMPIONAMENTO, errore)
+                    End Function, chiamate, comandi, attesi, frasi)
+                log.ScriviLog("AssistenteVocale.AdattaAllaVoce: Parakeet a livello " & l.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) & ": " & punteggio.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture))
+                If punteggio > migliore + 0.0001 Then
+                    migliore = punteggio
+                    livelloMigliore = l
+                End If
+            Next
+            ImpostaLivelloParakeetUtente(livelloMigliore)
+
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.AdattaAllaVoce: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    ' ---- servizi per la registrazione guidata della voce (AmbienteRegistrazioneVoce) -----------------------------------------------------
+    Private Shared _modelloRegistrazione As IntPtr = IntPtr.Zero
+    Private Shared ReadOnly _bloccoRegistrazione As New Object()
+
+    ' Il testo (e le prime alternative, in JSON) di una breve registrazione: con il modello che l'assistente ha già caricato se c'è, altrimenti
+    ' con il modello piccolo, che si libera alla fine della registrazione. Vuoto se non c'è nessun modello vocale scaricato.
+    Friend Shared Function TrascriviPerRegistrazione(pcm As Byte(), ByRef alternative As String, Optional soloVosk As Boolean = False) As String
+        alternative = ""
+        Try
+            If pcm Is Nothing OrElse pcm.Length < 2 Then Return ""
+            ' chi usa Parakeet per l'assistente vede (e sente) il testo come lo scrive Parakeet, non quello del modello piccolo di Vosk
+            If Not soloVosk AndAlso ParakeetPerComandi() AndAlso WGTrascrittoreLocale.ModelloPresente() Then
+                Dim errore As String = ""
+                Dim testoParakeet As String = WGTrascrittoreLocale.TrascriviPcm16(PreElaborazioneVoce.PreparaPerParakeet(pcm), FREQUENZA_CAMPIONAMENTO, errore)
+                If Not String.IsNullOrEmpty(errore) Then log.ScriviLog("AssistenteVocale.TrascriviPerRegistrazione (Parakeet): " & errore)
+                Return If(testoParakeet, "").Trim()
+            End If
+            If Not CaricaLibreria() Then Return ""
+            SyncLock _bloccoRegistrazione
+                Dim modello As IntPtr = IntPtr.Zero
+                Dim istanza As AssistenteVocale = _istanza
+                If istanza IsNot Nothing AndAlso istanza._modelloAttivazione <> IntPtr.Zero Then modello = istanza._modelloAttivazione
+                If modello = IntPtr.Zero Then
+                    If _modelloRegistrazione = IntPtr.Zero Then
+                        Dim qualita As QualitaVosk = If(ModelloPresente(QualitaVosk.Bassa), QualitaVosk.Bassa, QualitaVosk.Alta)
+                        If Not ModelloPresente(qualita) Then Return ""
+                        _modelloRegistrazione = CaricaModelloVosk(PercorsoModelloEffettivo(qualita))
+                    End If
+                    modello = _modelloRegistrazione
+                End If
+                If modello = IntPtr.Zero Then Return ""
+                Dim riconoscitore As IntPtr = vosk_recognizer_new(modello, CSng(FREQUENZA_CAMPIONAMENTO))
+                If riconoscitore = IntPtr.Zero Then Return ""
+                Try
+                    vosk_recognizer_set_words(riconoscitore, 1)
+                    vosk_recognizer_set_max_alternatives(riconoscitore, ALTERNATIVE_ATTIVAZIONE)
+                    Dim posizione As Integer = 0
+                    While posizione < pcm.Length
+                        Dim blocco As Integer = Math.Min(8000, pcm.Length - posizione)
+                        blocco -= blocco Mod 2
+                        If blocco <= 0 Then Exit While
+                        Dim parte(blocco - 1) As Byte
+                        Array.Copy(pcm, posizione, parte, 0, blocco)
+                        vosk_recognizer_accept_waveform(riconoscitore, parte, blocco)
+                        posizione += blocco
+                    End While
+                    alternative = LeggiStringaUtf8(vosk_recognizer_final_result(riconoscitore))
+                Finally
+                    vosk_recognizer_free(riconoscitore)
+                End Try
+                Dim elenco As JArray = TryCast(JObject.Parse(alternative)("alternatives"), JArray)
+                If elenco Is Nothing OrElse elenco.Count = 0 Then Return ""
+                Return Convert.ToString(elenco(0)("text"), System.Globalization.CultureInfo.InvariantCulture)
+            End SyncLock
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.TrascriviPerRegistrazione: " & ex.Message)
+            Return ""
+        End Try
+    End Function
+
+    Friend Shared Sub RilasciaRiconoscimentoRegistrazione()
+        Try
+            SyncLock _bloccoRegistrazione
+                If _modelloRegistrazione <> IntPtr.Zero Then vosk_model_free(_modelloRegistrazione)
+                _modelloRegistrazione = IntPtr.Zero
+            End SyncLock
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.RilasciaRiconoscimentoRegistrazione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Vero se tra le alternative c'è la chiamata ("Ehi Gabriel"). Con le altre parole di attivazione non c'è niente da controllare.
+    Friend Shared Function ChiamataInAlternative(alternative As String) As Boolean
+        Try
+            If Not ProfiloWinGabriel() Then Return True
+            Return AlternativeConChiamata(alternative)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ChiamataInAlternative: " & ex.Message)
+            Return True
+        End Try
+    End Function
+
+    ' Vero se nel testo (di Parakeet) c'è qualcosa che somiglia alla parola di attivazione scelta: "Minerva" o "Gabriel", anche sentite male
+    ' ("Garbagel", "Minerba"). Con Hey Jarvis non c'è niente da controllare.
+    Friend Shared Function ChiamataInTesto(testo As String) As Boolean
+        Try
+            Dim bersaglio As String
+            Dim radice As String
+            Select Case ParolaImpostata()
+                Case ParolaAttivazione.EhiMinerva
+                    bersaglio = "minerva"
+                    radice = "miner"
+                Case ParolaAttivazione.EhiWinGabriel
+                    bersaglio = "gabriel"
+                    radice = "gabri"
+                Case Else
+                    Return True
+            End Select
+            For Each parola As String In Regex.Split(If(testo, "").ToLowerInvariant(), "[^\p{L}]+")
+                If parola.Length < 4 Then Continue For
+                If parola.Contains(radice) Then Return True
+                If DistanzaLettere(parola, bersaglio) <= Math.Max(2, CInt(bersaglio.Length * 0.4)) Then Return True
+            Next
+            Return False
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ChiamataInTesto: " & ex.Message)
+            Return True
+        End Try
+    End Function
+
+    Private Shared Function DistanzaLettere(a As String, b As String) As Integer
+        Dim d(a.Length, b.Length) As Integer
+        For i As Integer = 0 To a.Length
+            d(i, 0) = i
+        Next
+        For j As Integer = 0 To b.Length
+            d(0, j) = j
+        Next
+        For i As Integer = 1 To a.Length
+            For j As Integer = 1 To b.Length
+                Dim costo As Integer = If(a(i - 1) = b(j - 1), 0, 1)
+                d(i, j) = Math.Min(Math.Min(d(i - 1, j) + 1, d(i, j - 1) + 1), d(i - 1, j - 1) + costo)
+            Next
+        Next
+        Return d(a.Length, b.Length)
+    End Function
+
+    ' Il comando che l'assistente capirebbe da questa frase (tolta la parola di attivazione), per il feedback della registrazione.
+    Friend Shared Function InterpretaPerRegistrazione(testo As String, ByRef frase As String) As ComandoVocale
+        frase = ""
+        Try
+            frase = PulisciTrascrizione(TogliParolaAttivazione(testo)).Trim()
+            Return (New InterpreteComandiVocali()).Interpreta(frase)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.InterpretaPerRegistrazione: " & ex.Message)
+            Return Nothing
+        End Try
+    End Function
 
     Private Sub ElaboraComando(testo As String)
         Try
@@ -4574,11 +5488,10 @@ Public Class AssistenteVocale
 
                 If usaParakeet Then
                     Dim erroreParakeet As String = ""
-                    Dim testoParakeet As String = TogliParolaAttivazione(WGTrascrittoreLocale.TrascriviPcm16(PreElaborazioneVoce.PreparaPerParakeet(richiesta.Audio), FREQUENZA_CAMPIONAMENTO, erroreParakeet))
+                    For Each testoParakeet As String In CandidatiParakeet(richiesta.Audio, _interprete, erroreParakeet)
+                        If Not String.IsNullOrWhiteSpace(testoParakeet) Then candidati.Add(testoParakeet.Trim().TrimEnd("."c, "!"c, "?"c))
+                    Next
                     If Not String.IsNullOrEmpty(erroreParakeet) Then log.ScriviLog("AssistenteVocale.ElaborazioneLocale (Parakeet): " & erroreParakeet)
-                    If Not String.IsNullOrWhiteSpace(testoParakeet) Then
-                        candidati.Add(testoParakeet.Trim().TrimEnd("."c, "!"c, "?"c))
-                    End If
                 End If
 
                 If Not usaParakeet AndAlso _localeDisponibile Then
@@ -4597,7 +5510,7 @@ Public Class AssistenteVocale
             End If
 
             For indiceCandidato As Integer = candidati.Count - 1 To 0 Step -1
-                candidati(indiceCandidato) = ApplicaSostituzioni(candidati(indiceCandidato)).Trim()
+                candidati(indiceCandidato) = PulisciTrascrizione(candidati(indiceCandidato)).Trim()
                 If String.IsNullOrWhiteSpace(candidati(indiceCandidato)) Then candidati.RemoveAt(indiceCandidato)
             Next
 
@@ -4606,12 +5519,11 @@ Public Class AssistenteVocale
                 Exit Sub
             End If
 
-            If Regex.IsMatch(candidati(0), MODELLO_STOP_LOCALE, RegexOptions.IgnoreCase) Then
-                risultato.Domanda = candidati(0)
-                risultato.ChiudiSessione = True
-                Exit Sub
-            End If
+            ' Chi parla con altri o si commenta prima del comando ("Non è andato bene. Che tempo fa oggi a Siena?"): se la frase intera non è un
+            ' comando si provano le frasi una per una, dall'ultima.
+            candidati = CandidatiConFrasiSingole(candidati)
 
+            ' Un solo motore: quello scelto (Parakeet o Vosk). Niente seconda trascrizione con l'altro, che sui computer lenti raddoppierebbe l'attesa.
             For Each candidato As String In candidati
                 Dim comando As ComandoVocale = _interprete.Interpreta(candidato)
                 If comando IsNot Nothing AndAlso comando.Tipo <> TipoComandoVocale.Sconosciuto Then
@@ -4633,6 +5545,12 @@ Public Class AssistenteVocale
                 End If
             Next
 
+            If Regex.IsMatch(candidati(0), MODELLO_STOP_LOCALE, RegexOptions.IgnoreCase) Then
+                risultato.Domanda = candidati(0)
+                risultato.ChiudiSessione = True
+                Exit Sub
+            End If
+
             risultato.Domanda = candidati(0)
             If richiesta.PrimaFrase AndAlso Regex.Split(candidati(0).Trim(), "\s+").Length <= 2 Then
                 risultato.Ignora = True
@@ -4648,6 +5566,99 @@ Public Class AssistenteVocale
             risultato.Errore = "Non è stato possibile elaborare la richiesta con il riconoscimento vocale locale."
         End Try
     End Sub
+
+    ' Il testo che Parakeet capisce da una richiesta: senza la chiamata (anche ripetuta) e senza le frasi inventate dal rumore.
+    Private Shared _paroleSuggeriteImpostate As Boolean = False
+
+    ' Le parole che Parakeet deve preferire: i nomi della parola di attivazione, le parole dei comandi e i comuni italiani.
+    Friend Shared Sub AssicuraParoleSuggerite()
+        Try
+            If _paroleSuggeriteImpostate Then Exit Sub
+            _paroleSuggeriteImpostate = True
+            Dim parole As New List(Of String)
+            ' le parole dei comandi e dei nomi di chiamata pesano di più dei comuni (che sono quasi ottomila)
+            parole.AddRange(New String() {"Gabriel", "Gabriele", "WinGabriel", "Minerva", "Jarvis"})
+            For Each parola As String In New String() {"agenda", "appuntamenti", "posta", "email", "rubrica", "meteo", "YouTube", "radio", "podcast", "sveglia", "timer",
+                                                       "volume", "Wikipedia", "calendario", "scadenze"}
+                parole.Add(parola & " :1.6")
+            Next
+            parole.AddRange(InterpreteComandiVocali.ComuniItaliani())
+            WGTrascrittoreLocale.ParoleSuggerite = parole.ToArray()
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.AssicuraParoleSuggerite: " & ex.Message)
+        End Try
+    End Sub
+
+    Friend Shared Function TestoParakeetPerComando(audio As Byte(), ByRef errore As String) As String
+        Return TestoParakeetPerComando(audio, LivelloParakeetUtente(), errore)
+    End Function
+
+    Friend Shared Function TestoParakeetPerComando(audio As Byte(), livello As Double, ByRef errore As String) As String
+        Try
+            errore = ""
+            AssicuraParoleSuggerite()
+            Dim testo As String = TogliChiamateRipetute(TogliParolaAttivazione(WGTrascrittoreLocale.TrascriviPcm16(PreElaborazioneVoce.PreparaPerParakeet(audio, livello), FREQUENZA_CAMPIONAMENTO, errore)))
+            testo = PulisciTrascrizione(If(testo, "").Trim().TrimEnd("."c, "!"c, "?"c)).Trim()
+            If TestoDaRumore(testo) Then Return ""
+            Return testo
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.TestoParakeetPerComando: " & ex.Message)
+            Return ""
+        End Try
+    End Function
+
+    ' I testi che Parakeet capisce da una richiesta, il migliore per primo. Di norma uno solo, con il livello dell'audio scelto per la voce
+    ' dell'utente. Solo se quel testo non è un comando (parola sentita male, voce molto bassa o molto alta) si riascolta lo stesso audio
+    ' con altri due livelli di volume e si tiene il primo testo che diventa un comando: stesso motore, il costo si paga solo quando serve.
+    Friend Shared Function CandidatiParakeet(audio As Byte(), interprete As InterpreteComandiVocali, ByRef errore As String) As List(Of String)
+        Dim candidati As New List(Of String)
+        Try
+            errore = ""
+            Dim principale As Double = LivelloParakeetUtente()
+            Dim livelli As New List(Of Double)
+            livelli.Add(principale)
+            For Each altro As Double In New Double() {0.025, 0.1}
+                If Math.Abs(altro - principale) > 0.01 Then livelli.Add(altro)
+            Next
+            For Each livello As Double In livelli
+                Dim erroreLivello As String = ""
+                Dim testo As String = TestoParakeetPerComando(audio, livello, erroreLivello)
+                If candidati.Count = 0 Then errore = erroreLivello
+                If testo = "" OrElse candidati.Contains(testo) Then Continue For
+                For Each frase As String In CandidatiConFrasiSingole(New List(Of String)(New String() {testo}))
+                    Dim comando As ComandoVocale = interprete.Interpreta(frase.Trim().TrimEnd("."c, "!"c, "?"c))
+                    If comando IsNot Nothing AndAlso comando.Tipo <> TipoComandoVocale.Sconosciuto Then
+                        candidati.Insert(0, testo)
+                        Return candidati
+                    End If
+                Next
+                candidati.Add(testo)
+            Next
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.CandidatiParakeet: " & ex.Message)
+        End Try
+        Return candidati
+    End Function
+
+    ' La frase intera e poi, dall'ultima, le frasi una per una: chi si commenta prima del comando ("Non è andato bene. Che tempo fa oggi?") non lo perde.
+    Friend Shared Function CandidatiConFrasiSingole(candidati As List(Of String)) As List(Of String)
+        Dim risultato As New List(Of String)(candidati)
+        Try
+            Dim frasiSingole As New List(Of String)
+            For Each candidato As String In candidati
+                Dim frasi As String() = Regex.Split(candidato, "(?<=[.!?])\s+")
+                If frasi.Length < 2 Then Continue For
+                For indiceFrase As Integer = frasi.Length - 1 To 0 Step -1
+                    Dim frase As String = frasi(indiceFrase).Trim().TrimEnd("."c, "!"c, "?"c).Trim()
+                    If frase <> "" AndAlso Not risultato.Contains(frase) AndAlso Not frasiSingole.Contains(frase) Then frasiSingole.Add(frase)
+                Next
+            Next
+            risultato.AddRange(frasiSingole)
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.CandidatiConFrasiSingole: " & ex.Message)
+        End Try
+        Return risultato
+    End Function
 
     Private Function RiconosciLocalmente(audio As Byte()) As List(Of CandidatoLocale)
         Dim candidati As New List(Of CandidatoLocale)
@@ -4753,6 +5764,10 @@ Public Class AssistenteVocale
             istruzioni.Append("Chiama sempre una e una sola funzione. ")
             istruzioni.Append("Per domande, chiacchiere e ogni richiesta che non corrisponda a un'altra funzione chiama rispondi, con la trascrizione di quello che l'utente ha detto e la tua risposta in italiano, come in un dialogo parlato: testo semplice da ascoltare, senza elenchi, senza simboli di formattazione, senza link, frasi brevi, al massimo sei frasi salvo richiesta diversa. ")
             istruzioni.Append("Per YouTube chiama riproduci_video quando l'utente vuole ascoltare o guardare qualcosa, cerca_video solo quando chiede di cercare o di vedere l'elenco. ")
+            istruzioni.Append("Chiama riproduci_mix_youtube quando l'utente chiede il suo mix, i suoi mix o un mix di YouTube senza dire di quale artista o brano. ")
+            istruzioni.Append("Per il controllo della riproduzione in corso chiama traccia_successiva, traccia_precedente, pausa_riproduzione, ferma_riproduzione, volume_su o volume_giu. ")
+            istruzioni.Append("Per chiamare qualcuno dal telefono collegato chiama chiama_telefono, con il nome del contatto o il numero. ")
+            istruzioni.Append("Quando l'utente chiede che cosa c'è davanti a sé o intorno, di descrivere l'ambiente, che cos'è un oggetto che mostra o di che colore è, chiama descrivi_ambiente: la foto la scatta il programma. ")
             istruzioni.Append("Chiama chiudi_conversazione quando l'utente vuole terminare. ")
             istruzioni.Append("Chiama ignora quando nell'audio non c'è una richiesta rivolta all'assistente: rumore, musica, televisione, radio, persone che parlano tra loro, frasi tronche o prive di senso. Nel dubbio fra ignora e una richiesta vera, scegli ignora. ")
             istruzioni.Append("Tieni conto dei messaggi precedenti della conversazione.")
@@ -4816,7 +5831,7 @@ Public Class AssistenteVocale
             elenco.Add(Funzione("ascolta_radio", "Fa partire una stazione radio.", p, New String() {"nome"}))
 
             p = New JObject()
-            p("destinatario") = Proprieta("string", "Nome del contatto o indirizzo email, solo se detto nella richiesta. Minerva e Jarvis sono i nomi dell'assistente e non sono mai destinatari. Se il destinatario non è stato detto, lasciare vuoto.")
+            p("destinatario") = Proprieta("string", "Nome del contatto o indirizzo email, solo se detto nella richiesta. Minerva, Jarvis e WinGabriel sono i nomi dell'assistente e non sono mai destinatari. Se il destinatario non è stato detto, lasciare vuoto.")
             p("oggetto") = Proprieta("string", "Oggetto della mail.")
             p("corpo") = Proprieta("string", "Testo della mail, con maiuscole e punteggiatura corrette.")
             elenco.Add(Funzione("invia_mail", "Prepara l'invio di una mail. I dati mancanti vengono chiesti dal programma, che chiede conferma prima di spedirla.", p, Nothing))
@@ -4856,6 +5871,23 @@ Public Class AssistenteVocale
             sezione("enum") = valoriSezione
             p("sezione") = sezione
             elenco.Add(Funzione("apri_sezione", "Apre una sezione del programma.", p, New String() {"sezione"}))
+
+            elenco.Add(Funzione("riproduci_mix_youtube", "Riproduce uno dei mix personali dell'utente su YouTube, scelto in automatico. Da usare quando chiede il suo mix, i suoi mix o un mix di YouTube senza dire di quale artista o brano.", Nothing, Nothing))
+            elenco.Add(Funzione("traccia_successiva", "Passa alla traccia o al video successivo della riproduzione in corso.", Nothing, Nothing))
+            elenco.Add(Funzione("traccia_precedente", "Passa alla traccia o al video precedente della riproduzione in corso.", Nothing, Nothing))
+            elenco.Add(Funzione("pausa_riproduzione", "Mette in pausa o riprende la riproduzione in corso.", Nothing, Nothing))
+            elenco.Add(Funzione("ferma_riproduzione", "Ferma e termina la riproduzione in corso.", Nothing, Nothing))
+            elenco.Add(Funzione("volume_su", "Alza il volume della riproduzione in corso.", Nothing, Nothing))
+            elenco.Add(Funzione("volume_giu", "Abbassa il volume della riproduzione in corso.", Nothing, Nothing))
+
+            p = New JObject()
+            p("destinatario") = Proprieta("string", "Nome del contatto in rubrica o numero di telefono da chiamare.")
+            elenco.Add(Funzione("chiama_telefono", "Avvia una chiamata con l'app telefono se un telefono è collegato.", p, New String() {"destinatario"}))
+
+            p = New JObject()
+            p("tipo") = Proprieta("string", "davanti se chiede cosa c'è davanti a sé; ambiente se chiede cosa c'è intorno, di descrivere l'ambiente, la stanza o il posto; oggetto se chiede che cos'è la cosa che mostra alla fotocamera; colore se chiede di che colore è.")
+            p("domanda") = Proprieta("string", "La domanda dell'utente, scritta correttamente.")
+            elenco.Add(Funzione("descrivi_ambiente", "Scatta una foto con la fotocamera del computer e descrive quello che si vede: l'ambiente, quello che c'è davanti, un oggetto mostrato o il suo colore.", p, New String() {"tipo", "domanda"}))
 
             p = New JObject()
             p("trascrizione") = Proprieta("string", "Quello che l'utente ha detto, scritto correttamente.")
@@ -4923,6 +5955,35 @@ Public Class AssistenteVocale
                 Case "apri_sezione"
                     comando.Tipo = TipoComandoVocale.ApriSezione
                     comando.Argomento = LeggiCampoAi(dati, "sezione").ToLowerInvariant().Replace(" ", "")
+                Case "riproduci_mix_youtube"
+                    comando.Tipo = TipoComandoVocale.RiproduciMixYoutube
+                Case "traccia_successiva"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "successivo"
+                Case "traccia_precedente"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "precedente"
+                Case "pausa_riproduzione"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "pausa"
+                Case "ferma_riproduzione"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "stop"
+                Case "volume_su"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "volume_su"
+                Case "volume_giu"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "volume_giu"
+                Case "descrivi_ambiente"
+                    comando.Tipo = TipoComandoVocale.DescriviAmbiente
+                    comando.Argomento = DescrizioneAmbiente.ArgomentoDaTipo(DescrizioneAmbiente.TipoDaArgomento(LeggiCampoAi(dati, "tipo")))
+                    comando.Corpo = LeggiCampoAi(dati, "domanda")
+                    comando.OrigineOnline = True
+                Case "chiama_telefono"
+                    comando.Tipo = TipoComandoVocale.ChiamaTelefono
+                    comando.Argomento = LeggiCampoAi(dati, "destinatario")
+                    comando.Destinatario = comando.Argomento
                 Case "rispondi"
                     Dim trascrizione As String = LeggiCampoAi(dati, "trascrizione")
                     If Not String.IsNullOrWhiteSpace(trascrizione) Then risultato.Domanda = TogliParolaAttivazione(trascrizione)
@@ -5173,6 +6234,7 @@ Public Class AssistenteVocale
 
     Private Function MicrofonoDaSospendere() As Boolean
         Try
+            If RegistrazioneVoceInCorso Then Return True
             If _dettaturaAttiva OrElse WGDettatura.DettaturaInCorso Then Return True
             If _sintesiInCorso OrElse _sintesiAssistenteAttesa Then Return True
             Return (DateTime.Now - _fineSintesi).TotalMilliseconds < MILLISECONDI_PAUSA_DOPO_SINTESI
@@ -5185,6 +6247,7 @@ Public Class AssistenteVocale
     Private Function MotivoSospensione() As String
         Try
             Dim motivi As New List(Of String)
+            If RegistrazioneVoceInCorso Then motivi.Add("registrazione della voce")
             If _dettaturaAttiva OrElse WGDettatura.DettaturaInCorso Then motivi.Add("dettatura in corso")
             If _sintesiInCorso Then motivi.Add(If(_sintesiAssistenteInCorso, "sintesi dell'assistente", "sintesi di WinGabriel"))
             If _sintesiAssistenteAttesa Then motivi.Add("attesa dell'inizio della sintesi")
@@ -5404,9 +6467,13 @@ Public Class AssistenteVocale
             istruzioni.Append("Oggi è ").Append(DateTime.Now.ToString("dddd d MMMM yyyy", cultura)).Append(" e sono le ").Append(DateTime.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)).Append(". ")
             istruzioni.Append("Rispondi sempre e solo con un oggetto JSON, senza altro testo, con questi campi: ")
             istruzioni.Append("trascrizione, cioè la richiesta dell'utente scritta correttamente; ")
-            istruzioni.Append("azione, uno tra video, cerca_video, radio, invia_mail, leggi_posta, leggi_ultima_mail, appuntamento, appuntamenti_giorno, meteo, ora_data, apri, chiudi, ignora, conversazione; ")
-            istruzioni.Append("argomento, cioè il testo da cercare su YouTube, il nome della radio, la descrizione dell'appuntamento oppure la sezione da aprire tra posta, agenda, rubrica, meteo, radio, youtube, ai, calendario; ")
+            istruzioni.Append("azione, uno tra video, cerca_video, mix_youtube, descrivi, radio, invia_mail, leggi_posta, leggi_ultima_mail, appuntamento, appuntamenti_giorno, meteo, ora_data, apri, traccia_successiva, traccia_precedente, pausa_riproduzione, ferma_riproduzione, volume_su, volume_giu, chiama_telefono, chiudi, ignora, conversazione; ")
+            istruzioni.Append("argomento, cioè il testo da cercare su YouTube, il nome della radio, la descrizione dell'appuntamento, il nome o il numero da chiamare, oppure la sezione da aprire tra posta, agenda, rubrica, meteo, radio, youtube, ai, calendario; ")
             istruzioni.Append("usa video quando l'utente vuole ascoltare o guardare qualcosa su YouTube, e cerca_video solo quando chiede esplicitamente di cercare o di vedere l'elenco dei risultati; ")
+            istruzioni.Append("usa mix_youtube quando l'utente chiede di riprodurre il suo mix, i suoi mix o un mix di YouTube senza dire di quale artista o brano; ")
+            istruzioni.Append("usa traccia_successiva, traccia_precedente, pausa_riproduzione, ferma_riproduzione, volume_su e volume_giu per controllare la riproduzione in corso; ")
+            istruzioni.Append("usa chiama_telefono per chiamare un contatto o un numero con l'app telefono se il telefono è collegato; ")
+            istruzioni.Append("usa descrivi quando l'utente chiede che cosa c'è davanti a sé o intorno, di descrivere l'ambiente, che cos'è un oggetto che mostra o di che colore è, con argomento davanti, ambiente, oggetto o colore; ")
             istruzioni.Append("destinatario, oggetto e corpo per le mail, con il corpo scritto con maiuscole e punteggiatura corrette, lasciando vuoti i campi non detti e senza mai usare come destinatario Minerva o Jarvis, che sono i nomi dell'assistente; ")
             istruzioni.Append("citta e giorni_da_oggi (numero intero da 0 a 6) per il meteo; ")
             istruzioni.Append("data (aaaa-mm-gg), ora_inizio e ora_fine (hh:mm) per gli appuntamenti; ")
@@ -5506,6 +6573,21 @@ Public Class AssistenteVocale
     Private Shared Function TogliParolaAttivazione(testo As String) As String
         Try
             Dim t As String = Regex.Replace(If(testo, ""), "\s+", " ").Trim()
+            If ProfiloWinGabriel() Then
+                ' "gabriel" è anche un nome di persona ("scrivi a Gabriele"): si toglie solo dall'inizio e solo se c'è il "win" o un "ehi" davanti
+                Dim pezziWin As String() = t.Split(New Char() {" "c}, StringSplitOptions.RemoveEmptyEntries)
+                If pezziWin.Length > 0 Then
+                    Dim inizialiWin As New List(Of String)
+                    For indiceWin As Integer = 0 To Math.Min(pezziWin.Length, 4) - 1
+                        inizialiWin.Add(Regex.Replace(pezziWin(indiceWin), "[^\p{L}']", "").ToLowerInvariant())
+                    Next
+                    Dim trovataWin As Integer = IndiceParolaAttivazione(inizialiWin, MODELLO_PREFISSO_ATTIVAZIONE_LIBERO)
+                    If trovataWin > 0 OrElse (trovataWin = 0 AndAlso Not NomeSoloGabriel(inizialiWin(0))) Then
+                        t = String.Join(" ", pezziWin, trovataWin + 1, pezziWin.Length - trovataWin - 1)
+                    End If
+                End If
+                Return t.Trim(" "c, ","c, "."c, "!"c, "?"c, ":"c, ";"c).Trim()
+            End If
             Dim m As Match = Regex.Match(t, "^.*?(?:(?:e[hiy]|ehi|hey|hei|ei)[\s,]+)?(?:jarvis|giarvis|jarvi|minerva)\b[\s,.!?:;]*", RegexOptions.IgnoreCase)
             If m.Success AndAlso m.Index = 0 Then t = t.Substring(m.Length)
             t = Regex.Replace(t, "^" & MODELLO_ATTIVAZIONE & "[\s,.!?:;]*", "", RegexOptions.IgnoreCase)
@@ -5522,6 +6604,55 @@ Public Class AssistenteVocale
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.TogliParolaAttivazione: " & ex.Message)
             Return If(testo, "").Trim()
+        End Try
+    End Function
+
+    ' Chi si ripete o si corregge ("Ehi Gabriel, fammi leggere la posta. Ehi Gabriel, chiama Giovanni") conta per l'ultima richiesta: si tiene
+    ' il testo dopo l'ultima chiamata, se dopo c'è qualcosa.
+    Private Shared Function TogliChiamateRipetute(testo As String) As String
+        Try
+            Dim pezzi As String() = If(testo, "").Split(New Char() {" "c}, StringSplitOptions.RemoveEmptyEntries)
+            If pezzi.Length < 3 Then Return If(testo, "")
+            Dim normali As New List(Of String)
+            For Each pezzo As String In pezzi
+                normali.Add(Regex.Replace(pezzo, "[^\p{L}']", "").ToLowerInvariant())
+            Next
+            Dim inizio As Integer = 0
+            Dim posizione As Integer = 0
+            While posizione < pezzi.Length
+                Dim finestra As List(Of String) = normali.GetRange(posizione, Math.Min(4, pezzi.Length - posizione))
+                Dim trovata As Integer = IndiceParolaAttivazione(finestra, MODELLO_PREFISSO_ATTIVAZIONE_LIBERO)
+                If trovata >= 0 AndAlso Not (ProfiloWinGabriel() AndAlso trovata = 0 AndAlso NomeSoloGabriel(finestra(0))) Then
+                    Dim dopo As Integer = posizione + trovata + 1
+                    If dopo < pezzi.Length Then inizio = dopo
+                    posizione = dopo
+                Else
+                    posizione += 1
+                End If
+            End While
+            If inizio = 0 Then Return testo
+            Return String.Join(" ", pezzi, inizio, pezzi.Length - inizio).Trim(" "c, ","c, "."c, "!"c, "?"c, ":"c, ";"c).Trim()
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.TogliChiamateRipetute: " & ex.Message)
+            Return If(testo, "")
+        End Try
+    End Function
+
+    ' Con il rumore di fondo Parakeet inventa spesso brevi frasi inglesi ("Yeah.", "Thank you.", "We're continuing."): non sono richieste.
+    Private Shared ReadOnly _paroleDaRumore As New HashSet(Of String)(New String() {"yeah", "yes", "thank", "thanks", "you", "bye", "hmm", "hm", "ha", "oh", "uh", "um", "we", "re", "continue", "continuing", "the", "so", "well", "right", "okay", "i", "it", "to", "and", "is", "that", "this", "later"}, StringComparer.Ordinal)
+
+    Private Shared Function TestoDaRumore(testo As String) As Boolean
+        Try
+            Dim trovate As Integer = 0
+            For Each parola As String In Regex.Split(If(testo, "").ToLowerInvariant(), "[^\p{L}]+")
+                If parola = "" Then Continue For
+                If Not _paroleDaRumore.Contains(parola) Then Return False
+                trovate += 1
+            Next
+            Return trovate > 0
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.TestoDaRumore: " & ex.Message)
+            Return False
         End Try
     End Function
 
@@ -5584,6 +6715,34 @@ Public Class AssistenteVocale
                     End If
                 Case "cerca_video"
                     comando.Tipo = TipoComandoVocale.CercaVideo
+                Case "mix_youtube"
+                    comando.Tipo = TipoComandoVocale.RiproduciMixYoutube
+                Case "descrivi"
+                    comando.Tipo = TipoComandoVocale.DescriviAmbiente
+                    comando.Argomento = DescrizioneAmbiente.ArgomentoDaTipo(DescrizioneAmbiente.TipoDaArgomento(comando.Argomento))
+                    comando.Corpo = comando.TestoOriginale
+                Case "traccia_successiva"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "successivo"
+                Case "traccia_precedente"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "precedente"
+                Case "pausa_riproduzione"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "pausa"
+                Case "ferma_riproduzione"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "stop"
+                Case "volume_su"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "volume_su"
+                Case "volume_giu"
+                    comando.Tipo = TipoComandoVocale.ControlloRiproduzione
+                    comando.Argomento = "volume_giu"
+                Case "chiama_telefono"
+                    comando.Tipo = TipoComandoVocale.ChiamaTelefono
+                    If String.IsNullOrWhiteSpace(comando.Argomento) Then comando.Argomento = LeggiCampoAi(dati, "destinatario")
+                    comando.Destinatario = comando.Argomento
                 Case "ignora"
                     log.ScriviLog("AssistenteVocale.InterpretaRispostaAi: l'intelligenza artificiale ha giudicato la richiesta non rivolta all'assistente, trascrizione: " & If(risultato.Domanda, ""))
                     risultato.Ignora = True
@@ -5691,6 +6850,10 @@ Public Class AssistenteVocale
                     Dim menuRicercaVideo As New MenuYoutube()
                     menuRicercaVideo.CercaVideoPerVoce(comando.Argomento)
 
+                Case TipoComandoVocale.RiproduciMixYoutube
+                    Dim menuMix As New MenuYoutube()
+                    menuMix.RiproduciMioMixPerVoce()
+
                 Case TipoComandoVocale.AscoltaRadio
                     Dim menuRadioVocale As New MenuRadio()
                     If String.IsNullOrWhiteSpace(comando.Argomento) Then
@@ -5746,12 +6909,44 @@ Public Class AssistenteVocale
                 Case TipoComandoVocale.ApriSezione
                     ApriSezione(comando.Argomento)
 
+                Case TipoComandoVocale.ControlloRiproduzione
+                    EseguiControlloRiproduzione(comando.Argomento)
+
+                Case TipoComandoVocale.DescriviAmbiente
+                    EseguiDescrizione(comando)
+
+                Case TipoComandoVocale.ChiamaTelefono
+                    EseguiChiamataVocale(If(String.IsNullOrWhiteSpace(comando.Destinatario), comando.Argomento, comando.Destinatario))
+
                 Case Else
                     Parla("Comando non riconosciuto: " & comando.TestoOriginale)
             End Select
         Catch ex As Exception
             log.ScriviLog("AssistenteVocale.EseguiComando: " & ex.Message & Environment.NewLine & ex.StackTrace)
             MostraMessaggio("Non è stato possibile eseguire il comando.")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' "Cosa c'è davanti a me?", "di che colore è questo?", "che cos'è questo?", "mi descrivi l'ambiente?": scatta la foto e legge la
+    ''' descrizione. Con l'elaborazione dei comandi affidata a Gemini descrive Gemini, altrimenti i modelli sul computer.
+    ''' </summary>
+    Private Async Sub EseguiDescrizione(comando As ComandoVocale)
+        Try
+            Dim conGemini As Boolean = ElaborazioneImpostata() = ElaborazioneComandi.Gemini
+            Dim tipo As TipoDescrizione = DescrizioneAmbiente.TipoDaArgomento(comando.Argomento)
+            Dim domanda As String = If(String.IsNullOrWhiteSpace(comando.Corpo), comando.TestoOriginale, comando.Corpo)
+            Dim esito As Tuple(Of String, String) = Await WGProcessoInCorso.EseguiConFasiAsync(TestiVisione.AttesaDescrizione,
+                Function(fase As Action(Of String)) DescrizioneAmbiente.DescriviAsync(tipo, domanda, conGemini, fase))
+            If esito Is Nothing Then Exit Sub
+            If esito.Item2 <> "" Then
+                MostraMessaggio(esito.Item2)
+                Exit Sub
+            End If
+            If esito.Item1 <> "" Then Parla(PulisciTestoParlato(esito.Item1))
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.EseguiDescrizione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            MostraMessaggio(TestiVisione.Componi(TestiVisione.ErrAnalisi, "errore", ex.Message))
         End Try
     End Sub
 
@@ -5789,6 +6984,219 @@ Public Class AssistenteVocale
             log.ScriviLog("AssistenteVocale.ApriSezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
         End Try
     End Sub
+
+    Private Function RiproduzioneAttiva() As Boolean
+        Try
+            Dim centro As WGCentroDiControllo = WGCentroDiControllo.GetInstance()
+            If centro IsNot Nothing AndAlso centro.AscoltoInCorso Then Return True
+            Dim lettore As WGPlayerFormInt = WGPlayerFormInt.IstanzaAperta
+            If lettore IsNot Nothing AndAlso lettore.AscoltoAperto Then Return True
+            Return WGRiproduzione.RiproduzioneInCorso()
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.RiproduzioneAttiva: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    Private Sub EseguiControlloRiproduzione(azione As String)
+        Try
+            If Not RiproduzioneAttiva() Then
+                Parla("Non c'è nessuna riproduzione in corso.")
+                Exit Sub
+            End If
+
+            Dim centro As WGCentroDiControllo = WGCentroDiControllo.GetInstance()
+            Dim lettore As WGPlayerFormInt = WGPlayerFormInt.IstanzaAperta
+            Dim dalCentro As Boolean = centro IsNot Nothing AndAlso centro.AscoltoInCorso
+
+            Select Case If(azione, "").Trim().ToLowerInvariant()
+                Case "successivo"
+                    If dalCentro Then
+                        centro.TracciaSuccessiva()
+                        Parla("Traccia successiva.")
+                    ElseIf lettore IsNot Nothing Then
+                        lettore.ToccoTracciaSuccessiva()
+                    Else
+                        Parla("Non c'è una traccia successiva.")
+                    End If
+                Case "precedente"
+                    If dalCentro Then
+                        centro.TracciaPrecedente()
+                        Parla("Traccia precedente.")
+                    ElseIf lettore IsNot Nothing Then
+                        lettore.ToccoTracciaPrecedente()
+                    Else
+                        Parla("Non c'è una traccia precedente.")
+                    End If
+                Case "pausa"
+                    If dalCentro Then
+                        centro.PlayPausa()
+                        Parla(If(centro.AscoltoInPausa, "In pausa.", "Riproduzione."))
+                    ElseIf lettore IsNot Nothing Then
+                        lettore.ToccoPausaRiprendi()
+                    Else
+                        Parla("Non c'è nessuna riproduzione in corso.")
+                    End If
+                Case "stop"
+                    If dalCentro Then
+                        centro.TerminaAscoltoAudio()
+                        Parla("Riproduzione fermata.")
+                    ElseIf lettore IsNot Nothing Then
+                        lettore.ComandoVocaleFerma()
+                        Parla("Riproduzione fermata.")
+                    Else
+                        WGRiproduzione.InterrompiAscolto()
+                        Parla("Riproduzione fermata.")
+                    End If
+                Case "volume_su"
+                    If dalCentro Then
+                        centro.AlzaVolumeAscolto()
+                        Parla("Volume alzato.")
+                    ElseIf lettore IsNot Nothing Then
+                        lettore.ToccoCambiaVolume(5)
+                    Else
+                        Parla("Non c'è nessuna riproduzione in corso.")
+                    End If
+                Case "volume_giu"
+                    If dalCentro Then
+                        centro.AbbassaVolumeAscolto()
+                        Parla("Volume abbassato.")
+                    ElseIf lettore IsNot Nothing Then
+                        lettore.ToccoCambiaVolume(-5)
+                    Else
+                        Parla("Non c'è nessuna riproduzione in corso.")
+                    End If
+                Case Else
+                    Parla("Comando di riproduzione non riconosciuto.")
+            End Select
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.EseguiControlloRiproduzione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            MostraMessaggio("Non è stato possibile controllare la riproduzione.")
+        End Try
+    End Sub
+
+    Private Sub EseguiChiamataVocale(destinatario As String)
+        Try
+            Dim chi As String = If(destinatario, "").Trim()
+            If chi = "" Then
+                Parla("Dimmi chi vuoi chiamare.")
+                Exit Sub
+            End If
+
+            Dim telefono As MenuTelefono = MenuTelefono.Istanza()
+            If telefono Is Nothing Then
+                Parla("L'applicazione telefono non è disponibile.")
+                Exit Sub
+            End If
+
+            Dim soloCifre As String = New String(chi.Where(Function(c) Char.IsDigit(c)).ToArray())
+            If soloCifre.Length >= 6 AndAlso Regex.IsMatch(chi, "^[\d\s\+\.\-/]+$") Then
+                telefono.Chiama(chi, "")
+                Exit Sub
+            End If
+
+            Using contatti As New CLSContatti()
+                Dim trovati As DataTable = contatti.Cerca(chi)
+                If trovati Is Nothing OrElse trovati.Rows.Count = 0 Then
+                    Parla("Non ho trovato " & chi & " in rubrica, e il telefono non è stato chiamato.")
+                    Exit Sub
+                End If
+
+                Dim migliore As DataRow = ScegliContattoPerChiamata(trovati, chi)
+                If migliore Is Nothing Then
+                    Parla("Non ho trovato " & chi & " in rubrica.")
+                    Exit Sub
+                End If
+
+                Dim chiave As String = ValoreColonnaContatto(migliore, "ChiaveWG")
+                Dim nome As String = (ValoreColonnaContatto(migliore, "Nome") & " " & ValoreColonnaContatto(migliore, "Cognome")).Trim()
+                If nome = "" Then nome = chi
+                Dim numeri As List(Of NumeroContatto) = RaccogliNumeriPerChiamata(contatti, chiave, migliore)
+                If numeri.Count = 0 Then
+                    Parla(nome & " non ha un numero di telefono.")
+                    Exit Sub
+                End If
+                telefono.ChiamaContatto(nome, numeri)
+            End Using
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.EseguiChiamataVocale: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            Parla("Non è stato possibile avviare la chiamata. Controlla che il telefono sia collegato.")
+        End Try
+    End Sub
+
+    Private Shared Function ScegliContattoPerChiamata(trovati As DataTable, richiesto As String) As DataRow
+        Try
+            If trovati Is Nothing OrElse trovati.Rows.Count = 0 Then Return Nothing
+            If trovati.Rows.Count = 1 Then Return trovati.Rows(0)
+
+            Dim richiestoNorm As String = TestoPerConfronto(richiesto)
+            Dim migliore As DataRow = trovati.Rows(0)
+            Dim punteggioMigliore As Double = -1
+            For Each riga As DataRow In trovati.Rows
+                Dim nome As String = (ValoreColonnaContatto(riga, "Nome") & " " & ValoreColonnaContatto(riga, "Cognome")).Trim()
+                Dim punteggio As Double = SomiglianzaTesti(nome, richiesto)
+                Dim nomeNorm As String = TestoPerConfronto(nome)
+                If nomeNorm.Contains(richiestoNorm) OrElse richiestoNorm.Contains(nomeNorm) Then punteggio += 0.3
+                If punteggio > punteggioMigliore Then
+                    punteggioMigliore = punteggio
+                    migliore = riga
+                End If
+            Next
+            Return migliore
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ScegliContattoPerChiamata: " & ex.Message)
+            If trovati IsNot Nothing AndAlso trovati.Rows.Count > 0 Then Return trovati.Rows(0)
+            Return Nothing
+        End Try
+    End Function
+
+    Private Shared Function RaccogliNumeriPerChiamata(contatti As CLSContatti, chiave As String, riga As DataRow) As List(Of NumeroContatto)
+        Dim risultato As New List(Of NumeroContatto)()
+        Try
+            Dim recapiti As Dictionary(Of String, List(Of String)) = Nothing
+            If Not String.IsNullOrWhiteSpace(chiave) Then recapiti = contatti.OttieniTuttiIRecapiti(chiave)
+            AggiungiNumeriPerChiamata(risultato, recapiti, CLSContatti.CategoriaRecapitoCellulare, "Cellulare", ValoreColonnaContatto(riga, "Cellulare"))
+            AggiungiNumeriPerChiamata(risultato, recapiti, CLSContatti.CategoriaRecapitoTelefono, "Telefono", ValoreColonnaContatto(riga, "Telefono"))
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.RaccogliNumeriPerChiamata: " & ex.Message)
+        End Try
+        Return risultato
+    End Function
+
+    Private Shared Sub AggiungiNumeriPerChiamata(destinazione As List(Of NumeroContatto), recapiti As Dictionary(Of String, List(Of String)), categoria As String, etichetta As String, valorePrincipale As String)
+        Try
+            Dim numeri As New List(Of String)()
+            If recapiti IsNot Nothing AndAlso recapiti.ContainsKey(categoria) AndAlso recapiti(categoria).Count > 0 Then
+                numeri.AddRange(recapiti(categoria))
+            ElseIf Not String.IsNullOrWhiteSpace(valorePrincipale) Then
+                numeri.Add(valorePrincipale)
+            End If
+            For Each numero As String In numeri
+                If String.IsNullOrWhiteSpace(numero) Then Continue For
+                Dim n As String = numero.Trim()
+                Dim gia As Boolean = False
+                For Each esistente As NumeroContatto In destinazione
+                    If String.Equals(esistente.Numero, n, StringComparison.Ordinal) Then
+                        gia = True
+                        Exit For
+                    End If
+                Next
+                If gia Then Continue For
+                destinazione.Add(New NumeroContatto With {.Etichetta = etichetta, .Numero = n})
+            Next
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.AggiungiNumeriPerChiamata: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Shared Function ValoreColonnaContatto(riga As DataRow, colonna As String) As String
+        Try
+            If riga IsNot Nothing AndAlso riga.Table.Columns.Contains(colonna) AndAlso Not riga.IsNull(colonna) Then Return riga(colonna).ToString()
+        Catch ex As Exception
+            log.ScriviLog("AssistenteVocale.ValoreColonnaContatto: " & ex.Message)
+        End Try
+        Return ""
+    End Function
 
     Private Shared Sub MostraMessaggio(testo As String)
         Try
@@ -5879,10 +7287,7 @@ Public Class AssistenteVocale
             Dim scaricaBassa As Boolean = qualita = QualitaVosk.Bassa OrElse String.IsNullOrEmpty(PercorsoModelloEffettivo(QualitaVosk.Bassa))
             Dim scaricaAlta As Boolean = qualita = QualitaVosk.Alta
 
-            Dim elementi As New List(Of ElementoModello)()
-            If scaricaLibrerie Then elementi.Add(New ElementoModello() With {.Indirizzo = URL_LIBRERIE, .NomeFile = "librerie.zip", .ImprontaSha256 = IMPRONTA_LIBRERIE, .DimensioneMinima = 1000000L, .Estrazione = TipoEstrazioneModello.Zip})
-            If scaricaBassa Then elementi.Add(New ElementoModello() With {.Indirizzo = URL_MODELLO, .NomeFile = "modello_bassa.zip", .DimensioneMinima = 10000000L, .Estrazione = TipoEstrazioneModello.Zip})
-            If scaricaAlta Then elementi.Add(New ElementoModello() With {.Indirizzo = URL_MODELLO_ALTA, .NomeFile = "modello_alta.zip", .DimensioneMinima = 100000000L, .Estrazione = TipoEstrazioneModello.Zip})
+            Dim elementi As List(Of ElementoModello) = ElementiVosk(scaricaLibrerie, scaricaBassa, scaricaAlta)
 
             Dim installa As Func(Of String, String) =
                 Function(temporanea As String) As String
@@ -5890,7 +7295,10 @@ Public Class AssistenteVocale
                 End Function
 
             _scaricamentoInCorso = True
-            Dim avviato As Boolean = WGCentroDiControllo.GetInstance().AggiungiScaricamentoModelli("vosk", "modello vocale italiano in " & DescrizioneQualita(qualita), elementi, installa, AddressOf ScaricamentoTerminato)
+            Dim gruppo As GruppoModelli = GruppoVosk()
+            gruppo.Descrizione = "modello vocale italiano in " & DescrizioneQualita(qualita)
+            gruppo.Installa = Function(temporanea As String, scaricati As List(Of ElementoModello)) installa(temporanea)
+            Dim avviato As Boolean = AggiornamentoModelli.Scarica(gruppo, elementi, AddressOf ScaricamentoTerminato)
             If Not avviato Then
                 _scaricamentoInCorso = False
                 Exit Sub

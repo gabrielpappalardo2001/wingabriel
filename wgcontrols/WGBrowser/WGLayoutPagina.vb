@@ -91,15 +91,6 @@ Public Class LayoutDocumento
         Return LinguaDocumento
     End Function
 
-    Public Function ElementoDi(idBackend As Integer) As InfoNodoLayout
-        Dim nodo As InfoNodoLayout = Info(idBackend)
-        Dim giri As Integer = 0
-        While nodo IsNot Nothing AndAlso nodo.TipoNodo <> 1 AndAlso giri < 50
-            giri += 1
-            nodo = Padre(nodo)
-        End While
-        Return nodo
-    End Function
 End Class
 
 Public NotInheritable Class WGLayoutPagina

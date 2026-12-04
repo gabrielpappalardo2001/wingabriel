@@ -52,12 +52,53 @@ Public Class MenuChat
     ''' <summary>Dall'interno di un gioco: apre la conversazione con un'altra persona. Se la chat non era collegata, si collega.</summary>
     Public Shared Sub ScriviA(nomeUtente As String)
         Try
+            If Not MotoreChat.InvioConsentito() Then
+                Messaggio(MotoreChat.TestoNonConsentito)
+                Return
+            End If
             AssicuraServizio().ApriPerNome(nomeUtente)
         Catch ex As Exception
             Dim l As New Logger()
             l.ScriviLog("MenuChat.ScriviA: " & ex.Message)
         End Try
     End Sub
+
+    Private Const TestoTitoloInvio As String = "Contatti"
+    Private Const TestoNessunContatto As String = "Non ci sono contatti disponibili."
+    Private Const TestoInviato As String = "Il video è stato inviato."
+
+    ''' <summary>Da un'altra parte del programma (per esempio un video di YouTube): si sceglie un contatto e il testo parte.</summary>
+    Public Shared Sub InviaAUnContatto(testo As String)
+        Try
+            If String.IsNullOrWhiteSpace(testo) Then Return
+            If Not MotoreChat.InvioConsentito() Then
+                Messaggio(MotoreChat.TestoNonConsentito)
+                Return
+            End If
+            Dim ignora As Task = AssicuraServizio().InviaAUnContattoAsync(testo)
+        Catch ex As Exception
+            Dim l As New Logger()
+            l.ScriviLog("MenuChat.InviaAUnContatto: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Async Function InviaAUnContattoAsync(testo As String) As Task
+        Try
+            If Not Await AssicuraMotoreAsync(False) Then Return
+            Dim contatti As List(Of ContattoChat) = _motore.Contatti().Where(Function(k) k.Stato <> "richiesta" AndAlso Not k.Bloccato).OrderBy(Function(k) k.Nome).ToList()
+            If contatti.Count = 0 Then
+                Messaggio(TestoNessunContatto)
+                Return
+            End If
+            Dim scelta As Integer = Await ScegliAsync(TestoTitoloInvio, contatti.Select(Function(k) k.Nome).ToList())
+            If scelta < 0 OrElse scelta >= contatti.Count Then Return
+            _motore.Scrivi(contatti(scelta).Id, testo)
+            Messaggio(TestoInviato)
+        Catch ex As Exception
+            _logger.ScriviLog("MenuChat.InviaAUnContattoAsync: " & ex.ToString())
+            Messaggio(ex.Message)
+        End Try
+    End Function
 
     ''' <summary>All'avvio di WinGabriel: se c'è già un nome utente con la password salvata, la chat resta in ascolto anche da chiusa.</summary>
     Public Shared Sub AvviaInSottofondo()

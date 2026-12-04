@@ -15,6 +15,7 @@
 ' ============================================================================================
 Imports System
 Imports System.Collections.Generic
+Imports System.Globalization
 Imports System.IO
 Imports System.Text
 Imports System.Threading
@@ -147,20 +148,40 @@ Public NotInheritable Class AllineatoreVoce
     ''' più lunga. Restituisce "" se è andata bene, altrimenti il motivo.
     ''' </summary>
     Public Shared Function UnisciTracce(percorsi As IList(Of String), guadagniTracce As IList(Of Double), fotogrammi As Long, percorsoSottofondo As String, ripetiSottofondo As Boolean,
-                                        guadagnoSottofondo As Single, percorsoWav As String) As String
+                                        guadagnoSottofondo As Single, percorsoWav As String, Optional avanzamento As Action(Of Double) = Nothing) As String
         Dim fonti As New List(Of SottofondoAudio)()
         Dim sottofondo As SottofondoAudio = Nothing
+        Dim cantante As SottofondoAudio = Nothing
         Try
             For Each p As String In percorsi
                 fonti.Add(New SottofondoAudio(p))
             Next
+            ' la voce del cantante (impostazione "Voce originale"): lasciata, abbassata sotto la tua mentre canti, o tolta. Per abbassarla
+            ' o toglierla serve la canzone divisa in voce e base (WGCanzoneVoce.vb); senza, mentre canti si abbassa un poco tutta la canzone
+            Dim modoCantante As String = ImpostazioniMusica.Leggi("voce_cantante", "abbassa")
+            Dim diviso As Boolean = False
+            Dim inizioMix As Double = 0.0
             If percorsoSottofondo <> "" AndAlso File.Exists(percorsoSottofondo) Then
-                sottofondo = New SottofondoAudio(percorsoSottofondo)
+                ' se il brano è ancora da dividere, l'attesa è quasi tutto il lavoro
+                If modoCantante <> "lascia" AndAlso Not SeparazioneCanzone.Pronta(percorsoSottofondo) Then inizioMix = 0.8
+                If modoCantante <> "lascia" AndAlso SeparazioneCanzone.Attendi(percorsoSottofondo, AvanzamentoLavoro.Tratto(avanzamento, 0, inizioMix)) Then
+                    sottofondo = New SottofondoAudio(SeparazioneCanzone.PercorsoBase(percorsoSottofondo))
+                    If modoCantante = "abbassa" Then
+                        cantante = New SottofondoAudio(SeparazioneCanzone.PercorsoVoce(percorsoSottofondo))
+                        cantante.Ripeti = ripetiSottofondo
+                    End If
+                    diviso = True
+                Else
+                    sottofondo = New SottofondoAudio(percorsoSottofondo)
+                End If
                 sottofondo.Ripeti = ripetiSottofondo
             End If
             Dim totale As Long = fotogrammi * 2
             Dim blocco(8191) As Single
             Dim lettura(8191) As Single
+            Dim letturaCantante(8191) As Single
+            ' i guadagni che si abbassano mentre canti: si muovono piano tra un blocco e l'altro, così non si sentono scatti
+            Dim gCantante As Double = 1.0, gCanzone As Double = 1.0
             Using scrittore As New WaveFileWriter(percorsoWav, WaveFormat.CreateIeeeFloatWaveFormat(48000, 2))
                 Dim fatti As Long = 0
                 While fatti < totale
@@ -173,10 +194,32 @@ Public NotInheritable Class AllineatoreVoce
                             blocco(k) += lettura(k) * g
                         Next
                     Next
+                    Dim voceRms As Double = Rms(blocco, n)
+                    Dim canti As Boolean = voceRms > 0.004
                     If sottofondo IsNot Nothing Then
                         sottofondo.Read(lettura, 0, n)
+                        Dim gPrima As Double = gCanzone
+                        If Not diviso AndAlso modoCantante <> "lascia" Then
+                            ' senza la canzone divisa: mentre canti la canzone scende fino a stare sotto la tua voce (al massimo di 9 dB)
+                            Dim canzoneRms As Double = Rms(lettura, n) * guadagnoSottofondo
+                            Dim bersaglio As Double = If(canti AndAlso canzoneRms > voceRms, Math.Max(0.35, voceRms / (canzoneRms + 1.0E-9)), 1.0)
+                            gCanzone += (bersaglio - gCanzone) * If(bersaglio < gCanzone, 0.6, 0.15)
+                        End If
                         For k As Integer = 0 To n - 1
-                            blocco(k) += lettura(k) * guadagnoSottofondo
+                            Dim g As Double = gPrima + (gCanzone - gPrima) * k / n
+                            blocco(k) += CSng(lettura(k) * guadagnoSottofondo * g)
+                        Next
+                    End If
+                    If cantante IsNot Nothing Then
+                        ' la voce del cantante, mentre canti, resta almeno 6 dB sotto la tua
+                        cantante.Read(letturaCantante, 0, n)
+                        Dim cantanteRms As Double = Rms(letturaCantante, n) * guadagnoSottofondo
+                        Dim bersaglio As Double = If(canti AndAlso cantanteRms * 2.0 > voceRms, Math.Max(0.05, voceRms / (2.0 * cantanteRms + 1.0E-9)), 1.0)
+                        Dim gPrima As Double = gCantante
+                        gCantante += (bersaglio - gCantante) * If(bersaglio < gCantante, 0.6, 0.15)
+                        For k As Integer = 0 To n - 1
+                            Dim g As Double = gPrima + (gCantante - gPrima) * k / n
+                            blocco(k) += CSng(letturaCantante(k) * guadagnoSottofondo * g)
                         Next
                     End If
                     For k As Integer = 0 To n - 1
@@ -184,6 +227,7 @@ Public NotInheritable Class AllineatoreVoce
                     Next
                     scrittore.WriteSamples(blocco, 0, n)
                     fatti += n
+                    AvanzamentoLavoro.Riporta(avanzamento, inizioMix + (1.0 - inizioMix) * fatti / CDbl(Math.Max(1L, totale)))
                 End While
             End Using
             Return ""
@@ -198,9 +242,20 @@ Public NotInheritable Class AllineatoreVoce
             Next
             Try
                 If sottofondo IsNot Nothing Then sottofondo.Dispose()
+                If cantante IsNot Nothing Then cantante.Dispose()
             Catch
             End Try
         End Try
+    End Function
+
+    ''' <summary>Il valore efficace dei primi n campioni.</summary>
+    Private Shared Function Rms(x As Single(), n As Integer) As Double
+        If n <= 0 Then Return 0.0
+        Dim s As Double = 0.0
+        For k As Integer = 0 To n - 1
+            s += CDbl(x(k)) * x(k)
+        Next
+        Return Math.Sqrt(s / n)
     End Function
 
     Private Shared Function Morbido(x As Double) As Double
@@ -315,6 +370,10 @@ Public NotInheritable Class SessioneRegistratoreVocale
     Private ReadOnly _lettoriTracce As New List(Of SottofondoAudio)()
     Private _timerFuoco As System.Threading.Timer
     Private _spazioPremuto As Boolean
+    ' segnalibri della lezione (solo in modalità scuola): ogni tasto premuto durante la registrazione ne mette uno
+    Private ReadOnly _segnalibriInCorso As New List(Of Double)()
+    Private ReadOnly _tastiGiuSegnalibri As New HashSet(Of Integer)()
+    Private ReadOnly _bloccoSegnalibri As New Object()
     Private _cancPremuto As Boolean
     Private _inserisciPremuto As Boolean
     Private ReadOnly _volumiTracce As New List(Of VolumeSampleProvider)()
@@ -357,6 +416,42 @@ Public NotInheritable Class SessioneRegistratoreVocale
     Private _ripetiSottofondo As Boolean
     Private _selettoreCartella As SelettoreCartellaMusica
     Private _dialogoSottofondo As WGFileDialog
+
+    ''' <summary>
+    ''' Se non è vuota, la sessione è una lezione: Invio ed Esc fermano la registrazione e la salvano come file audio in questa cartella
+    ''' (con i segnalibri accanto), senza domande e senza salvare nessun progetto.
+    ''' </summary>
+    Public Property CartellaLezione As String = ""
+
+    Private ReadOnly Property InLezione As Boolean
+        Get
+            Return CartellaLezione <> ""
+        End Get
+    End Property
+
+    ''' <summary>Salva la traccia appena preparata come file della lezione.</summary>
+    Private Function SalvaLezione(percorsoTraccia As String, segnalibri As List(Of Double)) As Boolean
+        Try
+            Directory.CreateDirectory(CartellaLezione)
+            Dim nome As String = AiutoMusica.NomeFileSicuro(If(_progetto.Nome <> "", _progetto.Nome, "Lezione " & DateTime.Now.ToString("yyyy-MM-dd HH.mm", CultureInfo.InvariantCulture))).Trim()
+            Dim destinazione As String = Path.Combine(CartellaLezione, nome & ".wav")
+            Dim n As Integer = 2
+            While File.Exists(destinazione)
+                destinazione = Path.Combine(CartellaLezione, nome & " " & n.ToString(CultureInfo.InvariantCulture) & ".wav")
+                n += 1
+            End While
+            File.Copy(percorsoTraccia, destinazione, False)
+            Dim righe As New List(Of String)()
+            For Each x As Double In segnalibri.OrderBy(Function(v) v)
+                righe.Add(x.ToString("0.###", CultureInfo.InvariantCulture))
+            Next
+            File.WriteAllLines(Path.ChangeExtension(destinazione, ".segnalibri"), righe)
+            Return True
+        Catch ex As Exception
+            _log.ScriviLog("SessioneRegistratoreVocale.SalvaLezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            Return False
+        End Try
+    End Function
 
     ''' <summary>Un progetto nuovo.</summary>
     Public Sub New()
@@ -494,6 +589,7 @@ Public NotInheritable Class SessioneRegistratoreVocale
         If Not _inRegistrazione Then
             If tracce > 0 OrElse _nomeSottofondo <> "" Then
                 _lista.aggiungiOpzione(If(_inProva, "Ferma ascolto", "Ascolta"), AddressOf OpzioneProva)
+                If ElencoSegnalibri().Count > 0 Then _lista.aggiungiOpzione("Segnalibri", AddressOf OpzioneSegnalibri)
             End If
             If tracce > 0 Then
                 _lista.aggiungiOpzione("Elimina", AddressOf OpzioneElimina)
@@ -576,6 +672,10 @@ Public NotInheritable Class SessioneRegistratoreVocale
     End Sub
 
     Private Sub ChiediSalvataggio()
+        If InLezione Then
+            Chiudi(False)
+            Return
+        End If
         If Not _modificato OrElse NumeroTracce() = 0 Then
             Chiudi(False)
             Return
@@ -606,6 +706,7 @@ Public NotInheritable Class SessioneRegistratoreVocale
     Public Function GestisciTasto(vkCode As Integer, scanCode As Integer, premuto As Boolean, shift As Boolean, modificatori As Boolean) As Boolean Implements IGestoreTastiMusicali.GestisciTasto
         Try
             If _chiusa Then Return False
+            SegnaSegnalibro(vkCode, premuto)
             Dim nostro As Boolean = vkCode = VkSu OrElse vkCode = VkGiu OrElse vkCode = VkCanc OrElse vkCode = VkInserisci OrElse vkCode = VkSpazio
             If Not nostro Then Return False
 
@@ -646,6 +747,108 @@ Public NotInheritable Class SessioneRegistratoreVocale
             Return False
         End Try
     End Function
+
+    ' ---- i segnalibri della lezione ---------------------------------------------------------------------
+    ' Mentre si registra, ogni tasto premuto mette un segnalibro nel punto della registrazione. Non si può
+    ' spegnere: non c'è nessuna impostazione. Il tasto non viene tolto a nessuno e non si sente nessun suono, per non finire nella voce.
+
+    Private Shared Function SegnalibriAttivi() As Boolean
+        Return True
+    End Function
+
+    Private Sub SegnaSegnalibro(vkCode As Integer, premuto As Boolean)
+        Try
+            If Not _inRegistrazione OrElse Not SegnalibriAttivi() Then
+                SyncLock _bloccoSegnalibri
+                    _tastiGiuSegnalibri.Clear()
+                End SyncLock
+                Return
+            End If
+            SyncLock _bloccoSegnalibri
+                If Not premuto Then
+                    _tastiGiuSegnalibri.Remove(vkCode)
+                    Return
+                End If
+                ' Invio ed Esc fermano la registrazione; i tasti di controllo da soli non contano; il tasto tenuto premuto conta una volta sola
+                Select Case vkCode
+                    Case &HD, &H1B, &H10, &H11, &H12, &H5B, &H5C, &HA0 To &HA5
+                        Return
+                End Select
+                If Not _tastiGiuSegnalibri.Add(vkCode) Then Return
+                Dim frequenza As Integer = Math.Max(1, _frequenzaCatturaEffettiva)
+                _segnalibriInCorso.Add(_campioniCatturati / CDbl(frequenza))
+            End SyncLock
+        Catch ex As Exception
+            _log.ScriviLog("SessioneRegistratoreVocale.SegnaSegnalibro: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Function ElencoSegnalibri() As List(Of Tuple(Of Integer, Double))
+        Dim voci As New List(Of Tuple(Of Integer, Double))()
+        SyncLock _bloccoTracce
+            For i As Integer = 0 To _progetto.Tracce.Count - 1
+                For Each sec As Double In _progetto.Tracce(i).Segnalibri.OrderBy(Function(x) x)
+                    voci.Add(Tuple.Create(i, sec))
+                Next
+            Next
+        End SyncLock
+        Return voci
+    End Function
+
+    Private Shared Function TestoTempo(secondi As Double) As String
+        Dim t As Integer = CInt(Math.Floor(secondi))
+        Dim ore As Integer = t \ 3600
+        Dim minuti As Integer = (t Mod 3600) \ 60
+        Dim sec As Integer = t Mod 60
+        Dim parti As New List(Of String)()
+        If ore > 0 Then parti.Add(ore.ToString() & If(ore = 1, " ora", " ore"))
+        If minuti > 0 Then parti.Add(minuti.ToString() & If(minuti = 1, " minuto", " minuti"))
+        If sec > 0 OrElse parti.Count = 0 Then parti.Add(sec.ToString() & If(sec = 1, " secondo", " secondi"))
+        Return String.Join(" e ", parti)
+    End Function
+
+    Private Sub OpzioneSegnalibri(sender As Object, e As EventArgs)
+        Try
+            If _inRegistrazione OrElse _modoControllo Then Return
+            Dim voci As List(Of Tuple(Of Integer, Double)) = ElencoSegnalibri()
+            If voci.Count = 0 Then
+                AiutoMusica.Messaggio("Nessun segnalibro.")
+                Return
+            End If
+            Dim conTracce As Boolean = NumeroTracce() > 1
+            Dim menu As New WGMenu()
+            Dim numero As Integer = 0
+            For Each voce As Tuple(Of Integer, Double) In voci
+                numero += 1
+                Dim indice As Integer = voce.Item1
+                Dim sec As Double = voce.Item2
+                menu.aggiungi("Segnalibro " & numero.ToString() & ", a " & TestoTempo(sec) & If(conTracce, ", traccia " & (indice + 1).ToString(), ""),
+                              Sub(s As Object, ev As EventArgs) ChiudiEEsegui(menu, Sub() AscoltaDa(sec)))
+            Next
+            menu.avvia("Segnalibri")
+        Catch ex As Exception
+            _log.ScriviLog("SessioneRegistratoreVocale.OpzioneSegnalibri: " & ex.Message)
+        End Try
+    End Sub
+
+    ''' <summary>Ascolta le tracce a partire da un punto, per esempio da un segnalibro.</summary>
+    Private Sub AscoltaDa(secondi As Double)
+        Try
+            If _inRegistrazione OrElse _modoControllo Then Return
+            RileggiImpostazioni()
+            AvviaUscita(False)
+            If _lettoreSottofondo IsNot Nothing Then _lettoreSottofondo.Sposta(secondi)
+            For Each lettore As SottofondoAudio In _lettoriTracce
+                lettore.Sposta(secondi)
+            Next
+            _uscita.Play()
+            _inProva = True
+            AggiornaLista()
+        Catch ex As Exception
+            _log.ScriviLog("SessioneRegistratoreVocale.AscoltaDa: " & ex.Message)
+            AiutoMusica.Messaggio("Non è stato possibile riprodurre l'audio.")
+        End Try
+    End Sub
 
     ' ---- il menu delle modifiche (AltGr, come in Word) -----------------------------------------------------
     ' AltGr da solo apre un menu per modificare le tracce: eliminarle, spostarle, cambiarne il volume. Sopra la traccia nuova
@@ -869,65 +1072,12 @@ Public NotInheritable Class SessioneRegistratoreVocale
         AiutoMusica.Annuncia("Sottofondo rimosso")
     End Sub
 
-    Private Sub OpzioneRipeti(sender As Object, e As EventArgs)
-        _ripetiSottofondo = Not _ripetiSottofondo
-        ImpostazioniMusica.ScriviBooleano("voce_ripeti_sottofondo", _ripetiSottofondo)
-        If _lettoreSottofondo IsNot Nothing Then _lettoreSottofondo.Ripeti = _ripetiSottofondo
-        AggiornaLista()
-        AiutoMusica.Annuncia(If(_ripetiSottofondo, "Il sottofondo si ripete", "Il sottofondo non si ripete"))
-    End Sub
-
     Private Sub OpzioneMicrofono(sender As Object, e As EventArgs)
         ScegliMicrofono()
     End Sub
 
     Private Sub OpzioneControlloLivello(sender As Object, e As EventArgs)
         ControllaLivello()
-    End Sub
-
-    Private Sub CambiaVolumeVoce(delta As Integer)
-        _volumeVoce = Math.Max(0, Math.Min(200, _volumeVoce + delta))
-        ImpostazioniMusica.Scrivi("voce_volume", _volumeVoce.ToString())
-        AggiornaLista()
-        AiutoMusica.Annuncia("Volume della voce " & _volumeVoce.ToString() & " per cento")
-    End Sub
-
-    Private Sub CambiaVolumeSottofondo(delta As Integer)
-        _volumeSottofondo = Math.Max(0, Math.Min(100, _volumeSottofondo + delta))
-        ImpostazioniMusica.Scrivi("voce_volume_sottofondo", _volumeSottofondo.ToString())
-        AggiornaLista()
-        AiutoMusica.Annuncia("Volume del sottofondo " & _volumeSottofondo.ToString() & " per cento")
-    End Sub
-
-    Private Sub OpzioneVoceSu(sender As Object, e As EventArgs)
-        CambiaVolumeVoce(10)
-    End Sub
-
-    Private Sub OpzioneVoceGiu(sender As Object, e As EventArgs)
-        CambiaVolumeVoce(-10)
-    End Sub
-
-    Private Sub OpzioneSottofondoSu(sender As Object, e As EventArgs)
-        CambiaVolumeSottofondo(10)
-    End Sub
-
-    Private Sub OpzioneSottofondoGiu(sender As Object, e As EventArgs)
-        CambiaVolumeSottofondo(-10)
-    End Sub
-
-    Private Sub CambiaCompensazione(delta As Integer)
-        _compensazioneMs = Math.Max(-500, Math.Min(500, _compensazioneMs + delta))
-        ImpostazioniMusica.Scrivi("voce_compensazione_ms", _compensazioneMs.ToString())
-        AggiornaLista()
-        AiutoMusica.Annuncia("Compensazione " & _compensazioneMs.ToString() & " millisecondi")
-    End Sub
-
-    Private Sub OpzioneAnticipa(sender As Object, e As EventArgs)
-        CambiaCompensazione(5)
-    End Sub
-
-    Private Sub OpzioneRitarda(sender As Object, e As EventArgs)
-        CambiaCompensazione(-5)
     End Sub
 
     Private Sub OpzioneVolume(sender As Object, e As EventArgs)
@@ -968,10 +1118,6 @@ Public NotInheritable Class SessioneRegistratoreVocale
 
     Private Sub OpzioneEffettiVoce(sender As Object, e As EventArgs)
         ConfigurazioneRegistratore.MostraEffettiVoce()
-    End Sub
-
-    Private Sub OpzioneCalibra(sender As Object, e As EventArgs)
-        CalibratoreSincronia.Esegui()
     End Sub
 
     Private Sub OpzioneAiuto(sender As Object, e As EventArgs)
@@ -1176,6 +1322,8 @@ Public NotInheritable Class SessioneRegistratoreVocale
             FermaUscita()
             _percorsoSottofondo = percorso
             _nomeSottofondo = Path.GetFileNameWithoutExtension(percorso)
+            ' la canzone si comincia a dividere in voce e base subito, in sottofondo: a fine registrazione è già pronta
+            SeparazioneCanzone.AvviaSeServe(percorso)
             AggiornaLista()
             AiutoMusica.Annuncia("Sottofondo scelto: " & _nomeSottofondo)
         Catch ex As Exception
@@ -1299,6 +1447,7 @@ Public NotInheritable Class SessioneRegistratoreVocale
         Try
             If _modoControllo Then Return
             If _inRegistrazione Then
+                If InLezione Then _uscitaRichiesta = True
                 FermaRegistrazione()
                 Return
             End If
@@ -1332,6 +1481,10 @@ Public NotInheritable Class SessioneRegistratoreVocale
         SyncLock _bloccoTracce
             _selezione.Clear()
             _indiceRiga = _progetto.Tracce.Count
+        End SyncLock
+        SyncLock _bloccoSegnalibri
+            _segnalibriInCorso.Clear()
+            _tastiGiuSegnalibri.Clear()
         End SyncLock
         _ultimaPosizione = 0
         Dim conUscita As Boolean = HaAudioDaSentire() OrElse _metronomoInRegistrazione
@@ -1397,6 +1550,11 @@ Public NotInheritable Class SessioneRegistratoreVocale
         FermaUscita()
         Dim voce() As Byte = _memoriaVoce.ToArray()
         _memoriaVoce = Nothing
+        Dim segnalibri As List(Of Double)
+        SyncLock _bloccoSegnalibri
+            segnalibri = New List(Of Double)(_segnalibriInCorso)
+            _segnalibriInCorso.Clear()
+        End SyncLock
         Dim punteggiVoce As List(Of Long)
         Dim punteggiSottofondo As List(Of Long)
         SyncLock _bloccoPunti
@@ -1418,6 +1576,7 @@ Public NotInheritable Class SessioneRegistratoreVocale
         _elaborazioni += 1
         Dim attesa As New WGProcessoInCorso()
         attesa.Avvia("Sto preparando la traccia, attendere", False)
+        Dim avanzamento As New AvanzamentoLavoro(Sub(valore As Integer) attesa.AggiornaPercentuale(valore))
         Task.Run(Sub()
                      Dim esito As String = ""
                      Dim fotogrammi As Long = 0
@@ -1426,13 +1585,25 @@ Public NotInheritable Class SessioneRegistratoreVocale
                              esito = "La registrazione era troppo breve."
                          Else
                              ' gli effetti non spostano la voce nel tempo: la sincronia con sottofondo e video resta quella misurata
+                             effetti.CodaDopo = effetti.Intonazione = "canzone" AndAlso usciva AndAlso effetti.Sottofondo <> "" AndAlso IntonazioneCanzone.Disponibile()
+                             ' le parti del lavoro: con l'intonazione sul brano è quasi tutto lì
+                             Dim conIntonazione As Boolean = effetti.CodaDopo
+                             avanzamento.Imposta(0)
                              If effetti.Attivo Then campioni = EffettiVoce.Applica(campioni, frequenza, effetti)
+                             avanzamento.Imposta(If(conIntonazione, 0.1, 0.5))
                              Dim a As Double = WGDsp.FC / frequenza
                              Dim d As Double = 0.0
                              If usciva AndAlso punteggiVoce.Count > 0 Then AllineatoreVoce.RettaDiAllineamento(punteggiVoce, punteggiSottofondo, frequenza, a, d)
                              esito = AllineatoreVoce.Unisci(campioni, campioni.Length, frequenza, a, d, compensazione, "", False, volumeVoce, 0.0, temporaneo, True)
+                             avanzamento.Imposta(If(conIntonazione, 0.15, 0.8))
+                             ' la voce, ora a tempo con la canzone, si intona sulla melodia del cantante
+                             If esito = "" AndAlso effetti.CodaDopo Then
+                                 Dim problema As String = IntonazioneCanzone.Applica(temporaneo, effetti.Sottofondo, effetti, avanzamento.Fase(0.15, 0.95))
+                                 If problema <> "" Then _log.ScriviLog("SessioneRegistratoreVocale.FermaRegistrazione (intonazione): " & problema)
+                             End If
                              If esito = "" Then
                                  If WGEsportazioneAudio.ConvertiInWav16(temporaneo, traccia) Then
+                                     avanzamento.Imposta(1)
                                      Using lettore As New WaveFileReader(traccia)
                                          fotogrammi = lettore.Length \ lettore.WaveFormat.BlockAlign
                                      End Using
@@ -1450,11 +1621,11 @@ Public NotInheritable Class SessioneRegistratoreVocale
                          Catch
                          End Try
                      End Try
-                     AiutoMusica.SuInterfaccia(Sub() TracciaPronta(attesa, esito, traccia, fotogrammi))
+                     AiutoMusica.SuInterfaccia(Sub() TracciaPronta(attesa, esito, traccia, fotogrammi, segnalibri))
                  End Sub)
     End Sub
 
-    Private Sub TracciaPronta(attesa As WGProcessoInCorso, esito As String, percorso As String, fotogrammi As Long)
+    Private Sub TracciaPronta(attesa As WGProcessoInCorso, esito As String, percorso As String, fotogrammi As Long, segnalibri As List(Of Double))
         Try
             Try
                 attesa.Fine()
@@ -1475,9 +1646,22 @@ Public NotInheritable Class SessioneRegistratoreVocale
                 Return
             End If
             _fileTemporanei.Add(percorso)
+            If InLezione Then
+                Dim salvata As Boolean = SalvaLezione(percorso, segnalibri)
+                _modificato = False
+                If Not _chiusa Then
+                    AiutoMusica.Messaggio(If(salvata, "Lezione salvata.", "Non è stato possibile salvare la lezione."))
+                    Chiudi(False)
+                ElseIf _elaborazioni = 0 Then
+                    SalvaProgettoAllUscita()
+                End If
+                Return
+            End If
             Dim numero As Integer
             SyncLock _bloccoTracce
-                _progetto.Tracce.Add(New TracciaVocale() With {.Percorso = percorso, .Fotogrammi = fotogrammi})
+                Dim nuovaTraccia As New TracciaVocale() With {.Percorso = percorso, .Fotogrammi = fotogrammi}
+                nuovaTraccia.Segnalibri.AddRange(segnalibri.Where(Function(x) x <= fotogrammi / 48000.0 + 1.0))
+                _progetto.Tracce.Add(nuovaTraccia)
                 numero = _progetto.Tracce.Count
                 _selezione.Clear()
                 _indiceRiga = _progetto.Tracce.Count
@@ -1490,7 +1674,7 @@ Public NotInheritable Class SessioneRegistratoreVocale
             AggiornaRiga()
             Dim perLimite As String = If(_fermataPerLimite, "Tempo massimo raggiunto: la registrazione si è fermata da sola. ", "")
             _fermataPerLimite = False
-            AiutoMusica.Annuncia(perLimite & "Traccia " & numero.ToString() & " registrata. " & TestoControllo())
+            AiutoMusica.Annuncia(perLimite & "Traccia " & numero.ToString() & " registrata" & If(segnalibri.Count > 0, ", con " & segnalibri.Count.ToString() & If(segnalibri.Count = 1, " segnalibro", " segnalibri"), "") & ". " & TestoControllo())
             If _uscitaRichiesta AndAlso _elaborazioni = 0 Then
                 _uscitaRichiesta = False
                 ChiediSalvataggio()
@@ -1575,10 +1759,12 @@ Public NotInheritable Class SessioneRegistratoreVocale
             Dim temporaneo As String = Path.Combine(Path.GetTempPath(), "wg-voce-mix-" & Guid.NewGuid().ToString("N") & ".wav")
             Dim attesa As New WGProcessoInCorso()
             attesa.Avvia("Sto esportando, attendere", False)
+            Dim avanzamento As New AvanzamentoLavoro(Sub(valore As Integer) attesa.AggiornaPercentuale(valore))
             Task.Run(Sub()
                          Dim esito As String
                          Try
-                             Dim problema As String = AllineatoreVoce.UnisciTracce(percorsi, guadagni, fotogrammi, sottofondo, ripetuto, guadagno, temporaneo)
+                             avanzamento.Imposta(0)
+                             Dim problema As String = AllineatoreVoce.UnisciTracce(percorsi, guadagni, fotogrammi, sottofondo, ripetuto, guadagno, temporaneo, avanzamento.Fase(0, 0.9))
                              If problema <> "" Then
                                  esito = problema
                              ElseIf mp3 Then
@@ -1755,6 +1941,93 @@ Public Class MenuRegistratoreVocale
     Private Sub ApriNuovo()
         Dim sessione As New SessioneRegistratoreVocale()
         sessione.Avvia()
+    End Sub
+
+    ''' <summary>Una registrazione nuova con un nome già dato (per esempio la lezione di una materia).</summary>
+    Public Sub NuovaConNome(nome As String)
+        Try
+            Dim sessione As New SessioneRegistratoreVocale(New ProgettoVocale() With {.Nome = nome})
+            sessione.Avvia()
+        Catch ex As Exception
+            _log.ScriviLog("MenuRegistratoreVocale.NuovaConNome: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    ''' <summary>Una lezione nuova: si registra e, con Invio o Esc, si salva come file nella cartella, senza altro.</summary>
+    Public Sub NuovaLezione(nome As String, cartella As String)
+        Try
+            Dim sessione As New SessioneRegistratoreVocale(New ProgettoVocale() With {.Nome = nome})
+            sessione.CartellaLezione = cartella
+            sessione.Avvia()
+        Catch ex As Exception
+            _log.ScriviLog("MenuRegistratoreVocale.NuovaLezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    ''' <summary>Le lezioni salvate nella cartella: si sceglie e si ascolta, con i segnalibri.</summary>
+    Public Sub ElencoLezioni(cartella As String)
+        Try
+            Dim file As String() = If(Directory.Exists(cartella), Directory.GetFiles(cartella, "*.wav"), New String() {})
+            If file.Length = 0 Then
+                AiutoMusica.Messaggio("Nessuna lezione registrata.")
+                Return
+            End If
+            Array.Sort(file, StringComparer.CurrentCultureIgnoreCase)
+            Dim menu As New WGMenu()
+            For Each f As String In file
+                Dim percorso As String = f
+                menu.aggiungi(Path.GetFileNameWithoutExtension(percorso), Sub(s As Object, ev As EventArgs) AscoltaLezione(percorso, cartella))
+            Next
+            menu.avvia("Lezioni registrate")
+        Catch ex As Exception
+            _log.ScriviLog("MenuRegistratoreVocale.ElencoLezioni: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    Private Sub AscoltaLezione(percorso As String, cartella As String)
+        Try
+            Dim progetto As New ProgettoVocale() With {.Nome = Path.GetFileNameWithoutExtension(percorso)}
+            Dim traccia As New TracciaVocale() With {.Percorso = percorso}
+            Using lettore As New WaveFileReader(percorso)
+                traccia.Fotogrammi = lettore.Length \ lettore.WaveFormat.BlockAlign
+            End Using
+            Dim sidecar As String = Path.ChangeExtension(percorso, ".segnalibri")
+            If File.Exists(sidecar) Then
+                For Each riga As String In File.ReadAllLines(sidecar)
+                    Dim x As Double
+                    If Double.TryParse(riga.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, x) Then traccia.Segnalibri.Add(x)
+                Next
+            End If
+            progetto.Tracce.Add(traccia)
+            Dim sessione As New SessioneRegistratoreVocale(progetto)
+            sessione.CartellaLezione = cartella
+            sessione.Avvia()
+        Catch ex As Exception
+            _log.ScriviLog("MenuRegistratoreVocale.AscoltaLezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            AiutoMusica.Messaggio("Non è stato possibile aprire la lezione.")
+        End Try
+    End Sub
+
+    ''' <summary>I progetti salvati il cui nome comincia con il testo dato (le lezioni di una materia).</summary>
+    Public Sub ElencoConPrefisso(prefisso As String)
+        Try
+            Dim trovati As New List(Of String)()
+            For Each cartella As String In ProgettoVocale.Elenco()
+                If Path.GetFileName(cartella).StartsWith(prefisso, StringComparison.CurrentCultureIgnoreCase) Then trovati.Add(cartella)
+            Next
+            If trovati.Count = 0 Then
+                AiutoMusica.Messaggio("Nessuna lezione registrata.")
+                Return
+            End If
+            Dim menu As New WGMenu()
+            For Each cartella As String In trovati
+                Dim percorso As String = cartella
+                menu.aggiungi(Path.GetFileName(percorso), Sub(s As Object, ev As EventArgs) ApriProgetto(percorso))
+            Next
+            menu.avvia("Lezioni registrate")
+        Catch ex As Exception
+            _log.ScriviLog("MenuRegistratoreVocale.ElencoConPrefisso: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
     End Sub
 
     Private Sub ApriProgetti(sender As Object, e As EventArgs)

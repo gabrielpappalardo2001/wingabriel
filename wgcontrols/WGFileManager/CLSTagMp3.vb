@@ -1,4 +1,5 @@
-﻿Imports System.Net.Http
+﻿Imports System.Linq
+Imports System.Net.Http
 Imports System.Threading.Tasks
 Imports Newtonsoft.Json.Linq
 
@@ -48,15 +49,19 @@ Public Class CLSTagMp3
                 Using fileTag As TagLib.File = TagLib.File.Create(percorsoFile)
                     If Not String.IsNullOrEmpty(nuoviDati.Titolo) Then fileTag.Tag.Title = nuoviDati.Titolo
 
-                    If Not String.IsNullOrEmpty(nuoviDati.Artista) Then
-                        fileTag.Tag.Performers = nuoviDati.Artista.Split({", "}, StringSplitOptions.RemoveEmptyEntries)
+                    ' LeggiTag unisce più artisti con ", ": riscrivere lo stesso testo non deve cambiare la struttura del tag,
+                    ' e un nome che contiene una virgola ("Earth, Wind & Fire") non va spezzato. Più artisti: separarli con ";".
+                    If Not String.IsNullOrEmpty(nuoviDati.Artista) AndAlso
+                       Not String.Equals(nuoviDati.Artista, String.Join(", ", fileTag.Tag.Performers), StringComparison.Ordinal) Then
+                        fileTag.Tag.Performers = DividiElenco(nuoviDati.Artista)
                     End If
 
                     If Not String.IsNullOrEmpty(nuoviDati.Album) Then fileTag.Tag.Album = nuoviDati.Album
                     If nuoviDati.Anno > 0 Then fileTag.Tag.Year = nuoviDati.Anno
 
-                    If Not String.IsNullOrEmpty(nuoviDati.Genere) Then
-                        fileTag.Tag.Genres = nuoviDati.Genere.Split({", "}, StringSplitOptions.RemoveEmptyEntries)
+                    If Not String.IsNullOrEmpty(nuoviDati.Genere) AndAlso
+                       Not String.Equals(nuoviDati.Genere, String.Join(", ", fileTag.Tag.Genres), StringComparison.Ordinal) Then
+                        fileTag.Tag.Genres = DividiElenco(nuoviDati.Genere)
                     End If
 
                     fileTag.Save()
@@ -69,9 +74,19 @@ Public Class CLSTagMp3
         Return False
     End Function
 
+    Private Shared Function DividiElenco(testo As String) As String()
+        Dim voci As String() = testo.Split(New Char() {";"c}, StringSplitOptions.RemoveEmptyEntries)
+        For i As Integer = 0 To voci.Length - 1
+            voci(i) = voci(i).Trim()
+        Next
+        Return voci.Where(Function(v) v.Length > 0).ToArray()
+    End Function
+
     Public Async Function CercaSuiTunes(query As String, Optional numeroRisultati As Integer = 5) As Task(Of List(Of DatiTag))
         Dim risultati As New List(Of DatiTag)()
         Try
+            If String.IsNullOrWhiteSpace(query) Then Return risultati
+            numeroRisultati = Math.Max(1, Math.Min(numeroRisultati, 50))
             Dim url As String = $"https://itunes.apple.com/search?term={Uri.EscapeDataString(query)}&media=music&entity=song&limit={numeroRisultati}"
             Dim jsonResult As String = Await EseguiRichiestaConRetry(url)
             If String.IsNullOrEmpty(jsonResult) Then Return risultati
@@ -130,10 +145,17 @@ Public Class CLSTagMp3
     Private Async Function EseguiRichiestaConRetry(url As String) As Task(Of String)
         For tentativo As Integer = 1 To TENTATIVI_RICERCA
             Try
-                Dim response As HttpResponseMessage = Await _httpClient.GetAsync(url)
-                If response.IsSuccessStatusCode Then
-                    Return Await response.Content.ReadAsStringAsync()
-                End If
+                Using response As HttpResponseMessage = Await _httpClient.GetAsync(url)
+                    If response.IsSuccessStatusCode Then
+                        Return Await response.Content.ReadAsStringAsync()
+                    End If
+                    Dim codice As Integer = CInt(response.StatusCode)
+                    ' 4xx (tranne richiesta scaduta e troppe richieste): ripetere non serve.
+                    If codice >= 400 AndAlso codice < 500 AndAlso codice <> 408 AndAlso codice <> 429 Then
+                        _log.ScriviLog($"CLSTagMp3.EseguiRichiestaConRetry - risposta {codice}, nessun nuovo tentativo")
+                        Return ""
+                    End If
+                End Using
             Catch ex As Exception
                 _log.ScriviLog($"CLSTagMp3.EseguiRichiestaConRetry - tentativo {tentativo}/{TENTATIVI_RICERCA} fallito: {ex.Message}")
             End Try

@@ -164,6 +164,9 @@ Public Class WGImpostazioniComuni
         End Set
     End Property
 
+    ''' <summary>Manda un testo in chat: chi lo imposta (il menu iniziale) fa scegliere il contatto. Nothing se la chat non c'è.</summary>
+    Public Shared Property GestoreChatWinGabriel As Action(Of String)
+
     Public Shared Function EIndirizzoWeb(url As String) As Boolean
         Try
             If String.IsNullOrWhiteSpace(url) Then Return False
@@ -305,7 +308,140 @@ Public Class WGImpostazioniComuni
         End Try
     End Function
 
-    Public Shared Sub ApriLinkConBrowserPreferito(url As String)
+    ' ---------- Il browser esterno in primo piano ----------
+    ' Dopo aver aperto un link in un browser esterno lo si porta sopra WinGabriel: così il lettore di schermo passa al browser e legge la pagina.
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function EnumWindows(proc As EnumWindowsProc, lParam As IntPtr) As Boolean
+    End Function
+
+    Private Delegate Function EnumWindowsProc(hWnd As IntPtr, lParam As IntPtr) As Boolean
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function IsWindowVisible(hWnd As IntPtr) As Boolean
+    End Function
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function IsIconic(hWnd As IntPtr) As Boolean
+    End Function
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function ShowWindow(hWnd As IntPtr, nCmdShow As Integer) As Boolean
+    End Function
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function SetForegroundWindow(hWnd As IntPtr) As Boolean
+    End Function
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function GetForegroundWindow() As IntPtr
+    End Function
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function GetWindowTextLength(hWnd As IntPtr) As Integer
+    End Function
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function GetWindowThreadProcessId(hWnd As IntPtr, ByRef idProcesso As Integer) As Integer
+    End Function
+
+    <System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint:="GetWindowLongW")>
+    Private Shared Function GetWindowLong(hWnd As IntPtr, indice As Integer) As Integer
+    End Function
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Sub keybd_event(tasto As Byte, scansione As Byte, flag As Integer, extra As Integer)
+    End Sub
+
+    Private Shared ReadOnly NomiProcessiBrowser As String() = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "waterfox", "librewolf", "iexplore"}
+
+    Private Shared Function EFinestraBrowser(finestra As IntPtr) As Boolean
+        Try
+            Dim idProcesso As Integer = 0
+            GetWindowThreadProcessId(finestra, idProcesso)
+            If idProcesso = 0 Then Return False
+            Using p As System.Diagnostics.Process = System.Diagnostics.Process.GetProcessById(idProcesso)
+                Return NomiProcessiBrowser.Contains(p.ProcessName.ToLowerInvariant())
+            End Using
+        Catch
+            Return False
+        End Try
+    End Function
+
+    ' La finestra di un browser più in alto tra quelle visibili (EnumWindows va dall'alto verso il basso).
+    Private Shared Function TrovaFinestraBrowser() As IntPtr
+        Dim trovata As IntPtr = IntPtr.Zero
+        EnumWindows(Function(hWnd As IntPtr, lParam As IntPtr) As Boolean
+                        If Not IsWindowVisible(hWnd) OrElse GetWindowTextLength(hWnd) = 0 Then Return True
+                        If (GetWindowLong(hWnd, -20) And &H80) <> 0 Then Return True ' finestre di sola barra degli strumenti
+                        If Not EFinestraBrowser(hWnd) Then Return True
+                        trovata = hWnd
+                        Return False
+                    End Function, IntPtr.Zero)
+        Return trovata
+    End Function
+
+    Private Shared Sub PortaInPrimoPianoBrowser()
+        Try
+            Dim filo As New System.Threading.Thread(AddressOf CicloPrimoPianoBrowser)
+            filo.IsBackground = True
+            filo.Start()
+        Catch ex As Exception
+            _logger.ScriviLog("PortaInPrimoPianoBrowser: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Shared Sub CicloPrimoPianoBrowser()
+        Try
+            System.Threading.Thread.Sleep(700)
+            For tentativo As Integer = 0 To 17
+                Dim finestra As IntPtr = TrovaFinestraBrowser()
+                If finestra <> IntPtr.Zero Then
+                    If IsIconic(finestra) Then ShowWindow(finestra, 9)
+                    ' un tocco al tasto Alt sblocca il cambio di finestra in primo piano
+                    keybd_event(&H12, 0, 0, 0)
+                    keybd_event(&H12, 0, 2, 0)
+                    SetForegroundWindow(finestra)
+                    System.Threading.Thread.Sleep(300)
+                    If EFinestraBrowser(GetForegroundWindow()) Then Return
+                End If
+                System.Threading.Thread.Sleep(500)
+            Next
+        Catch ex As Exception
+            _logger.ScriviLog("CicloPrimoPianoBrowser: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Il programma del browser predefinito di Windows; vuoto se non si riconosce.
+    Private Shared Function PercorsoBrowserPredefinitoWindows() As String
+        Try
+            Dim progId As String = TryCast(Microsoft.Win32.Registry.GetValue("HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId", Nothing), String)
+            If String.IsNullOrEmpty(progId) Then progId = TryCast(Microsoft.Win32.Registry.GetValue("HKEY_CURRENT_USER\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice", "ProgId", Nothing), String)
+            If String.IsNullOrEmpty(progId) Then Return ""
+            Dim comando As String = TryCast(Microsoft.Win32.Registry.GetValue("HKEY_CLASSES_ROOT\" & progId & "\shell\open\command", "", Nothing), String)
+            If String.IsNullOrWhiteSpace(comando) Then Return ""
+            comando = comando.Trim()
+            Dim programma As String
+            If comando.StartsWith("""") Then
+                Dim fine As Integer = comando.IndexOf(""""c, 1)
+                If fine < 0 Then Return ""
+                programma = comando.Substring(1, fine - 1)
+            Else
+                Dim i As Integer = comando.IndexOf(".exe", StringComparison.OrdinalIgnoreCase)
+                If i < 0 Then Return ""
+                programma = comando.Substring(0, i + 4)
+            End If
+            If Not System.IO.File.Exists(programma) Then Return ""
+            Dim nome As String = System.IO.Path.GetFileNameWithoutExtension(programma).ToLowerInvariant()
+            Return If(NomiProcessiBrowser.Contains(nome), programma, "")
+        Catch ex As Exception
+            _logger.ScriviLog("PercorsoBrowserPredefinitoWindows: " & ex.Message)
+            Return ""
+        End Try
+    End Function
+
+    ' Con soloEsterno il browser di WinGabriel non si usa mai: per gli accessi che chiedono viso, impronta o chiave di sicurezza (come Microsoft) serve un browser vero.
+    Public Shared Sub ApriLinkConBrowserPreferito(url As String, Optional soloEsterno As Boolean = False)
         Try
             If String.IsNullOrWhiteSpace(url) Then Return
             Dim indirizzo As String = url.Trim()
@@ -331,6 +467,7 @@ Public Class WGImpostazioniComuni
 
             Dim impostazioni As New WGImpostazioniComuni()
             Dim scelta As String = impostazioni.BrowserPreferito
+            If soloEsterno Then scelta = "Predefinito"
 
             If String.Equals(scelta, BrowserWinGabriel, StringComparison.OrdinalIgnoreCase) Then
                 If ApriNelBrowserWinGabriel(indirizzo) Then Return
@@ -345,15 +482,20 @@ Public Class WGImpostazioniComuni
             End If
 
             If scelta = "Predefinito" Then
+                ' Si chiede a Windows di aprire l'indirizzo: è l'unico modo che, provato, funziona anche con il browser già aperto
+                ' e con WinGabriel come amministratore. Avviare il programma del browser con l'indirizzo come argomento, passando
+                ' da Esplora risorse, apre invece una scheda vuota.
                 WGDb.AvvioDaUtente.Apri(indirizzo)
             Else
                 Dim percorsoBrowserScelto As String = PercorsoBrowser(scelta)
-                If String.IsNullOrEmpty(percorsoBrowserScelto) Then
+                If String.IsNullOrEmpty(percorsoBrowserScelto) OrElse String.Equals(percorsoBrowserScelto, PercorsoBrowserPredefinitoWindows(), StringComparison.OrdinalIgnoreCase) Then
+                    ' se è anche il browser predefinito di Windows, basta l'indirizzo
                     WGDb.AvvioDaUtente.Apri(indirizzo)
                 Else
                     WGDb.AvvioDaUtente.Apri(percorsoBrowserScelto, """" & indirizzo & """")
                 End If
             End If
+            PortaInPrimoPianoBrowser()
         Catch ex As Exception
             _logger.ScriviLog("ApriLinkConBrowserPreferito: " & ex.ToString())
         End Try

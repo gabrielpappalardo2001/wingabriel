@@ -57,6 +57,11 @@ echo "== File"
 for f in giochi.php burraco.php monopoli.php mazzo-italiano.php briscola.php scopa.php battaglia.php index.html giochi.js giochi.css sw.js manifest.webmanifest icona-192.png icona-512.png icona-maskable-512.png apple-touch-icon.png; do
   install -m 644 -o root -g "$GRUPPO" "$ORIGINE/$f" "$DESTINAZIONE/$f"
 done
+if [ "$BETA" != 1 ]; then
+# il comando "utentigiochi" (da ssh: stampa solo il numero degli utenti registrati)
+install -m 755 -o root -g root "$ORIGINE/utentigiochi" /usr/local/bin/utentigiochi
+sed -i 's/\r$//' /usr/local/bin/utentigiochi   # se il file è passato da Windows con i fine riga di Windows
+fi
 # le immagini delle carte (una per carta, più il dorso)
 install -d -m 755 -o root -g "$GRUPPO" "$DESTINAZIONE/carte"
 for f in "$ORIGINE"/carte/*.png; do
@@ -193,4 +198,5 @@ echo "== Motore d'attesa"
 bash "$ORIGINE/installa-attesa.sh" giochi || echo "ATTENZIONE: il motore d'attesa non è stato installato: i giochi usano le attese di PHP."
 
 echo
+echo "Per sapere quanti utenti sono registrati, da ssh: utentigiochi"
 echo "Fatto. Il sito dei giochi è su https://wingabriel.net/giochi/ e WinGabriel usa https://wingabriel.net/giochi/giochi.php"

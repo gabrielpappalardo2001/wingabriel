@@ -1,4 +1,4 @@
-Imports System.IO
+﻿Imports System.IO
 Imports System.Net
 Imports System.Security.Policy
 Imports System.Runtime.InteropServices
@@ -48,11 +48,13 @@ Public Class PreElaborazioneVoce
     Private Const GUADAGNO_MASSIMO As Double = 10.0
     Private Const GUADAGNO_MASSIMO_FRASE As Double = 12.0
     Private Const PICCO_MASSIMO As Double = 0.95
-    Private Const RMS_OBIETTIVO_PARAKEET As Double = 0.05
     Private Const GUADAGNO_MINIMO_PARAKEET As Double = 1.0
     Private Const GUADAGNO_MASSIMO_PARAKEET As Double = 4.0
     Private Const PICCO_MASSIMO_PARAKEET As Double = 0.9
     Private Const RMS_MINIMO_VOCE As Double = 0.004
+    ' Parakeet sbaglia o perde l'inizio e la fine delle frasi tagliate di netto: mezzo secondo di silenzio per lato rende molto più stabili
+    ' anche la parola di attivazione ("Et Gabriel" invece di "Hey Gabriel", frasi intere che uscivano vuote)
+    Friend Const SECONDI_SILENZIO_PARAKEET As Double = 0.5
     Private Const RUMORE_ATTIVA_RIDUZIONE As Double = 0.008
     Private Const RUMORE_DISATTIVA_RIDUZIONE As Double = 0.005
     Private Const PAVIMENTO_INIZIALE As Double = 0.003
@@ -323,11 +325,20 @@ Public Class PreElaborazioneVoce
     End Function
 
     Public Shared Function PreparaPerParakeet(audio As Byte()) As Byte()
+        Return PreparaPerParakeet(audio, AssistenteVocale.LivelloParakeetUtente())
+    End Function
+
+    ' Il livello a cui si porta l'audio (valore efficace da 0 a 1) è quello che la registrazione guidata ha trovato migliore per la voce
+    ' dell'utente; 0,05 se non l'ha fatta.
+    Public Shared Function PreparaPerParakeet(audio As Byte(), obiettivo As Double) As Byte()
         Try
             If audio Is Nothing OrElse audio.Length < 2 Then Return If(audio, New Byte() {})
             Dim filtrati As Single() = FiltraPassaAltoIsolato(InCampioni(audio, audio.Length))
-            Dim normalizzati As Single() = NormalizzaConLimiti(filtrati, StimaRumore(filtrati), RMS_OBIETTIVO_PARAKEET, GUADAGNO_MINIMO_PARAKEET, GUADAGNO_MASSIMO_PARAKEET, PICCO_MASSIMO_PARAKEET, 1.0)
-            Dim risultato As Byte() = InByte(normalizzati)
+            Dim normalizzati As Single() = NormalizzaConLimiti(filtrati, StimaRumore(filtrati), obiettivo, GUADAGNO_MINIMO_PARAKEET, GUADAGNO_MASSIMO_PARAKEET, PICCO_MASSIMO_PARAKEET, 1.0)
+            Dim silenzio As Integer = CInt(SECONDI_SILENZIO_PARAKEET * FREQUENZA)
+            Dim conSilenzio(normalizzati.Length + 2 * silenzio - 1) As Single
+            Array.Copy(normalizzati, 0, conSilenzio, silenzio, normalizzati.Length)
+            Dim risultato As Byte() = InByte(conSilenzio)
             If risultato Is Nothing OrElse risultato.Length = 0 Then Return audio
             Return risultato
         Catch ex As Exception

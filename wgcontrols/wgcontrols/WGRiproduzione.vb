@@ -35,7 +35,7 @@ Public NotInheritable Class WGRiproduzione
 
     Public Const IdConfigurazioneVolumeDuranteSintesi As String = "volume_musica_durante_sintesi"
     Private Const PercentualePredefinita As Integer = 35
-    Private Const AttesaRipristinoMs As Integer = 700
+    Private Const AttesaRipristinoMs As Integer = 1000
 
     Private Shared ReadOnly log As New Logger()
     Private Shared ReadOnly _lettori As New List(Of Lettore)()
@@ -43,6 +43,7 @@ Public NotInheritable Class WGRiproduzione
     Private Shared ReadOnly _coda As New Queue(Of Action)()
     Private Shared _avviato As Boolean
     Private Shared _attenuato As Boolean
+    Private Shared _ascoltoAssistente As Boolean
     Private Shared WithEvents _timerRipristino As Timer
     Private Shared _percentuale As Integer = -1
 
@@ -92,12 +93,56 @@ Public NotInheritable Class WGRiproduzione
         End Set
     End Property
 
+    Public Const IdConfigurazioneAbbassaDuranteSintesi As String = "abbassa_musica_durante_sintesi"
+
+    ''' <summary>
+    ''' Se la musica si abbassa mentre parla la voce. Se l'utente non ha scelto, vale come prima: attivo nella modalità smart.
+    ''' </summary>
+    Public Shared Property AbbassaDuranteSintesi As Boolean
+        Get
+            Try
+                Dim config As New WGConfig()
+                If config.EsisteId(IdConfigurazioneAbbassaDuranteSintesi) Then
+                    Return config.LeggiValore(IdConfigurazioneAbbassaDuranteSintesi) = "1"
+                End If
+            Catch ex As Exception
+                log.ScriviLog("WGRiproduzione.AbbassaDuranteSintesi: " & ex.Message)
+            End Try
+            Return WGModalita.Smart
+        End Get
+        Set(value As Boolean)
+            Try
+                Dim config As New WGConfig()
+                config.AggiungiValore(IdConfigurazioneAbbassaDuranteSintesi, If(value, "1", "0"))
+            Catch ex As Exception
+                log.ScriviLog("WGRiproduzione.AbbassaDuranteSintesi Set: " & ex.Message)
+            End Try
+        End Set
+    End Property
+
+    ''' <summary>
+    ''' Passa al brano successivo o precedente del lettore a schermo, se ce n'è uno aperto: lo registra il lettore stesso, perché questa
+    ''' libreria non lo conosce. Vero se il cambio è stato fatto.
+    ''' </summary>
+    Public Shared CambiaTracciaLettore As Func(Of Boolean, Boolean)
+
+    Public Shared Function CambiaTraccia(avanti As Boolean) As Boolean
+        Try
+            Dim funzione As Func(Of Boolean, Boolean) = CambiaTracciaLettore
+            If funzione Is Nothing Then Return False
+            Return funzione(avanti)
+        Catch ex As Exception
+            log.ScriviLog("WGRiproduzione.CambiaTraccia: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
     Public Shared Sub RegistraLettore(lettore As Lettore)
         If lettore Is Nothing Then Return
         SyncLock _lettori
             If Not _lettori.Contains(lettore) Then _lettori.Add(lettore)
         End SyncLock
-        If _attenuato AndAlso lettore.Attenua IsNot Nothing Then lettore.Attenua(PercentualeDuranteSintesi / 100.0)
+        If _attenuato AndAlso lettore.Attenua IsNot Nothing Then lettore.Attenua(_fattoreCorrente)
     End Sub
 
     Public Shared Sub RimuoviLettore(lettore As Lettore)
@@ -115,14 +160,20 @@ Public NotInheritable Class WGRiproduzione
 
     Private Shared Sub StatoParlatoCambiato(staParlando As Boolean)
         Try
-            ' Novità della modalità smart: nella classica il volume non cambia.
-            If Not WGModalita.Smart Then Return
+            ' Solo se l'utente lo ha attivato nelle impostazioni della sintesi vocale.
+            If Not AbbassaDuranteSintesi Then Return
             If staParlando Then
-                _timerRipristino.Stop()
-                If PercentualeDuranteSintesi >= 100 Then Return
-                If Not _attenuato Then Applica(PercentualeDuranteSintesi / 100.0)
+                If _timerRipristino IsNot Nothing Then _timerRipristino.Stop()
+                ' Se la voce è spenta o a volume zero non si sente: la musica non va toccata.
+                If Not sintesivocale.GetInstance().VoceUdibile Then Return
+                Dim percentuale As Integer = PercentualeDuranteSintesi
+                If percentuale >= 100 Then percentuale = PercentualePredefinita
+                If Not _attenuato Then Applica(percentuale / 100.0)
             Else
+                ' Mentre l'assistente ascolta la musica resta bassa, anche tra una risposta e l'altra.
+                If _ascoltoAssistente Then Return
                 ' Si aspetta un attimo prima di rialzare: tra una lettura e l'altra la musica non deve saltare su.
+                If _timerRipristino Is Nothing Then Return
                 _timerRipristino.Stop()
                 _timerRipristino.Start()
             End If
@@ -133,11 +184,89 @@ Public NotInheritable Class WGRiproduzione
 
     Private Shared Sub _timerRipristino_Tick(sender As Object, e As EventArgs) Handles _timerRipristino.Tick
         _timerRipristino.Stop()
+        If _ascoltoAssistente Then Return
         If _attenuato Then Applica(1.0)
     End Sub
 
+    ''' <summary>
+    ''' Abbassa musica e video del centro di controllo (e degli altri lettori) mentre l'assistente vocale ascolta.
+    ''' Da chiamare sul thread dell'interfaccia.
+    ''' </summary>
+    Public Shared Sub AttenuaPerAssistente()
+        Try
+            _ascoltoAssistente = True
+            If _timerRipristino IsNot Nothing Then _timerRipristino.Stop()
+            Dim percentuale As Integer = PercentualeDuranteSintesi
+            If percentuale >= 100 Then percentuale = PercentualePredefinita
+            If Not _attenuato Then Applica(percentuale / 100.0)
+        Catch ex As Exception
+            log.ScriviLog("WGRiproduzione.AttenuaPerAssistente: " & ex.Message)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' Ripristina il volume dopo la sessione dell'assistente, con la stessa pausa usata dopo la sintesi.
+    ''' Da chiamare sul thread dell'interfaccia.
+    ''' </summary>
+    Public Shared Sub RipristinaDopoAssistente()
+        Try
+            _ascoltoAssistente = False
+            If Not _attenuato Then Return
+            If _timerRipristino Is Nothing Then
+                Applica(1.0)
+                Return
+            End If
+            _timerRipristino.Stop()
+            _timerRipristino.Start()
+        Catch ex As Exception
+            log.ScriviLog("WGRiproduzione.RipristinaDopoAssistente: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Dissolvenza: il fattore non salta al nuovo valore ma ci arriva a piccoli passi, in giù in un quarto di secondo circa e
+    ' in su in un secondo circa, come fa il lettore dello schermo.
+    Private Const PassoDissolvenzaMs As Integer = 40
+    Private Const PassoGiu As Double = 0.16
+    Private Const PassoSu As Double = 0.04
+    Private Shared WithEvents _timerDissolvenza As Timer
+    Private Shared _fattoreCorrente As Double = 1.0
+    Private Shared _fattoreObiettivo As Double = 1.0
+
     Private Shared Sub Applica(fattore As Double)
         _attenuato = fattore < 1
+        _fattoreObiettivo = fattore
+        If _timerDissolvenza Is Nothing Then
+            _timerDissolvenza = New Timer() With {.Interval = PassoDissolvenzaMs}
+        End If
+        If Not _timerDissolvenza.Enabled Then
+            ' Il primo passo subito, poi gli altri a tempo.
+            PassoDissolvenza()
+            If Math.Abs(_fattoreCorrente - _fattoreObiettivo) > 0.0001 Then _timerDissolvenza.Start()
+        End If
+    End Sub
+
+    Private Shared Sub PassoDissolvenza()
+        Dim differenza As Double = _fattoreObiettivo - _fattoreCorrente
+        Dim passo As Double = If(differenza < 0, PassoGiu, PassoSu)
+        If Math.Abs(differenza) <= passo Then
+            _fattoreCorrente = _fattoreObiettivo
+        Else
+            _fattoreCorrente += If(differenza < 0, -passo, passo)
+        End If
+        ApplicaDiretto(_fattoreCorrente)
+    End Sub
+
+    Private Shared Sub _timerDissolvenza_Tick(sender As Object, e As EventArgs) Handles _timerDissolvenza.Tick
+        Try
+            PassoDissolvenza()
+            If Math.Abs(_fattoreCorrente - _fattoreObiettivo) <= 0.0001 Then _timerDissolvenza.Stop()
+        Catch ex As Exception
+            log.ScriviLog("WGRiproduzione.Dissolvenza: " & ex.Message)
+            _timerDissolvenza.Stop()
+        End Try
+    End Sub
+
+    Private Shared Sub ApplicaDiretto(fattore As Double)
         Try
             Dim mpv As WGMpv = WGMpv.IstanzaEsistente
             If mpv IsNot Nothing Then mpv.Attenuazione = fattore
@@ -177,13 +306,6 @@ Public NotInheritable Class WGRiproduzione
             Return _timerInterruzione IsNot Nothing
         End Get
     End Property
-
-    ''' <summary>Quanto manca all'interruzione programmata dell'ascolto; zero se non c'è.</summary>
-    Public Shared Function InterruzioneRimanente() As TimeSpan
-        If _timerInterruzione Is Nothing Then Return TimeSpan.Zero
-        Dim r As TimeSpan = _scadenzaInterruzione - DateTime.Now
-        Return If(r < TimeSpan.Zero, TimeSpan.Zero, r)
-    End Function
 
     ''' <summary>Programma l'interruzione dell'ascolto fra la durata data (per addormentarsi con la musica). Sostituisce la precedente.</summary>
     Public Shared Sub ProgrammaInterruzione(durata As TimeSpan)
@@ -311,6 +433,18 @@ Public NotInheritable Class WGRiproduzione
         End Try
     End Sub
 
+    ''' <summary>Vero se c'è qualcosa messo in coda con "Riproduci dopo".</summary>
+    Public Shared Function CiSonoInCoda() As Boolean
+        Try
+            SyncLock _coda
+                Return _coda.Count > 0
+            End SyncLock
+        Catch ex As Exception
+            log.ScriviLog("WGRiproduzione.CiSonoInCoda: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
     ''' <summary>Il lettore ha finito (o è stato chiuso): parte il prossimo in coda, se c'è.</summary>
     Public Shared Sub SegnalaFine()
         Try
@@ -330,14 +464,6 @@ Public NotInheritable Class WGRiproduzione
             log.ScriviLog("WGRiproduzione.SegnalaFine: " & ex.Message)
         End Try
     End Sub
-
-    Public Shared ReadOnly Property ElementiInCoda As Integer
-        Get
-            SyncLock _coda
-                Return _coda.Count
-            End SyncLock
-        End Get
-    End Property
 
 #End Region
 

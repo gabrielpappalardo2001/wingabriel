@@ -65,21 +65,12 @@ Partial Public Class WGCampoMovimento
         End Try
     End Function
 
-    Public Sub ImpostaValoreCampo(chiave As String, valore As String)
-        Try
-            If config IsNot Nothing AndAlso Not String.IsNullOrEmpty(chiave) Then config.AggiungiValore(chiave, valore)
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
     Public ReadOnly Property EchoDigitazioneCampo As String
         Get
             Return impostazioniComuni.EchoDigitazione
         End Get
     End Property
 
-    
     Public ReadOnly Property MaiuscolaAutomaticaAttivaCampo As Boolean
         Get
             Return LeggiImpostazioneCampoBooleana("maiuscola_automatica_campo")

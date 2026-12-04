@@ -118,26 +118,6 @@ Partial Public Class Campi
         End Try
     End Sub
 
-    Public Sub AggiungiVoceMenuDocumento(id As String, testoVoce As String, evento As EventHandler)
-        Try
-            Dim controllo As WGWord = RecuperaControlloWord(id)
-            If controllo Is Nothing OrElse controllo.IsDisposed Then Return
-            controllo.AggiungiVoceMenuDocumento(testoVoce, evento)
-        Catch ex As Exception
-            _log.ScriviLog("Campi.AggiungiVoceMenuDocumento: " & ex.Message)
-        End Try
-    End Sub
-
-    Public Sub SvuotaVociMenuDocumento(id As String)
-        Try
-            Dim controllo As WGWord = RecuperaControlloWord(id)
-            If controllo Is Nothing OrElse controllo.IsDisposed Then Return
-            controllo.SvuotaVociMenuDocumento()
-        Catch ex As Exception
-            _log.ScriviLog("Campi.SvuotaVociMenuDocumento: " & ex.Message)
-        End Try
-    End Sub
-
     Public Function CaricaWordDaHtml(id As String, html As String, Optional immaginiInline As Dictionary(Of String, Byte()) = Nothing, Optional titolo As String = "") As Boolean
         Try
             Dim controllo As WGWord = RecuperaControlloWord(id)
@@ -568,10 +548,9 @@ Partial Friend Class CampiFormInterno
             AddHandler editor.RichiestaConfermaCampo, AddressOf CampoWordRichiedeConferma
             AddHandler editor.RichiestaMenuUscita, AddressOf CampoWordRichiedeMenuUscita
             AddHandler editor.RichiestaDettatura, AddressOf CampoWordRichiedeDettatura
+            AddHandler editor.RichiestaMenuOpzioni, AddressOf CampoWordRichiedeMenuOpzioni
             AddHandler editor.GotFocus, AddressOf GestoreIngressoCampoWord
             AddHandler editor.LostFocus, AddressOf GestoreUscitaCampoWord
-
-            editor.AggiungiVoceMenuDocumento("Riassumi il testo", AddressOf OpzioneRiassumiTestoWord)
 
             dati.ControlloWord = editor
 
@@ -581,6 +560,20 @@ Partial Friend Class CampiFormInterno
             Me.Controls.Add(editor)
         Catch ex As Exception
             _logger.ScriviLog("CampiFormInterno.AggiungiCampoWord: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Alt da solo nel campo Word: lo stesso menu delle opzioni degli altri campi, con le voci per Word.
+    Private Sub CampoWordRichiedeMenuOpzioni(sender As Object, e As EventArgs)
+        Try
+            If Me.IsDisposed OrElse Me.Disposing Then Return
+            If Me.InvokeRequired Then
+                Me.BeginInvoke(New MethodInvoker(AddressOf apriOpzioni))
+            Else
+                apriOpzioni()
+            End If
+        Catch ex As Exception
+            _logger.ScriviLog("CampiFormInterno.CampoWordRichiedeMenuOpzioni: " & ex.Message)
         End Try
     End Sub
 
@@ -926,8 +919,6 @@ Partial Friend Class CampiFormInterno
                 End If
             Next
 
-            SincronizzaOpzioniCampoWord(dati)
-
             PosizionaCampoWord(dati.ControlloWord)
             dati.ControlloWord.Visible = True
             dati.ControlloWord.BringToFront()
@@ -944,20 +935,6 @@ Partial Friend Class CampiFormInterno
             _logger.ScriviLog("CampiFormInterno.DisponiSoloCampoWord (ObjectDisposed): " & ex.Message)
         Catch ex As Exception
             _logger.ScriviLog("CampiFormInterno.DisponiSoloCampoWord: " & ex.Message)
-        End Try
-    End Sub
-
-    Private Sub SincronizzaOpzioniCampoWord(dati As MetadatiCampo)
-        Try
-            If dati Is Nothing OrElse dati.ControlloWord Is Nothing OrElse dati.ControlloWord.IsDisposed Then Return
-            dati.ControlloWord.SvuotaVociMenuDocumento()
-            If eventiOpzioni Is Nothing Then Return
-            For Each voce As Voce In eventiOpzioni
-                If voce Is Nothing OrElse voce.Evento Is Nothing Then Continue For
-                dati.ControlloWord.AggiungiVoceMenuDocumento(voce.Nome, voce.Evento)
-            Next
-        Catch ex As Exception
-            _logger.ScriviLog("CampiFormInterno.SincronizzaOpzioniCampoWord: " & ex.Message)
         End Try
     End Sub
 

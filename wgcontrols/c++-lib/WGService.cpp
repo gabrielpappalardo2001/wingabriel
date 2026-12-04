@@ -21,6 +21,8 @@
 #pragma comment(lib, "Bthprops.lib")
 
 std::string baseDir = "";
+// Il programma che il servizio tiene acceso e riavvia: wingabriel.exe, oppure quello dato con /programma:Nome.exe (WinGabriel Scuola).
+std::wstring programmaMonitorato = L"wingabriel.exe";
 std::atomic<bool> exitRequested(false);
 std::mutex logMutex;
 
@@ -118,7 +120,7 @@ void KillProcessByName(const std::wstring& processName) {
 }
 
 DWORD WINAPI MonitorProcess(LPVOID lpParam) {
-    std::wstring exeName = L"wingabriel.exe";
+    std::wstring exeName = programmaMonitorato;
     while (!exitRequested) {
         Sleep(5000);
         if (exitRequested) break;
@@ -128,7 +130,7 @@ DWORD WINAPI MonitorProcess(LPVOID lpParam) {
                     riconoscimentoRichiesto = false;
                     if (eventoControlloRiconoscimento != NULL) SetEvent(eventoControlloRiconoscimento);
                 }
-                std::string appPath = baseDir + "\\wingabriel.exe";
+                std::string appPath = baseDir + "\\" + std::string(programmaMonitorato.begin(), programmaMonitorato.end());
                 STARTUPINFOA si = { sizeof(STARTUPINFOA) };
                 PROCESS_INFORMATION pi;
                 if (CreateProcessA(appPath.c_str(), NULL, NULL, NULL, FALSE, 0, NULL, baseDir.c_str(), &si, &pi)) {
@@ -225,7 +227,7 @@ DWORD WINAPI HotkeyThread(LPVOID lpParam) {
         MSG msg = {0};
         while (GetMessage(&msg, NULL, 0, 0) != 0) {
             if (msg.message == WM_HOTKEY) {
-                KillProcessByName(L"wingabriel.exe");
+                KillProcessByName(programmaMonitorato);
                 KillProcessByName(L"WGSapi.exe");
                 KillProcessByName(L"WGPico.exe");
             }
@@ -859,6 +861,16 @@ int APIENTRY WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLi
         GetModuleFileNameA(NULL, path, MAX_PATH);
         std::string fullPath(path);
         baseDir = fullPath.substr(0, fullPath.find_last_of("\\/"));
+
+        // Il nome del programma da tenere acceso, se diverso da WinGabriel: /programma:WinGabrielScuola.exe
+        std::string riga(lpCmdLine ? lpCmdLine : "");
+        size_t posizioneProgramma = riga.find("/programma:");
+        if (posizioneProgramma != std::string::npos) {
+            std::string nome = riga.substr(posizioneProgramma + 11);
+            size_t fine = nome.find_first_of(" \t\"");
+            if (fine != std::string::npos) nome = nome.substr(0, fine);
+            if (!nome.empty() && nome.find_first_of("\\/:") == std::string::npos) programmaMonitorato = std::wstring(nome.begin(), nome.end());
+        }
 
         CreateDirectoryA((baseDir + "\\dati").c_str(), NULL);
         CreateDirectoryA((baseDir + "\\dati\\logs").c_str(), NULL);

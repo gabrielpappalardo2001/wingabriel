@@ -1,9 +1,9 @@
-' ============================================================================================
+﻿' ============================================================================================
 ' WGMpv - motore di riproduzione audio e video (libmpv)
 ' ============================================================================================
 '
 ' A cosa serve
-'   E' l'unico punto da cui WinGabriel comanda il lettore mpv: file locali, video di YouTube,
+'   E' l'unico punto da cui WinGabriel comanda il lettore mpv: file locali,
 '   radio, canali TV in diretta (con profili automatici per RAI e Mediaset) e file OneDrive solo
 '   online, che vengono scaricati prima di partire. La classe e' un singolo esemplare condiviso
 '   da tutto il programma: si ottiene con OttieniIstanza(), non si crea con New.
@@ -23,7 +23,7 @@
 ' Metodi pubblici principali
 '   OttieniIstanza / GetInstance   restituiscono l'esemplare condiviso, Nothing se libmpv non si
 '                     e' potuto avviare (la dll manca o la scheda video non collabora).
-'   CaricaFile, RiproduciVideoYoutube, RiproduciStreamTv, RiproduciCanaleTv, RiproduciRai,
+'   CaricaFile, RiproduciStreamTv, RiproduciCanaleTv, RiproduciRai,
 '   RiproduciMediaset, RiproduciPlaylistTv  avviano una riproduzione; non restituiscono nulla,
 '                     l'esito arriva con gli eventi MediaCaricato / ErroreMedia / FineFile.
 '   Riproduci, Pausa, AlternaRiproduzione, FermaRiproduzione, Scorri, ScorriAssoluto, Volume,
@@ -67,8 +67,6 @@ Public Class WGMpv
     Public Event Spegnimento As EventHandler
     Public Event MessaggioLog As EventHandler(Of LogMessageEventArgs)
     Public Event CambioProprieta As EventHandler(Of PropertyChangedEventArgs)
-    Public Event CambioQualita As EventHandler(Of CambioQualitaEventArgs)
-    Public Event AnalisiConnessioneCompletata As EventHandler(Of AnalisiConnessioneEventArgs)
     Public Event ProgressoDownloadOneDrive As EventHandler(Of ProgressoOneDriveEventArgs)
     Public Event RiconnessioneStream As EventHandler(Of RiconnessioneStreamEventArgs)
     Public Event StreamTvAvviato As EventHandler
@@ -86,24 +84,7 @@ Public Class WGMpv
     Private _volume As Double = 100
     Private _velocita As Double = 1.0
     Private _inPausa As Boolean = False
-    Private _durataBufferCorrente As Double = 0
 
-    Private _urlYoutubeCorrente As String = String.Empty
-    Private _qualitaCorrente As QualitaVideo = QualitaVideo.P480
-    Private _qualitaAdattivaAbilitata As Boolean = True
-    Private _posizioneRipristino As Double = -1
-    Private _cambioQualitaInCorso As Boolean = False
-    Private _ultimoCambioQualita As DateTime = DateTime.MinValue
-    Private _contatoreSottoSoglia As Integer = 0
-    Private _ultimaValutazione As DateTime = DateTime.MinValue
-    Private _orarioAvvioRiproduzione As DateTime = DateTime.MinValue
-    Private _bandaStimata As Double = 0
-    Private _campioniBanda As Integer = 0
-    Private _faseAvvioInCorso As Boolean = False
-    Private _faseAttesaPreroll As Boolean = False
-    Private _orarioInizioFaseAvvio As DateTime = DateTime.MinValue
-    Private _tentativiVideoOndemand As Integer = 0
-    Private _threadRetryVideoOndemand As Thread
 
     Private _threadDownloadOneDrive As Thread
     Private _downloadOneDriveInCorso As Boolean = False
@@ -141,13 +122,7 @@ Public Class WGMpv
         Public IsMediaset As Boolean
     End Structure
 
-    ' User-Agent collaudati per emittenti italiane
-    Private Const UA_RAI_HBBTV As String = "HbbTV/1.6.1 (+DRM; Eu; rv:34) AppleWebKit/537.36"
-    Private Const UA_RAI_APPLETV As String = "AppleCoreMedia/1.0.0.19B92 (Apple TV; U; CPU OS 15_1 like Mac OS X; en_us)"
-    Private Const UA_RAI_GENERIC As String = "Rai"
     Private Const UA_CHROME As String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    Private Const UA_VLC As String = "VLC/3.0.20 LibVLC/3.0.20"
-    Private Const UA_FIREFOX As String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0"
 
     Private Shared ReadOnly RAI_FORCE_USERAGENT_VARIANTI As String() = {"raiplayappletv", "rainet/4.0.5", "hbbtv"}
     Private _raiIndiceVariante As Integer = 0
@@ -166,26 +141,11 @@ Public Class WGMpv
     Private Shared _raiCooldownCorrenteSecondi As Integer = RAI_COOLDOWN_MINIMO_SECONDI
     Private Shared _raiInProvaSemiAperto As Boolean = False
 
-    Private Const SOGLIA_BUFFER_DOWNGRADE As Double = 5.0
-    Private Const TENTATIVI_DOWNGRADE As Integer = 4
-    Private Const SECONDI_COOLDOWN_DOWNGRADE As Integer = 30
-    Private Const SECONDI_TRA_VALUTAZIONI As Integer = 3
-    Private Const SECONDI_GRAZIA_AVVIO As Integer = 8
-    Private Const SECONDI_BUFFER_MISURA As Double = 60.0
-    Private Const SECONDI_TIMEOUT_MISURA As Double = 45.0
-    Private Const SECONDI_PREROLL_FINALE As Double = 10.0
-    Private Const SECONDI_TIMEOUT_PREROLL As Double = 30.0
-    Private Const CAMPIONI_BANDA_MINIMI As Integer = 4
-    Private Const MARGINE_BANDA As Double = 2.0
-    Private Const SOGLIA_BUFFER_PIENO As Double = 150.0
     Private Const INTERVALLO_PROGRESSO_MS As Integer = 500
     Private Const SECONDI_COOLDOWN_RICONNESSIONE As Integer = 3
     Private Const SECONDI_BACKOFF_BASE As Integer = 2
     Private Const SECONDI_STALLO_MASSIMO As Double = 15
-    Private Const MAX_TENTATIVI_VIDEO_ONDEMAND As Integer = 2
-    Private Const MILLISECONDI_RETRY_VIDEO_ONDEMAND As Integer = 900
 
-    Private Shared ReadOnly BitrateStimatiBps As Double() = {18000000.0, 5000000.0, 2800000.0, 1400000.0, 800000.0}
 
     Private Const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS As UInteger = &H400000UI
     Private Const FILE_ATTRIBUTE_RECALL_ON_OPEN As UInteger = &H40000UI
@@ -196,27 +156,8 @@ Public Class WGMpv
     Private Const CF_EOF As Long = -1L
     Private Const S_OK As Integer = 0
 
-    Public Enum QualitaVideo
-        K4 = 0
-        P1080 = 1
-        P720 = 2
-        P480 = 3
-        P360 = 4
-    End Enum
 
-    Private Const QUALITA_MASSIMA_ADATTIVA As QualitaVideo = QualitaVideo.P1080
-    Private Const QUALITA_MINIMA As QualitaVideo = QualitaVideo.P360
-    Private Const QUALITA_AVVIO As QualitaVideo = QualitaVideo.P480
 
-    Private Shared ReadOnly FormatiAdattivi As String() = {
-        "bestvideo[height<=2160][vcodec^=vp9]+bestaudio/bestvideo[height<=2160][vcodec!^=av01]+bestaudio/best",
-        "bestvideo[height<=1080][vcodec^=vp9]+bestaudio/bestvideo[height<=1080]+bestaudio/best",
-        "bestvideo[height<=720]+bestaudio/best",
-        "bestvideo[height<=480]+bestaudio/best",
-        "bestvideo[height<=360]+bestaudio/best[height<=360]/worst"
-    }
-
-    Private Shared ReadOnly NomiQualita As String() = {"4K", "1080p", "720p", "480p", "360p"}
 
     Private Const LIBMPV As String = "libmpv-2.dll"
     Private Const CFAPI As String = "cldapi.dll"
@@ -496,19 +437,6 @@ Public Class WGMpv
     Public Shared Event StatoLibreria As EventHandler(Of StatoLibreriaEventArgs)
 
     ''' <summary>
-    ''' Vero quando libmpv-2.dll e' presente, dell'architettura giusta e caricata in memoria.
-    ''' </summary>
-    Public Shared ReadOnly Property LibreriaPronta As Boolean
-        Get
-            Try
-                Return _libreriaPronta
-            Catch
-                Return False
-            End Try
-        End Get
-    End Property
-
-    ''' <summary>
     ''' Vero mentre e' in corso il download o la sostituzione di libmpv-2.dll: chi mostra un
     ''' avviso di attesa non deve chiuderlo finche' questa proprieta' resta vera.
     ''' </summary>
@@ -530,47 +458,6 @@ Public Class WGMpv
         Get
             Try
                 Return _riavvioRichiesto
-            Catch
-                Return False
-            End Try
-        End Get
-    End Property
-
-    ''' <summary>
-    ''' Ultimo messaggio descrittivo sullo stato della libreria, adatto alla sintesi vocale.
-    ''' </summary>
-    Public Shared ReadOnly Property DescrizioneStatoLibreria As String
-        Get
-            Try
-                If String.IsNullOrEmpty(_statoLibreria) Then Return String.Empty
-                Return _statoLibreria
-            Catch
-                Return String.Empty
-            End Try
-        End Get
-    End Property
-
-    ''' <summary>
-    ''' Percentuale dell'eventuale download di libmpv-2.dll, da 0 a 100.
-    ''' </summary>
-    Public Shared ReadOnly Property PercentualeDownloadLibreria As Integer
-        Get
-            Try
-                Return _percentualeDownloadLibreria
-            Catch
-                Return 0
-            End Try
-        End Get
-    End Property
-
-    ''' <summary>
-    ''' Vero quando esiste un esemplare di WGMpv con un contesto mpv valido.
-    ''' </summary>
-    Public Shared ReadOnly Property LettoreDisponibile As Boolean
-        Get
-            Try
-                If _istanza Is Nothing Then Return False
-                Return _istanza.MotoreAttivo
             Catch
                 Return False
             End Try
@@ -1110,25 +997,8 @@ Public Class WGMpv
             mpv_set_option_string(_handle, "hr-seek-framedrop", "yes")
             mpv_set_option_string(_handle, "network-timeout", "30")
             mpv_set_option_string(_handle, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5,reconnect_on_network_error=1,reconnect_on_http_error=%7%4xx,5xx")
-            ' yt-dlp ha bisogno di un motore JavaScript per YouTube: quello scaricato accanto al programma (deno.exe)
-            Dim opzioniYtdl As String = "concurrent-fragments=6,fragment-retries=10,retries=10,extractor-args=%46%youtube:player_client=default,-android_sdkless"
-            Try
-                Dim deno As String = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "deno.exe")
-                Dim ytdlp As String = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "yt-dlp.exe")
-                Dim recente As Boolean = True
-                ' --js-runtimes esiste dalla fine del 2025: con un yt-dlp più vecchio l'opzione farebbe fallire ogni riproduzione
-                If System.IO.File.Exists(ytdlp) Then
-                    Dim p As String() = If(FileVersionInfo.GetVersionInfo(ytdlp).FileVersion, "").Split("."c)
-                    Dim a, m, g As Integer
-                    If p.Length >= 3 AndAlso Integer.TryParse(p(0), a) AndAlso Integer.TryParse(p(1), m) AndAlso Integer.TryParse(p(2), g) Then recente = (a * 10000 + m * 100 + g) >= 20251112
-                End If
-                If recente AndAlso System.IO.File.Exists(deno) Then
-                    Dim motore As String = "deno:" & deno
-                    opzioniYtdl &= ",js-runtimes=%" & motore.Length.ToString() & "%" & motore
-                End If
-            Catch
-            End Try
-            mpv_set_option_string(_handle, "ytdl-raw-options", opzioniYtdl)
+            ' yt-dlp serve a mpv per i siti che non danno direttamente il file (YouTube non passa da qui: ha il suo lettore web).
+            mpv_set_option_string(_handle, "ytdl-raw-options", "concurrent-fragments=6,fragment-retries=10,retries=10")
             ' Supporto protocolli streaming TV
             mpv_set_option_string(_handle, "hls-bitrate", "max")
             mpv_set_option_string(_handle, "demuxer-lavf-analyzeduration", "2")
@@ -1144,8 +1014,6 @@ Public Class WGMpv
             OsservaProprietaInterna("volume", MPV_FORMAT_DOUBLE)
             OsservaProprietaInterna("speed", MPV_FORMAT_DOUBLE)
             OsservaProprietaInterna("pause", MPV_FORMAT_FLAG)
-            OsservaProprietaInterna("demuxer-cache-duration", MPV_FORMAT_DOUBLE)
-            OsservaProprietaInterna("cache-speed", MPV_FORMAT_DOUBLE)
 
             ' Solo errori reali: evita di riempire il log di messaggi inutili
             mpv_request_log_messages(_handle, "error")
@@ -1242,7 +1110,6 @@ Public Class WGMpv
                     Dim handleCorrente As IntPtr = _handle
                     If handleCorrente = IntPtr.Zero Then Exit While
 
-                    ControllaFaseAvvio()
                     ControllaStalloLive()
 
                     Dim evPtr As IntPtr = mpv_wait_event(handleCorrente, 0.05)
@@ -1252,13 +1119,6 @@ Public Class WGMpv
 
                     Select Case evt.event_id
                         Case MPV_EVENT_FILE_LOADED
-                            _tentativiVideoOndemand = 0
-                            If _posizioneRipristino >= 0 Then
-                                Dim pos As Double = _posizioneRipristino
-                                _posizioneRipristino = -1
-                                _cambioQualitaInCorso = False
-                                EseguiComando("seek", pos.ToString(CultureInfo.InvariantCulture), "absolute+keyframes")
-                            End If
                             If _modalitaLive Then
                                 _tentativiRiconnessione = 0
                                 _riconnessioneInCorso = False
@@ -1284,13 +1144,9 @@ Public Class WGMpv
                                 If endFileData.reason = 4 Then
                                     Dim errPtr As IntPtr = mpv_error_string(endFileData.error)
                                     Dim errStr As String = If(errPtr <> IntPtr.Zero, Utf8PtrToString(errPtr), "Errore sconosciuto")
-                                    _cambioQualitaInCorso = False
                                     If _modalitaLive AndAlso Not String.IsNullOrEmpty(_urlStreamTv) Then
                                         ProgrammaRiconnessioneStream("errore: " & errStr)
-                                    ElseIf Not _radioCorrente AndAlso Not String.IsNullOrEmpty(_urlYoutubeCorrente) AndAlso _tentativiVideoOndemand < MAX_TENTATIVI_VIDEO_ONDEMAND Then
-                                        ProgrammaRetryVideoOndemand(errStr)
                                     Else
-                                        _tentativiVideoOndemand = 0
                                         If _radioCorrente Then
                                             RaiseEvent ErroreRadio(Me, New ErroreRadioEventArgs(_urlRadioCorrente, errStr))
                                         End If
@@ -1384,11 +1240,6 @@ Public Class WGMpv
                     _velocita = If(valore IsNot Nothing, CDbl(valore), 1.0)
                 Case "pause"
                     _inPausa = If(valore IsNot Nothing, CBool(valore), False)
-                Case "demuxer-cache-duration"
-                    _durataBufferCorrente = If(valore IsNot Nothing, CDbl(valore), 0)
-                    ValutaAdattamentoQualita()
-                Case "cache-speed"
-                    AggiornaStimaBanda(If(valore IsNot Nothing, CDbl(valore), 0))
             End Select
 
             RaiseEvent CambioProprieta(Me, New PropertyChangedEventArgs(nome, valore))
@@ -1397,101 +1248,11 @@ Public Class WGMpv
         End Try
     End Sub
 
-    Private Sub AggiornaStimaBanda(velocitaBytesSec As Double)
-        Try
-            If String.IsNullOrEmpty(_urlYoutubeCorrente) Then Return
-            If _cambioQualitaInCorso Then Return
-            If velocitaBytesSec <= 0 Then Return
-            If _durataBufferCorrente >= SOGLIA_BUFFER_PIENO Then Return
-
-            Dim velocitaBps As Double = velocitaBytesSec * 8.0
-            If _campioniBanda = 0 Then
-                _bandaStimata = velocitaBps
-            Else
-                _bandaStimata = _bandaStimata * 0.7 + velocitaBps * 0.3
-            End If
-            _campioniBanda += 1
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in AggiornaStimaBanda: " & ex.Message)
-        End Try
-    End Sub
-
-    Private Function QualitaMassimaSostenibile() As QualitaVideo
-        Try
-            If _campioniBanda < CAMPIONI_BANDA_MINIMI OrElse _bandaStimata <= 0 Then
-                Return _qualitaCorrente
-            End If
-
-            For q As Integer = CInt(QUALITA_MASSIMA_ADATTIVA) To CInt(QUALITA_MINIMA)
-                If _bandaStimata >= BitrateStimatiBps(q) * MARGINE_BANDA Then
-                    Return CType(q, QualitaVideo)
-                End If
-            Next
-            Return QUALITA_MINIMA
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in QualitaMassimaSostenibile: " & ex.Message)
-            Return _qualitaCorrente
-        End Try
-    End Function
-
-    Private Shared Function IndiceQualita(qualita As QualitaVideo) As Integer
-        Try
-            Dim indice As Integer = CInt(qualita)
-            If indice < 0 Then indice = 0
-            If indice > NomiQualita.Length - 1 Then indice = NomiQualita.Length - 1
-            Return indice
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in IndiceQualita: " & ex.Message)
-            Return 0
-        End Try
-    End Function
-
-    Private Function VideoInteramenteBufferizzato() As Boolean
-        Try
-            If _durata <= 0 Then Return False
-            Return _durataBufferCorrente >= (_durata - _posizioneTemporale - 1.0)
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in VideoInteramenteBufferizzato: " & ex.Message)
-            Return False
-        End Try
-    End Function
-
-    Private Sub ControllaFaseAvvio()
-        Try
-            If Not _faseAvvioInCorso Then Return
-            If String.IsNullOrEmpty(_urlYoutubeCorrente) Then
-                _faseAvvioInCorso = False
-                _faseAttesaPreroll = False
-                Return
-            End If
-
-            Dim trascorsi As Double = (DateTime.Now - _orarioInizioFaseAvvio).TotalSeconds
-
-            If _faseAttesaPreroll Then
-                If _durataBufferCorrente >= SECONDI_PREROLL_FINALE OrElse VideoInteramenteBufferizzato() OrElse trascorsi >= SECONDI_TIMEOUT_PREROLL Then
-                    AvviaRiproduzioneDefinitiva()
-                End If
-                Return
-            End If
-
-            Dim bufferPieno As Boolean = _durataBufferCorrente >= SECONDI_BUFFER_MISURA
-            Dim videoCompleto As Boolean = VideoInteramenteBufferizzato()
-            Dim scaduto As Boolean = trascorsi >= SECONDI_TIMEOUT_MISURA
-
-            If bufferPieno OrElse videoCompleto OrElse scaduto Then
-                DecidiQualitaDefinitiva(trascorsi)
-            End If
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in ControllaFaseAvvio: " & ex.Message)
-        End Try
-    End Sub
-
     Private Sub ControllaStalloLive()
         Try
             If Not _modalitaLive Then Return
             If _inPausa Then Return
             If String.IsNullOrEmpty(_urlStreamTv) Then Return
-            If _faseAvvioInCorso Then Return
             If _riconnessioneInCorso Then Return
             If _orarioUltimoAvanzamento = DateTime.MinValue Then Return
 
@@ -1502,102 +1263,6 @@ Public Class WGMpv
             End If
         Catch ex As Exception
             log.ScriviLog("Eccezione in ControllaStalloLive: " & ex.Message)
-        End Try
-    End Sub
-
-    Private Sub DecidiQualitaDefinitiva(secondiMisura As Double)
-        Try
-            Dim target As QualitaVideo = _qualitaCorrente
-            If _qualitaAdattivaAbilitata Then
-                target = QualitaMassimaSostenibile()
-            End If
-
-            RaiseEvent AnalisiConnessioneCompletata(Me, New AnalisiConnessioneEventArgs(_bandaStimata / 1000000.0, secondiMisura, NomiQualita(IndiceQualita(target))))
-
-            If CInt(target) <> CInt(_qualitaCorrente) Then
-                Dim vecchia As QualitaVideo = _qualitaCorrente
-                _qualitaCorrente = target
-                _faseAttesaPreroll = True
-                _orarioInizioFaseAvvio = DateTime.Now
-                ImpostaProprietaStringa("ytdl-format", FormatiAdattivi(IndiceQualita(target)))
-                EseguiComando("loadfile", _urlYoutubeCorrente)
-                RaiseEvent CambioQualita(Me, New CambioQualitaEventArgs(NomiQualita(IndiceQualita(vecchia)), NomiQualita(IndiceQualita(target)), _durataBufferCorrente))
-            Else
-                AvviaRiproduzioneDefinitiva()
-            End If
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in DecidiQualitaDefinitiva: " & ex.Message)
-            AvviaRiproduzioneDefinitiva()
-        End Try
-    End Sub
-
-    Private Sub AvviaRiproduzioneDefinitiva()
-        Try
-            _faseAvvioInCorso = False
-            _faseAttesaPreroll = False
-            _orarioAvvioRiproduzione = DateTime.Now
-            ImpostaProprietaStringa("pause", "no")
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in AvviaRiproduzioneDefinitiva: " & ex.Message)
-        End Try
-    End Sub
-
-    Private Sub ValutaAdattamentoQualita()
-        Try
-            If _modalitaLive Then Return
-            If _faseAvvioInCorso Then Return
-            If Not _qualitaAdattivaAbilitata Then Return
-            If _cambioQualitaInCorso Then Return
-            If String.IsNullOrEmpty(_urlYoutubeCorrente) Then Return
-
-            If (DateTime.Now - _orarioAvvioRiproduzione).TotalSeconds < SECONDI_GRAZIA_AVVIO Then Return
-            If (DateTime.Now - _ultimaValutazione).TotalSeconds < SECONDI_TRA_VALUTAZIONI Then Return
-            _ultimaValutazione = DateTime.Now
-
-            If _durataBufferCorrente < SOGLIA_BUFFER_DOWNGRADE AndAlso Not _inPausa AndAlso Not VideoInteramenteBufferizzato() Then
-                Dim secondiDaUltimoCambio As Double = (DateTime.Now - _ultimoCambioQualita).TotalSeconds
-                If secondiDaUltimoCambio < SECONDI_COOLDOWN_DOWNGRADE Then Return
-
-                _contatoreSottoSoglia += 1
-                If _contatoreSottoSoglia >= TENTATIVI_DOWNGRADE Then
-                    _contatoreSottoSoglia = 0
-                    AbbassaQualita()
-                End If
-            Else
-                _contatoreSottoSoglia = 0
-            End If
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in ValutaAdattamentoQualita: " & ex.Message)
-        End Try
-    End Sub
-
-    Private Sub AbbassaQualita()
-        Try
-            If _qualitaCorrente >= QUALITA_MINIMA Then Return
-            Dim vecchia As QualitaVideo = _qualitaCorrente
-            _qualitaCorrente = CType(CInt(_qualitaCorrente) + 1, QualitaVideo)
-            CambiaQualitaMantenendoPosizione(vecchia, _qualitaCorrente)
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in AbbassaQualita: " & ex.Message)
-        End Try
-    End Sub
-
-    Private Sub CambiaQualitaMantenendoPosizione(vecchia As QualitaVideo, nuova As QualitaVideo)
-        Try
-            _cambioQualitaInCorso = True
-            _ultimoCambioQualita = DateTime.Now
-            _orarioAvvioRiproduzione = DateTime.Now
-            _posizioneRipristino = _posizioneTemporale
-            _contatoreSottoSoglia = 0
-            _bandaStimata = 0
-            _campioniBanda = 0
-            ImpostaProprietaStringa("ytdl-format", FormatiAdattivi(IndiceQualita(nuova)))
-            EseguiComando("loadfile", _urlYoutubeCorrente)
-            RaiseEvent CambioQualita(Me, New CambioQualitaEventArgs(NomiQualita(IndiceQualita(vecchia)), NomiQualita(IndiceQualita(nuova)), _durataBufferCorrente))
-        Catch ex As Exception
-            _cambioQualitaInCorso = False
-            _posizioneRipristino = -1
-            log.ScriviLog("Eccezione in CambiaQualitaMantenendoPosizione: " & ex.Message)
         End Try
     End Sub
 
@@ -1864,13 +1529,6 @@ Public Class WGMpv
         Try
             If String.IsNullOrWhiteSpace(percorso) Then Return
             ResetModalitaLive()
-            _urlYoutubeCorrente = String.Empty
-            _qualitaCorrente = QUALITA_AVVIO
-            _contatoreSottoSoglia = 0
-            _bandaStimata = 0
-            _campioniBanda = 0
-            _faseAvvioInCorso = False
-            _faseAttesaPreroll = False
             ApplicaOpzioniVod()
             ImpostaProprietaStringa("pause", "no")
 
@@ -1900,33 +1558,6 @@ Public Class WGMpv
         End Try
     End Sub
 
-    Public Sub RiproduciVideoYoutube(url As String)
-        Try
-            If String.IsNullOrWhiteSpace(url) Then Return
-            If Not url.Trim().StartsWith("http", StringComparison.OrdinalIgnoreCase) Then Return
-            ResetModalitaLive()
-            _urlYoutubeCorrente = url.Trim()
-            _tentativiVideoOndemand = 0
-            _qualitaCorrente = QUALITA_AVVIO
-            _contatoreSottoSoglia = 0
-            _ultimoCambioQualita = DateTime.MinValue
-            _cambioQualitaInCorso = False
-            _posizioneRipristino = -1
-            _bandaStimata = 0
-            _campioniBanda = 0
-            _orarioAvvioRiproduzione = DateTime.Now
-            _faseAvvioInCorso = True
-            _faseAttesaPreroll = False
-            _orarioInizioFaseAvvio = DateTime.Now
-            ApplicaOpzioniVod()
-            ImpostaProprietaStringa("pause", "yes")
-            ImpostaProprietaStringa("ytdl-format", FormatiAdattivi(IndiceQualita(_qualitaCorrente)))
-            EseguiComando("loadfile", _urlYoutubeCorrente)
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in RiproduciVideoYoutube: " & ex.Message)
-        End Try
-    End Sub
-
     ''' <summary>
     ''' Riproduce uno stream TV / IPTV (HLS, MPEG-TS, HTTP, RTMP, RTSP, DASH, ISM, ecc.)
     ''' con opzioni ottimizzate per stabilità. Rileva automaticamente RAI e Mediaset.
@@ -1940,11 +1571,6 @@ Public Class WGMpv
             _tentativiRiconnessione = 0
 
             _modalitaLive = True
-            _urlYoutubeCorrente = String.Empty
-            _faseAvvioInCorso = False
-            _faseAttesaPreroll = False
-            _cambioQualitaInCorso = False
-            _posizioneRipristino = -1
             _bassaLatenza = bassaLatenza
             _ultimaPosizioneOsservata = -1
             _orarioUltimoAvanzamento = DateTime.Now
@@ -1993,7 +1619,6 @@ Public Class WGMpv
             ImpostaProprietaStringa("pause", "no")
             ' "replace" interrompe il media corrente in modo sincrono rispetto a uno "stop" separato
             EseguiComando("loadfile", _urlStreamTv, "replace")
-            _orarioAvvioRiproduzione = DateTime.Now
         Catch ex As Exception
             log.ScriviLog("Eccezione in RiproduciStreamTv: " & ex.Message)
         End Try
@@ -2136,8 +1761,6 @@ Public Class WGMpv
         Try
             If String.IsNullOrWhiteSpace(urlPlaylist) Then Return
             _modalitaLive = True
-            _urlYoutubeCorrente = String.Empty
-            _faseAvvioInCorso = False
             _urlStreamTv = urlPlaylist.Trim()
             _ultimaPosizioneOsservata = -1
             _orarioUltimoAvanzamento = DateTime.Now
@@ -2549,48 +2172,8 @@ Public Class WGMpv
         End Try
     End Sub
 
-    Private Sub ProgrammaRetryVideoOndemand(motivo As String)
-        Try
-            If _inArresto Then Return
-            Dim urlDaRicaricare As String = _urlYoutubeCorrente
-            If String.IsNullOrEmpty(urlDaRicaricare) Then Return
-
-            _tentativiVideoOndemand += 1
-            Dim tentativoCorrente As Integer = _tentativiVideoOndemand
-
-            If _threadRetryVideoOndemand IsNot Nothing AndAlso _threadRetryVideoOndemand.IsAlive Then
-                Try
-                    _threadRetryVideoOndemand.Abort()
-                Catch
-                End Try
-            End If
-
-            Dim qualitaDaUsare As QualitaVideo = _qualitaCorrente
-            _threadRetryVideoOndemand = New Thread(Sub()
-                                                        Try
-                                                            Thread.Sleep(MILLISECONDI_RETRY_VIDEO_ONDEMAND * tentativoCorrente)
-                                                            If _inArresto Then Return
-                                                            If urlDaRicaricare <> _urlYoutubeCorrente Then Return
-                                                            ImpostaProprietaStringa("ytdl-format", FormatiAdattivi(IndiceQualita(qualitaDaUsare)))
-                                                            ImpostaProprietaStringa("pause", "no")
-                                                            EseguiComando("loadfile", urlDaRicaricare, "replace")
-                                                        Catch exThread As Exception
-                                                            log.ScriviLog("Eccezione thread retry video on-demand: " & exThread.Message)
-                                                        End Try
-                                                    End Sub)
-            _threadRetryVideoOndemand.IsBackground = True
-            _threadRetryVideoOndemand.Start()
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in ProgrammaRetryVideoOndemand: " & ex.Message)
-        End Try
-    End Sub
-
     Public Sub Riproduci()
         Try
-            If _faseAvvioInCorso Then
-                AvviaRiproduzioneDefinitiva()
-                Return
-            End If
             ImpostaProprietaStringa("pause", "no")
         Catch ex As Exception
             log.ScriviLog("Eccezione in Riproduci: " & ex.Message)
@@ -2607,14 +2190,8 @@ Public Class WGMpv
 
     Public Sub FermaRiproduzione()
         Try
-            _urlYoutubeCorrente = String.Empty
-            _cambioQualitaInCorso = False
-            _posizioneRipristino = -1
-            _faseAvvioInCorso = False
-            _faseAttesaPreroll = False
             _riconnessioneInCorso = False
             _tentativiRiconnessione = 0
-            _tentativiVideoOndemand = 0
             ResetModalitaLive()
             EseguiComando("stop")
         Catch ex As Exception
@@ -2628,14 +2205,8 @@ Public Class WGMpv
     ''' </summary>
     Public Sub PreparaNuovoCaricamento()
         Try
-            _urlYoutubeCorrente = String.Empty
-            _cambioQualitaInCorso = False
-            _posizioneRipristino = -1
-            _faseAvvioInCorso = False
-            _faseAttesaPreroll = False
             _riconnessioneInCorso = False
             _tentativiRiconnessione = 0
-            _tentativiVideoOndemand = 0
         Catch ex As Exception
             log.ScriviLog("Eccezione in PreparaNuovoCaricamento: " & ex.Message)
         End Try
@@ -2757,24 +2328,6 @@ Public Class WGMpv
         End Try
     End Function
 
-    Public Sub ImpostaQualitaManuale(qualita As QualitaVideo)
-        Try
-            If String.IsNullOrEmpty(_urlYoutubeCorrente) Then Return
-            qualita = CType(IndiceQualita(qualita), QualitaVideo)
-            Dim vecchia As QualitaVideo = _qualitaCorrente
-            _qualitaCorrente = qualita
-            _qualitaAdattivaAbilitata = False
-            If _faseAvvioInCorso Then
-                _faseAvvioInCorso = False
-                _faseAttesaPreroll = False
-                ImpostaProprietaStringa("pause", "no")
-            End If
-            CambiaQualitaMantenendoPosizione(vecchia, qualita)
-        Catch ex As Exception
-            log.ScriviLog("Eccezione in ImpostaQualitaManuale: " & ex.Message)
-        End Try
-    End Sub
-
     ' Fattore da 0 a 1 applicato al volume mentre la sintesi vocale parla (1 = nessuna attenuazione).
     Private _attenuazione As Double = 1.0
 
@@ -2851,12 +2404,6 @@ Public Class WGMpv
         End Get
     End Property
 
-    Public ReadOnly Property DurataBuffer As TimeSpan
-        Get
-            Return SecondiInTempo(_durataBufferCorrente)
-        End Get
-    End Property
-
     Private Shared Function SecondiInTempo(secondi As Double) As TimeSpan
         Try
             ' TimeSpan.FromSeconds solleva eccezione con valori non validi o fuori scala.
@@ -2869,74 +2416,9 @@ Public Class WGMpv
         End Try
     End Function
 
-    Public ReadOnly Property QualitaCorrente As QualitaVideo
-        Get
-            Return _qualitaCorrente
-        End Get
-    End Property
-
-    Public ReadOnly Property BandaStimataMbps As Double
-        Get
-            Try
-                Return _bandaStimata / 1000000.0
-            Catch ex As Exception
-                log.ScriviLog("Eccezione in BandaStimataMbps: " & ex.Message)
-                Return 0
-            End Try
-        End Get
-    End Property
-
-    Public ReadOnly Property FaseAvvioInCorso As Boolean
-        Get
-            Return _faseAvvioInCorso
-        End Get
-    End Property
-
-    Public ReadOnly Property NomeQualitaCorrente As String
-        Get
-            Try
-                Return NomiQualita(IndiceQualita(_qualitaCorrente))
-            Catch ex As Exception
-                log.ScriviLog("Eccezione in NomeQualitaCorrente: " & ex.Message)
-                Return String.Empty
-            End Try
-        End Get
-    End Property
-
-    Public Property QualitaAdattivaAbilitata As Boolean
-        Get
-            Return _qualitaAdattivaAbilitata
-        End Get
-        Set(value As Boolean)
-            Try
-                _qualitaAdattivaAbilitata = value
-            Catch ex As Exception
-                log.ScriviLog("Eccezione in QualitaAdattivaAbilitata Set: " & ex.Message)
-            End Try
-        End Set
-    End Property
-
     Public ReadOnly Property DownloadOneDriveInCorso As Boolean
         Get
             Return _downloadOneDriveInCorso
-        End Get
-    End Property
-
-    Public ReadOnly Property ModalitaLive As Boolean
-        Get
-            Return _modalitaLive
-        End Get
-    End Property
-
-    Public ReadOnly Property UrlStreamTv As String
-        Get
-            Return _urlStreamTv
-        End Get
-    End Property
-
-    Public ReadOnly Property TentativiRiconnessione As Integer
-        Get
-            Return _tentativiRiconnessione
         End Get
     End Property
 
@@ -2978,13 +2460,6 @@ Public Class WGMpv
                 Catch
                 End Try
                 _threadRiconnessione.Join(1500)
-            End If
-            If _threadRetryVideoOndemand IsNot Nothing AndAlso _threadRetryVideoOndemand.IsAlive Then
-                Try
-                    _threadRetryVideoOndemand.Abort()
-                Catch
-                End Try
-                _threadRetryVideoOndemand.Join(1500)
             End If
             If _threadDownloadOneDrive IsNot Nothing AndAlso _threadDownloadOneDrive.IsAlive Then
                 _threadDownloadOneDrive.Join(3000)
@@ -3037,30 +2512,6 @@ Public Class PropertyChangedEventArgs
     Public Sub New(n As String, v As Object)
         Nome = n
         Valore = v
-    End Sub
-End Class
-
-Public Class CambioQualitaEventArgs
-    Inherits EventArgs
-    Public ReadOnly Property QualitaVecchia As String
-    Public ReadOnly Property QualitaNuova As String
-    Public ReadOnly Property DurataBufferSecondi As Double
-    Public Sub New(vecchia As String, nuova As String, buffer As Double)
-        QualitaVecchia = vecchia
-        QualitaNuova = nuova
-        DurataBufferSecondi = buffer
-    End Sub
-End Class
-
-Public Class AnalisiConnessioneEventArgs
-    Inherits EventArgs
-    Public ReadOnly Property BandaMbps As Double
-    Public ReadOnly Property SecondiImpiegati As Double
-    Public ReadOnly Property QualitaScelta As String
-    Public Sub New(banda As Double, secondi As Double, qualita As String)
-        BandaMbps = banda
-        SecondiImpiegati = secondi
-        QualitaScelta = qualita
     End Sub
 End Class
 

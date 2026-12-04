@@ -112,9 +112,9 @@ Friend NotInheritable Class RevochePlugin
     Private Sub New()
     End Sub
 
-    Private Shared Function PercorsoLista() As String
+    Private Shared Function PercorsoLista(Optional creaCartella As Boolean = False) As String
         Dim cartella As String = Path.Combine(WGPercorsiApplicazione.CartellaConfig(), "plugin")
-        If Not Directory.Exists(cartella) Then Directory.CreateDirectory(cartella)
+        If creaCartella AndAlso Not Directory.Exists(cartella) Then Directory.CreateDirectory(cartella)
         Return Path.Combine(cartella, "revoche.json")
     End Function
 
@@ -210,7 +210,7 @@ Friend NotInheritable Class RevochePlugin
                 attuale = _numero
             End SyncLock
             If nuovoNumero <= attuale Then Return False
-            Dim percorso As String = PercorsoLista()
+            Dim percorso As String = PercorsoLista(True)
             File.WriteAllBytes(percorso, dati)
             File.WriteAllText(percorso & ".firma", firma, New UTF8Encoding(False))
             Applica(dati)
@@ -261,6 +261,11 @@ Friend NotInheritable Class AvvioSicuroPlugin
             Dim eraInCorso As Boolean = Leggi(ChiaveInCorso) = "1"
             Dim falliti As Integer = 0
             Integer.TryParse(Leggi(ChiaveFalliti), falliti)
+            ' WinGabriel chiuso dall'aggiornamento (l'aggiornatore lo ferma con la forza se non esce subito): non è un avvio fallito
+            If eraInCorso AndAlso AggiornamentoRecente() Then
+                eraInCorso = False
+                falliti = 0
+            End If
             If eraInCorso Then
                 falliti += 1
                 If falliti >= 2 Then
@@ -278,6 +283,17 @@ Friend NotInheritable Class AvvioSicuroPlugin
             log.ScriviLog("AvvioSicuroPlugin.Inizia: " & ex.Message)
         End Try
     End Sub
+
+    ''' <summary>Vero se l'aggiornatore ha scritto nel suo registro negli ultimi dieci minuti: la chiusura di prima era per l'aggiornamento.</summary>
+    Private Shared Function AggiornamentoRecente() As Boolean
+        Try
+            Dim registro As String = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "wg_updater_log.txt")
+            Return System.IO.File.Exists(registro) AndAlso (DateTime.Now - System.IO.File.GetLastWriteTime(registro)).TotalMinutes < 10
+        Catch ex As Exception
+            log.ScriviLog("AvvioSicuroPlugin.AggiornamentoRecente: " & ex.Message)
+            Return False
+        End Try
+    End Function
 
     Friend Shared Sub Caricando(id As String)
         Try

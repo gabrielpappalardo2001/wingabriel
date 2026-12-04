@@ -371,6 +371,8 @@ Public Class WGCursorVirtuale
     Private posizioneCarattere As Integer = -1
     Private letturaContinuaAttiva As Boolean = False
     Private threadLetturaContinua As Thread = Nothing
+    ' Cresce a ogni avvio e a ogni stop: un vecchio giro di lettura che si sveglia in ritardo capisce che non è più il suo.
+    Private _generazioneLettura As Integer = 0
     Private aggiornaInCorso As Task(Of Boolean) = Nothing
     Private ultimoAggiornamento As DateTime = DateTime.MinValue
     Private _bufferSporco As Boolean = False
@@ -457,12 +459,6 @@ Public Class WGCursorVirtuale
     Public ReadOnly Property Righe As List(Of RigaVirtuale)
         Get
             Return righeVirtuali
-        End Get
-    End Property
-
-    Public ReadOnly Property IstanteUltimoAggiornamento As DateTime
-        Get
-            Return ultimoAggiornamento
         End Get
     End Property
 
@@ -626,6 +622,11 @@ Public Class WGCursorVirtuale
                 UsaAlbero = False
             End If
 
+            If Not nuovaPagina AndAlso nuove.Count = 0 AndAlso righeVirtuali.Count > 0 Then
+                ' la pagina sta cambiando e per un attimo non mostra niente: si tengono le righe che c'erano e si riprova più tardi
+                BufferSporco = True
+                Return False
+            End If
             ApplicaDescrizioniMemorizzate(nuove)
             ApplicaFormule(nuove)
             If TraduzioneAttiva Then ApplicaTraduzioni(nuove)
@@ -1108,13 +1109,54 @@ Public Class WGCursorVirtuale
         End Get
     End Property
 
+    ''' <summary>Chi ospita il cursore dice se la pagina è ancora in costruzione (nuova pagina che si carica): in quel momento le righe non si ricostruiscono a metà.</summary>
+    Public Property PaginaInCostruzione As Func(Of Boolean)
+
+    Private Function InCostruzione() As Boolean
+        Try
+            Dim funzione As Func(Of Boolean) = PaginaInCostruzione
+            Return funzione IsNot Nothing AndAlso funzione.Invoke()
+        Catch
+            Return False
+        End Try
+    End Function
+
+    ' Senza righe: se la pagina si sta ancora caricando si aspetta che arrivi il contenuto (fino a otto secondi) e si dice "Pagina in caricamento";
+    ' "Pagina vuota" solo se, a pagina ferma, anche qualche nuovo tentativo non trova niente. Vero se ci sono righe.
+    Private Async Function ContenutoPresenteAsync() As Task(Of Boolean)
+        Try
+            For tentativo As Integer = 0 To 31
+                If righeVirtuali.Count > 0 Then Return True
+                If InCostruzione() Then
+                    If tentativo >= 31 Then Exit For
+                ElseIf tentativo >= 3 Then
+                    Exit For
+                Else
+                    Await AggiornaAsync(False)
+                    If righeVirtuali.Count > 0 Then Return True
+                End If
+                Await Task.Delay(250)
+            Next
+            ' ultimo tentativo a prescindere dallo stato: se la pagina non ha mai segnalato di essere pronta, le righe si costruiscono comunque
+            Await AggiornaAsync(False)
+            If righeVirtuali.Count > 0 Then Return True
+            lettura.LeggiTesto(If(InCostruzione(), "Pagina in caricamento", "Pagina vuota"))
+        Catch ex As Exception
+            log.ScriviLog("WGCursorVirtuale.ContenutoPresenteAsync: " & ex.Message)
+        End Try
+        Return False
+    End Function
+
     Public Async Function AssicuraBufferAsync() As Task
         Try
             ProseguiTraduzione()
             Dim rapida As Boolean = NavigazioneRapida
             _istanteUltimoSpostamento = DateTime.Now
             If righeVirtuali.Count = 0 Then
-                Await AggiornaAsync(False)
+                ' con la pagina in costruzione il contenuto arriva da solo: non si parte da uno stato a metà
+                If Not InCostruzione() Then Await AggiornaAsync(False)
+            ElseIf InCostruzione() Then
+                Return
             ElseIf rapida AndAlso (DateTime.Now - _istanteUltimaAzione).TotalMilliseconds >= 3000 Then
                 Return
             ElseIf BufferSporco AndAlso (DateTime.Now - ultimoAggiornamento).TotalMilliseconds > 1200 Then
@@ -1194,10 +1236,7 @@ Public Class WGCursorVirtuale
     Public Async Function LeggiSuccessivaAsync() As Task
         Try
             Await AssicuraBufferAsync()
-            If righeVirtuali.Count = 0 Then
-                lettura.LeggiTesto("Pagina vuota")
-                Return
-            End If
+            If righeVirtuali.Count = 0 AndAlso Not Await ContenutoPresenteAsync() Then Return
             If TornaDalBordo(-1) Then Return
             If _suContestoIngresso AndAlso indiceRigaVirtuale >= 0 AndAlso indiceRigaVirtuale < righeVirtuali.Count Then
                 _suContestoIngresso = False
@@ -1218,10 +1257,7 @@ Public Class WGCursorVirtuale
     Public Async Function LeggiPrecedenteAsync() As Task
         Try
             Await AssicuraBufferAsync()
-            If righeVirtuali.Count = 0 Then
-                lettura.LeggiTesto("Pagina vuota")
-                Return
-            End If
+            If righeVirtuali.Count = 0 AndAlso Not Await ContenutoPresenteAsync() Then Return
             If TornaDalBordo(1) Then Return
             If Not _suContestoIngresso AndAlso RegioniAParte AndAlso indiceRigaVirtuale >= 0 AndAlso indiceRigaVirtuale < righeVirtuali.Count AndAlso righeVirtuali(indiceRigaVirtuale).HaContestoIngresso Then
                 SpostaSuContesto(indiceRigaVirtuale)
@@ -2058,7 +2094,7 @@ Public Class WGCursorVirtuale
     Public Sub SelezionaTutto()
         Try
             If righeVirtuali.Count = 0 Then
-                lettura.LeggiTesto("Pagina vuota")
+                lettura.LeggiTesto(If(InCostruzione(), "Pagina in caricamento", "Pagina vuota"))
                 Return
             End If
             _selAncoraRiga = 0
@@ -2168,7 +2204,8 @@ Public Class WGCursorVirtuale
             If righeVirtuali.Count = 0 Then Return
             If indiceRigaVirtuale < 0 Then indiceRigaVirtuale = 0
             letturaContinuaAttiva = True
-            threadLetturaContinua = New Thread(AddressOf EseguiLetturaContinua)
+            Dim generazione As Integer = Interlocked.Increment(_generazioneLettura)
+            threadLetturaContinua = New Thread(Sub() EseguiLetturaContinua(generazione))
             threadLetturaContinua.IsBackground = True
             threadLetturaContinua.Start()
         Catch ex As Exception
@@ -2176,21 +2213,25 @@ Public Class WGCursorVirtuale
         End Try
     End Sub
 
-    Private Sub EseguiLetturaContinua()
+    Private Function LetturaAttuale(generazione As Integer) As Boolean
+        Return letturaContinuaAttiva AndAlso generazione = _generazioneLettura
+    End Function
+
+    Private Sub EseguiLetturaContinua(generazione As Integer)
         Try
             Dim primo As Boolean = True
-            While letturaContinuaAttiva
+            While LetturaAttuale(generazione)
                 If formPadre Is Nothing OrElse formPadre.IsDisposed OrElse Not formPadre.IsHandleCreated Then Return
                 Dim testo As String = ""
-                formPadre.Invoke(New System.Windows.Forms.MethodInvoker(Sub() testo = PreparaRigaLetturaContinua(primo)))
+                formPadre.Invoke(New System.Windows.Forms.MethodInvoker(Sub() testo = If(generazione = _generazioneLettura, PreparaRigaLetturaContinua(primo), "")))
                 primo = False
-                If Not letturaContinuaAttiva OrElse String.IsNullOrEmpty(testo) Then Exit While
+                If Not LetturaAttuale(generazione) OrElse String.IsNullOrEmpty(testo) Then Exit While
                 lettura.LeggiTesto(testo)
                 Dim limite As Integer = Math.Max(1500, testo.Length * 90 + 1000)
                 Dim trascorsi As Integer = 0
                 Thread.Sleep(250)
                 trascorsi = 250
-                While letturaContinuaAttiva AndAlso trascorsi < limite AndAlso lettura.StaParlando
+                While LetturaAttuale(generazione) AndAlso trascorsi < limite AndAlso lettura.StaParlando
                     Thread.Sleep(50)
                     trascorsi += 50
                 End While
@@ -2198,7 +2239,7 @@ Public Class WGCursorVirtuale
         Catch ex As Exception
             log.ScriviLog("WGCursorVirtuale.EseguiLetturaContinua: " & ex.ToString())
         Finally
-            letturaContinuaAttiva = False
+            If generazione = _generazioneLettura Then letturaContinuaAttiva = False
         End Try
     End Sub
 
@@ -2228,8 +2269,11 @@ Public Class WGCursorVirtuale
         Try
             Dim eraAttiva As Boolean = letturaContinuaAttiva
             letturaContinuaAttiva = False
+            Interlocked.Increment(_generazioneLettura)
             If eraAttiva Then lettura.FermaVoce()
-            If threadLetturaContinua IsNot Nothing AndAlso threadLetturaContinua.IsAlive AndAlso Thread.CurrentThread IsNot threadLetturaContinua Then
+            ' Dal thread dell'interfaccia non si aspetta: il giro di lettura potrebbe essere fermo proprio su Invoke, che aspetta l'interfaccia.
+            Dim suInterfaccia As Boolean = formPadre IsNot Nothing AndAlso formPadre.IsHandleCreated AndAlso Not formPadre.InvokeRequired
+            If Not suInterfaccia AndAlso threadLetturaContinua IsNot Nothing AndAlso threadLetturaContinua.IsAlive AndAlso Thread.CurrentThread IsNot threadLetturaContinua Then
                 threadLetturaContinua.Join(300)
             End If
             threadLetturaContinua = Nothing

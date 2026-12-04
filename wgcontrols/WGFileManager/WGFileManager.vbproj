@@ -109,6 +109,12 @@
     <Compile Include="EditorSystem.vb" />
     <Compile Include="FileUtils.vb" />
     <Compile Include="MenuFile.vb" />
+    <Compile Include="MenuNextcloud.vb" />
+    <Compile Include="MenuNextcloud.Extra.vb" />
+    <Compile Include="OneDriveLocale.vb" />
+    <Compile Include="MenuCondivisioneOneDrive.vb" />
+    <Compile Include="MenuCondivisione.vb" />
+    <Compile Include="MenuFilen.vb" />
     <Compile Include="MenuFile.Ricerca.vb">
       <DependentUpon>MenuFile.vb</DependentUpon>
     </Compile>
@@ -158,6 +164,10 @@
     <Service Include="{94E38DFF-614B-4cbd-B67C-F211BB35CE8B}" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\WGOcr\WGOcr.vbproj">
+      <Project>{4719F433-39A0-4225-881A-6AB05970F54E}</Project>
+      <Name>WGOcr</Name>
+    </ProjectReference>
     <ProjectReference Include="..\WGDati\WGDati.vbproj">
       <Project>{e0e47b58-b0c7-4ef0-99ac-05b5bcabcd06}
 </Project>

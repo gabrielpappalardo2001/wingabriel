@@ -25,12 +25,6 @@ Public Class WGPaginaWeb
         _controllo = controllo
     End Sub
 
-    Public ReadOnly Property ControlloInterfaccia As Control
-        Get
-            Return _controllo
-        End Get
-    End Property
-
     Public ReadOnly Property Controller As CoreWebView2Controller
         Get
             If _chiusa Then Return Nothing

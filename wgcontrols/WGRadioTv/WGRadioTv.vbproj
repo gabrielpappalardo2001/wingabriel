@@ -97,6 +97,7 @@
     <Import Include="System.Threading.Tasks" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="IngressoComponente.vb" />
     <Compile Include="GuidaPalinsesti.vb" />
     <Compile Include="MenuPalinsesto.vb" />
     <Compile Include="MenuRadio.vb" />

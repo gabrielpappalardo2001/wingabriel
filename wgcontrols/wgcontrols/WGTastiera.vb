@@ -22,6 +22,14 @@ Public NotInheritable Class WGTastiera
     End Function
 
     <DllImport("user32.dll")>
+    Private Shared Function UnloadKeyboardLayout(hkl As IntPtr) As Boolean
+    End Function
+
+    <DllImport("user32.dll")>
+    Private Shared Function GetKeyboardLayoutList(nBuff As Integer, lpList As IntPtr()) As Integer
+    End Function
+
+    <DllImport("user32.dll")>
     Private Shared Function MapVirtualKeyEx(uCode As UInteger, uMapType As UInteger, dwhkl As IntPtr) As UInteger
     End Function
 
@@ -60,6 +68,45 @@ Public NotInheritable Class WGTastiera
     Private Shared ReadOnly _bloccoLayout As New Object()
     Private Shared _hklCaricato As IntPtr = IntPtr.Zero
     Private Shared _codiceLayoutCaricato As String = ""
+    Private Shared ReadOnly _layoutNostri As New System.Collections.Generic.List(Of IntPtr)()
+
+    Private Shared Function LayoutDelProcesso() As IntPtr()
+        Try
+            Dim n As Integer = GetKeyboardLayoutList(0, Nothing)
+            If n <= 0 Then Return New IntPtr() {}
+            Dim elenco(n - 1) As IntPtr
+            Dim letti As Integer = GetKeyboardLayoutList(n, elenco)
+            If letti < n Then ReDim Preserve elenco(Math.Max(letti, 0) - 1)
+            Return elenco
+        Catch
+            Return New IntPtr() {}
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' All'uscita toglie dal processo le tastiere che WinGabriel ha caricato per tradurre i tasti (e che Windows non aveva già), così la
+    ''' tastiera di Windows resta quella di prima, senza lingue in più.
+    ''' </summary>
+    Public Shared Sub RiportaTastieraWindows()
+        Try
+            SyncLock _bloccoLayout
+                For Each h As IntPtr In _layoutNostri
+                    Try
+                        UnloadKeyboardLayout(h)
+                    Catch ex As Exception
+                        Dim registro As New Logger()
+                        registro.ScriviLog("WGTastiera.RiportaTastieraWindows: " & ex.Message)
+                    End Try
+                Next
+                _layoutNostri.Clear()
+                _hklCaricato = IntPtr.Zero
+                _codiceLayoutCaricato = ""
+            End SyncLock
+        Catch ex As Exception
+            Dim registro As New Logger()
+            registro.ScriviLog("WGTastiera.RiportaTastieraWindows: " & ex.Message)
+        End Try
+    End Sub
 
     ''' <summary>La tastiera scelta in WinGabriel per scrivere nei campi, in Word e negli altri editor (non quella che
     ''' Windows ha attiva): di base l'italiana.</summary>
@@ -114,7 +161,9 @@ Public NotInheritable Class WGTastiera
                 If _hklCaricato <> IntPtr.Zero AndAlso _codiceLayoutCaricato = codice Then Return _hklCaricato
                 Dim voce As String() = LingueTastiera.FirstOrDefault(Function(l) l(0) = codice)
                 Dim klid As String = If(voce IsNot Nothing, voce(2), "00000410")
+                Dim giaPresenti As IntPtr() = LayoutDelProcesso()
                 Dim h As IntPtr = LoadKeyboardLayout(klid, KLF_NOTELLSHELL Or KLF_SUBSTITUTE_OK)
+                If h <> IntPtr.Zero AndAlso Array.IndexOf(giaPresenti, h) < 0 AndAlso Not _layoutNostri.Contains(h) Then _layoutNostri.Add(h)
                 If h = IntPtr.Zero Then
                     Dim registro As New Logger()
                     registro.ScriviLog("WGTastiera.HklLayoutScelto: impossibile caricare il layout " & klid)
@@ -157,6 +206,15 @@ Public NotInheritable Class WGTastiera
     ''' <summary>I caratteri che l'eco di digitazione legge subito mentre si scrive (non solo a fine parola): la
     ''' punteggiatura e le lettere accentate di tutte le tastiere che si possono scegliere in Impostazioni, non solo
     ''' quella italiana. Le lettere senza accento non ci sono: quelle le legge la sintesi come lettere normali.</summary>
+    Private Shared _escFisicoPremuto As Integer = 0
+
+    ''' <summary>Vero mentre il tasto Esc è fisicamente premuto (serve a sapere se una schermata si è chiusa con Esc).</summary>
+    Public Shared ReadOnly Property EscPremuto As Boolean
+        Get
+            Return Interlocked.CompareExchange(_escFisicoPremuto, 0, 0) = 1
+        End Get
+    End Property
+
     Public Shared Function SimboloDaLeggereSubito(c As Char) As Boolean
         Try
             Const simboli As String = "!""£$%&/()=?^€@#][}{§°*_:;<>'`~+-\|¤µ²³·¨´½¼¾¬÷×–—„‹›№₺"
@@ -276,7 +334,6 @@ Public NotInheritable Class WGTastiera
 
 #End Region
 
-    Private WithEvents _mpv As WGMpv
     Private istanzacontrollo As WGCentroDiControllo = WGCentroDiControllo.GetInstance()
 
     Private Const WH_KEYBOARD_LL As Integer = 13
@@ -284,7 +341,6 @@ Public NotInheritable Class WGTastiera
     Private Const VK_CAPITAL As Integer = &H14
     Private Const VK_NUMLOCK As Integer = &H90
     Private Const VK_SCROLL As Integer = &H91
-    Private Const SOGLIA_CRITICA_HOOK_MS As Long = 100
     ' Windows disinstalla da solo gli hook di basso livello la cui callback supera il tempo massimo
     ' consentito (300 ms nella configurazione predefinita) senza avvisare in alcun modo.
     ' Windows rimuove l'hook quando la callback supera LowLevelHooksTimeout, che di norma
@@ -307,7 +363,6 @@ Public NotInheritable Class WGTastiera
     Private Const SW_RESTORE As Integer = 9
     Private Const SW_SHOWNORMAL As Integer = 1
     Private Const SW_SHOW As Integer = 5
-    Private Const SW_MINIMIZE As Integer = 6
 
     ' Usati solo per riconoscere un click esplicito dell'utente in MouseHookCallback (vedi
     ' CambioFocusRecenteUtente): non servono a bloccare o modificare il messaggio in alcun
@@ -649,7 +704,6 @@ Public NotInheritable Class WGTastiera
     ' duraturo (l'utente che clicca o naviga davvero su WinGabriel e ci resta), non un istante
     ' isolato. Vedi _tickCandidatoRitorno, WinEventCallback e MonitorApplicazioniLoop.
     Private _tickCandidatoRitorno As Long = 0
-    Private Const SOGLIA_CONFERMA_RITORNO_MS As Integer = 1500
 
     Private _ctrlSinPendenteAltGr As Integer = 0
     Private _tempoCtrlSinPendenteAltGr As UInteger = 0
@@ -672,6 +726,19 @@ Public NotInheritable Class WGTastiera
     Private ReadOnly tastiTenutiConTick As New ConcurrentDictionary(Of Integer, Long)()
 
     Private ultimoForegroundPid As UInteger = 0
+
+    ' Alt e Ctrl arrivano anche a Windows (vedi HookCallback): cosi' Windows sa sempre se sono premuti e la
+    ' risincronizzazione puo' fidarsi di GetAsyncKeyState, anche quando un rilascio va perso. Ai controlli di WinGabriel
+    ' invece i loro messaggi non arrivano: li assorbe FiltroModificatori. Indice 0 Shift, 1 Ctrl, 2 Alt;
+    ' 1 = premuto e lasciato passare, 2 = rilasciato e lasciato passare (si assorbe il messaggio di rilascio).
+    Private ReadOnly _modificatoreDaAssorbire(2) As Integer
+    ' 1 se l'ultima pressione di quel modificatore e' stata trattenuta (non l'ha vista Windows): solo allora
+    ' GetAsyncKeyState non e' affidabile e la risincronizzazione lo tratta con prudenza. Indici come sopra.
+    Private ReadOnly _modificatoreTrattenuto(2) As Integer
+    ' Cresce a ogni evento di tastiera visto dall'hook: la risincronizzazione non tocca niente se nel frattempo e' arrivato un tasto.
+    Private _contatoreEventiTastiera As Integer = 0
+    Private _filtroModificatori As FiltroModificatori
+    Private Const VK_TAB As Integer = &H9
 
     Private indiceAltTab As Integer = 0
     Private ultimaSequenzaAltTabTick As Long = 0
@@ -1118,6 +1185,15 @@ Public NotInheritable Class WGTastiera
                 RemoveHandler precedente.HandleDestroyed, AddressOf OnHandleDestroyedFormPrincipale
             End If
 
+            If form IsNot Nothing AndAlso _filtroModificatori Is Nothing Then
+                Try
+                    _filtroModificatori = New FiltroModificatori(Me)
+                    Application.AddMessageFilter(_filtroModificatori)
+                Catch exFiltro As Exception
+                    LogErrore("RegistraFormPrincipale - filtro dei modificatori", exFiltro)
+                End Try
+            End If
+
             If form IsNot Nothing Then
                 ' Siamo di sicuro sul thread UI qui: la registrazione avviene nel costruttore
                 ' del form stesso. Possiamo quindi leggere Handle in sicurezza, e da qui in poi
@@ -1433,21 +1509,16 @@ Public NotInheritable Class WGTastiera
         End Get
     End Property
 
-    Public ReadOnly Property ContatoreRiavviiHook As Integer
+    ''' <summary>Vero se Alt sinistro è tenuto premuto adesso. L'evento di Alt arriva solo al rilascio e solo se non è servito per un altro tasto, quindi per le combinazioni con Alt si legge questo.</summary>
+    Public ReadOnly Property AltSinistroAttualmentePremuto As Boolean
         Get
-            Return Interlocked.CompareExchange(_contatoreRiavviiHook, 0, 0)
+            Return Interlocked.CompareExchange(isAltPremuto, 0, 0) = 1
         End Get
     End Property
 
     Public ReadOnly Property AltDestroAttualmentePremuto As Boolean
         Get
             Return Interlocked.CompareExchange(isAltDestroPremuto, 0, 0) = 1
-        End Get
-    End Property
-
-    Public ReadOnly Property AltSinistroAttualmentePremuto As Boolean
-        Get
-            Return Interlocked.CompareExchange(isAltPremuto, 0, 0) = 1
         End Get
     End Property
 
@@ -1512,12 +1583,6 @@ Public NotInheritable Class WGTastiera
             LogErrore("AnnullaPassaggioTasto", ex)
         End Try
     End Sub
-
-    Public ReadOnly Property IntercettazioneSospesa As Boolean
-        Get
-            Return Interlocked.CompareExchange(_intercettazioneSospesa, 0, 0) = 1
-        End Get
-    End Property
 
     Public Sub SospendiIntercettazione()
         Try
@@ -1721,6 +1786,7 @@ Public NotInheritable Class WGTastiera
 
     Private Sub RisincronizzaStatiModificatori(emettiEventi As Boolean)
         Try
+            Dim contatoreInizio As Integer = Interlocked.CompareExchange(_contatoreEventiTastiera, 0, 0)
             Dim altReale1 As Boolean = TastoRealmentePremuto(Keys.LMenu) OrElse TastoRealmentePremuto(Keys.RMenu)
             Dim ctrlSinReale1 As Boolean = TastoRealmentePremuto(Keys.LControlKey)
             Dim ctrlDestReale1 As Boolean = TastoRealmentePremuto(Keys.RControlKey)
@@ -1739,6 +1805,24 @@ Public NotInheritable Class WGTastiera
             Dim rwinReale2 As Boolean = TastoRealmentePremuto(Keys.RWin)
             Dim altDestroReale2 As Boolean = TastoRealmentePremuto(Keys.RMenu)
 
+            ' Un tasto arrivato mentre si leggeva lo stato: l'hook ne sa piu' di questa lettura, che si butta.
+            If Interlocked.CompareExchange(_contatoreEventiTastiera, 0, 0) <> contatoreInizio Then Return
+
+            ' Tab non lo vede mai Windows (e' sempre trattenuto): se il suo rilascio va perso resterebbe premuto per sempre, e Alt
+            ' da solo e Ctrl da solo smetterebbero di funzionare. Un Tab tenuto davvero ripete la pressione di continuo.
+            Try
+                Dim tickTab As Long
+                If Interlocked.CompareExchange(isTabPremuto, 0, 0) = 1 AndAlso
+                   (Not tastiTenutiConTick.TryGetValue(VK_TAB, tickTab) OrElse MillisecondiTrascorsi(tickTab, OttieniTick()) > 1500) Then
+                    Interlocked.Exchange(isTabPremuto, 0)
+                    If Interlocked.CompareExchange(_tabUsatoConAlt, 0, 0) = 1 AndAlso Interlocked.CompareExchange(isAltPremuto, 0, 0) = 0 Then
+                        Interlocked.Exchange(_tabUsatoConAlt, 0)
+                    End If
+                End If
+            Catch exTab As Exception
+                LogErrore("RisincronizzaStatiModificatori - Tab", exTab)
+            End Try
+
             Dim tenutiInWinGabriel As Boolean = False
             Try
                 tenutiInWinGabriel = Not emettiEventi AndAlso Interlocked.CompareExchange(_wingabrielInForeground, 0, 0) = 1 AndAlso
@@ -1747,11 +1831,16 @@ Public NotInheritable Class WGTastiera
                 LogErrore("RisincronizzaStatiModificatori - modificatori tenuti", exTenuti)
                 tenutiInWinGabriel = False
             End Try
-            Dim altTenuto As Boolean = tenutiInWinGabriel AndAlso Not altReale2 AndAlso Interlocked.CompareExchange(isAltPremuto, 0, 0) = 1
-            Dim altDestroTenuto As Boolean = tenutiInWinGabriel AndAlso Not altDestroReale2 AndAlso Interlocked.CompareExchange(isAltDestroPremuto, 0, 0) = 1
-            Dim ctrlSinTenuto As Boolean = tenutiInWinGabriel AndAlso Not ctrlSinReale2 AndAlso Interlocked.CompareExchange(isCtrlSinistroPremuto, 0, 0) = 1
-            Dim ctrlDestTenuto As Boolean = tenutiInWinGabriel AndAlso Not ctrlDestReale2 AndAlso Interlocked.CompareExchange(isCtrlDestroPremuto, 0, 0) = 1
-            Dim shiftTenuto As Boolean = tenutiInWinGabriel AndAlso Not shiftReale2 AndAlso Interlocked.CompareExchange(isShiftPremuto, 0, 0) = 1
+            ' Solo un modificatore trattenuto (che Windows non ha visto) puo' risultare rilasciato per Windows mentre e' tenuto:
+            ' quelli lasciati passare Windows li conosce, e la sua lettura vale anche quando un rilascio e' andato perso.
+            Dim altTrattenuto As Boolean = Interlocked.CompareExchange(_modificatoreTrattenuto(2), 0, 0) = 1
+            Dim ctrlTrattenuto As Boolean = Interlocked.CompareExchange(_modificatoreTrattenuto(1), 0, 0) = 1
+            Dim shiftTrattenuto As Boolean = Interlocked.CompareExchange(_modificatoreTrattenuto(0), 0, 0) = 1
+            Dim altTenuto As Boolean = tenutiInWinGabriel AndAlso altTrattenuto AndAlso Not altReale2 AndAlso Interlocked.CompareExchange(isAltPremuto, 0, 0) = 1
+            Dim altDestroTenuto As Boolean = tenutiInWinGabriel AndAlso altTrattenuto AndAlso Not altDestroReale2 AndAlso Interlocked.CompareExchange(isAltDestroPremuto, 0, 0) = 1
+            Dim ctrlSinTenuto As Boolean = tenutiInWinGabriel AndAlso ctrlTrattenuto AndAlso Not ctrlSinReale2 AndAlso Interlocked.CompareExchange(isCtrlSinistroPremuto, 0, 0) = 1
+            Dim ctrlDestTenuto As Boolean = tenutiInWinGabriel AndAlso ctrlTrattenuto AndAlso Not ctrlDestReale2 AndAlso Interlocked.CompareExchange(isCtrlDestroPremuto, 0, 0) = 1
+            Dim shiftTenuto As Boolean = tenutiInWinGabriel AndAlso shiftTrattenuto AndAlso Not shiftReale2 AndAlso Interlocked.CompareExchange(isShiftPremuto, 0, 0) = 1
 
             If altReale1 = altReale2 AndAlso Not altTenuto Then
                 Dim prima As Integer = Interlocked.Exchange(isAltPremuto, If(altReale2, 1, 0))
@@ -1942,8 +2031,6 @@ Public NotInheritable Class WGTastiera
                 End If
             Catch exInv As InvalidOperationException
                 LogErrore("AccodaEvento - coda completata tipo=" & tipo.ToString(), exInv)
-            Catch exObj As ObjectDisposedException
-                LogErrore("AccodaEvento - coda disposta tipo=" & tipo.ToString(), exObj)
             End Try
         Catch ex As Exception
             LogErrore("AccodaEvento tipo=" & tipo.ToString(), ex)
@@ -2002,11 +2089,6 @@ Public NotInheritable Class WGTastiera
                                                                          End Try
                                                                      End Sub))
                         Catch exInvalid As InvalidOperationException
-                            SyncLock formLock
-                                If ReferenceEquals(ultimoFormValido, formTarget) Then ultimoFormValido = Nothing
-                            End SyncLock
-                            EmettiEvento(ev)
-                        Catch exObj As ObjectDisposedException
                             SyncLock formLock
                                 If ReferenceEquals(ultimoFormValido, formTarget) Then ultimoFormValido = Nothing
                             End SyncLock
@@ -2275,13 +2357,23 @@ Public NotInheritable Class WGTastiera
                     End Try
                 Case TipoEvento.PlayerTracciaSuccessivaEvento
                     Try
-                        If istanzacontrollo._inEsecuzioneAudio Then istanzacontrollo.TracciaSuccessiva()
+                        ' Control Alt F e il tasto multimediale: l'ascolto in sottofondo, altrimenti il lettore a schermo.
+                        If istanzacontrollo._inEsecuzioneAudio Then
+                            istanzacontrollo.TracciaSuccessiva()
+                        Else
+                            WGRiproduzione.CambiaTraccia(True)
+                        End If
                     Catch ex As Exception
                         LogErrore("EmettiEvento - TracciaSuccessiva", ex)
                     End Try
                 Case TipoEvento.PlayerTracciaPrecedenteEvento
                     Try
-                        If istanzacontrollo._inEsecuzioneAudio Then istanzacontrollo.TracciaPrecedente()
+                        ' Control Alt S e il tasto multimediale: l'ascolto in sottofondo, altrimenti il lettore a schermo.
+                        If istanzacontrollo._inEsecuzioneAudio Then
+                            istanzacontrollo.TracciaPrecedente()
+                        Else
+                            WGRiproduzione.CambiaTraccia(False)
+                        End If
                     Catch ex As Exception
                         LogErrore("EmettiEvento - TracciaPrecedente", ex)
                     End Try
@@ -2468,8 +2560,31 @@ Public NotInheritable Class WGTastiera
         End Try
     End Sub
 
+    ''' <summary>
+    ''' Toglie dai tasti premuti quelli di cui il rilascio è andato perso: un tasto tenuto davvero ripete il KEYDOWN di continuo, quindi
+    ''' uno senza KEYDOWN da un secondo e mezzo è stato lasciato (la stessa regola di TastoTenuto).
+    ''' </summary>
+    Private Sub PulisciTastiPremutiScaduti()
+        Try
+            If tastiNonModificatoriPremuti.IsEmpty Then Return
+            Dim adesso As Long = OttieniTick()
+            For Each vk As Integer In tastiNonModificatoriPremuti.Keys
+                Dim tick As Long
+                If Not tastiTenutiConTick.TryGetValue(vk, tick) OrElse MillisecondiTrascorsi(tick, adesso) > 1500 Then
+                    Dim rimosso As Byte
+                    tastiNonModificatoriPremuti.TryRemove(vk, rimosso)
+                    Dim tolto As Long
+                    tastiTenutiConTick.TryRemove(vk, tolto)
+                End If
+            Next
+        Catch ex As Exception
+            LogErrore("PulisciTastiPremutiScaduti", ex)
+        End Try
+    End Sub
+
     Private Function NessunAltroTastoAttualmentePremuto() As Boolean
         Try
+            PulisciTastiPremutiScaduti()
             Return isAltPremuto = 0 AndAlso isAltDestroPremuto = 0 AndAlso isShiftPremuto = 0 AndAlso
                    isLWinPremuto = 0 AndAlso isRWinPremuto = 0 AndAlso isTabPremuto = 0 AndAlso
                    tastiNonModificatoriPremuti.IsEmpty
@@ -2481,6 +2596,7 @@ Public NotInheritable Class WGTastiera
 
     Private Function NessunAltroTastoOltreAltPremuto() As Boolean
         Try
+            PulisciTastiPremutiScaduti()
             Return isShiftPremuto = 0 AndAlso isLWinPremuto = 0 AndAlso isRWinPremuto = 0 AndAlso
                    isTabPremuto = 0 AndAlso isCtrlSinistroPremuto = 0 AndAlso isCtrlDestroPremuto = 0 AndAlso
                    isCtrlPremuto = 0 AndAlso tastiNonModificatoriPremuti.IsEmpty
@@ -2999,7 +3115,95 @@ Public NotInheritable Class WGTastiera
         End Try
     End Sub
 
+    ' 0 Shift, 1 Ctrl, 2 Alt; -1 per gli altri tasti.
+    Private Shared Function IndiceModificatore(vk As Integer) As Integer
+        Select Case vk
+            Case &H10, &HA0, &HA1 : Return 0
+            Case &H11, &HA2, &HA3 : Return 1
+            Case &H12, &HA4, &HA5 : Return 2
+            Case Else : Return -1
+        End Select
+    End Function
+
+    ' Tutta la logica sta in HookCallbackInterno. Qui solo una regola: Alt e Ctrl che WinGabriel tratterrebbe
+    ' si lasciano passare a Windows, che cosi' ne conosce sempre lo stato vero (prima Windows non li vedeva mai, e
+    ' un rilascio perso lasciava il tasto "premuto" per WinGabriel finche' si continuava a scrivere). I loro messaggi
+    ' non arrivano comunque ai controlli: li assorbe FiltroModificatori. Fanno eccezione le combinazioni con il tasto
+    ' Windows, che HookCallbackInterno rimanda a Windows da se'.
     Private Function HookCallback(nCode As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
+        Dim risultato As IntPtr = HookCallbackInterno(nCode, wParam, lParam)
+        Try
+            If nCode < HC_ACTION Then Return risultato
+            Interlocked.Increment(_contatoreEventiTastiera)
+            Dim vkCode As Integer = Marshal.ReadInt32(lParam)
+            Dim indice As Integer = IndiceModificatore(vkCode)
+            If indice < 0 Then Return risultato
+            Dim tipo As Integer = wParam.ToInt32()
+            Dim giu As Boolean = (tipo = WM_KEYDOWN OrElse tipo = WM_SYSKEYDOWN)
+            If (Marshal.ReadInt32(lParam, 8) And LLKHF_INJECTED) <> 0 Then Return risultato
+            If risultato <> TASTO_BLOCCATO Then
+                If giu Then Interlocked.Exchange(_modificatoreTrattenuto(indice), 0)
+                Return risultato
+            End If
+            ' Shift resta trattenuto: a Windows aprirebbe i Tasti permanenti (cinque pressioni di fila) e, con Alt, cambierebbe
+            ' la lingua della tastiera.
+            Dim conWindows As Boolean = indice = 0 OrElse Interlocked.CompareExchange(isLWinPremuto, 0, 0) = 1 OrElse Interlocked.CompareExchange(isRWinPremuto, 0, 0) = 1 OrElse
+                                        Interlocked.CompareExchange(_windowsTrattenuto, 0, 0) = 1
+            If conWindows Then
+                If giu Then Interlocked.Exchange(_modificatoreTrattenuto(indice), 1)
+                Return risultato
+            End If
+            Interlocked.Exchange(_modificatoreDaAssorbire(indice), If(giu, 1, 2))
+            If giu Then Interlocked.Exchange(_modificatoreTrattenuto(indice), 0)
+            Return CallNextHookEx(hookID, nCode, wParam, lParam)
+        Catch ex As Exception
+            LogErrore("HookCallback - modificatori", ex)
+            Return risultato
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Assorbe, sul thread dell'interfaccia, i messaggi di Alt, Ctrl e Shift che l'hook ha lasciato passare a Windows solo perche'
+    ''' ne conosca lo stato: ai controlli di WinGabriel non devono arrivare (Alt da solo, per esempio, attiverebbe il menu di sistema
+    ''' della finestra). Lo stato dei tasti per GetKeyState resta comunque aggiornato, perche' il messaggio e' gia' stato letto dalla coda.
+    ''' </summary>
+    Private NotInheritable Class FiltroModificatori
+        Implements IMessageFilter
+
+        Private Const WM_KEYDOWN_F As Integer = &H100
+        Private Const WM_KEYUP_F As Integer = &H101
+        Private Const WM_SYSKEYDOWN_F As Integer = &H104
+        Private Const WM_SYSKEYUP_F As Integer = &H105
+        Private ReadOnly _tastiera As WGTastiera
+
+        Public Sub New(tastiera As WGTastiera)
+            _tastiera = tastiera
+        End Sub
+
+        Public Function PreFilterMessage(ByRef m As Message) As Boolean Implements IMessageFilter.PreFilterMessage
+            Try
+                If m.Msg <> WM_KEYDOWN_F AndAlso m.Msg <> WM_KEYUP_F AndAlso m.Msg <> WM_SYSKEYDOWN_F AndAlso m.Msg <> WM_SYSKEYUP_F Then Return False
+                Dim indice As Integer = IndiceModificatore(CInt(m.WParam.ToInt64() And &HFF))
+                If indice < 0 Then Return False
+                Dim stato As Integer = Interlocked.CompareExchange(_tastiera._modificatoreDaAssorbire(indice), 0, 0)
+                If stato = 0 Then Return False
+                Dim rilascio As Boolean = (m.Msg = WM_KEYUP_F OrElse m.Msg = WM_SYSKEYUP_F)
+                ' Una pressione dopo un rilascio non assorbito (finito a un'altra finestra) non viene dall'hook: si lascia stare.
+                If stato = 2 AndAlso Not rilascio Then
+                    Interlocked.CompareExchange(_tastiera._modificatoreDaAssorbire(indice), 0, 2)
+                    Return False
+                End If
+                If rilascio Then
+                    Interlocked.CompareExchange(_tastiera._modificatoreDaAssorbire(indice), 0, 2)
+                End If
+                Return True
+            Catch
+                Return False
+            End Try
+        End Function
+    End Class
+
+    Private Function HookCallbackInterno(nCode As Integer, wParam As IntPtr, lParam As IntPtr) As IntPtr
         If nCode < HC_ACTION Then
             Return CallNextHookEx(hookID, nCode, wParam, lParam)
         End If
@@ -3022,7 +3226,16 @@ Public NotInheritable Class WGTastiera
                 Return CallNextHookEx(hookID, nCode, wParam, lParam)
             End If
 
+            If baseKey = Keys.Escape AndAlso Not isTastoIniettato Then
+                Interlocked.Exchange(_escFisicoPremuto, If(isKeyDown, 1, 0))
+                ' Una schermata si è appena chiusa con questo Esc: quel tasto (o la sua ripetizione) non deve chiudere anche quella sotto.
+                If isKeyDown AndAlso WGContenitore.EscDaIgnorare Then Return TASTO_BLOCCATO
+            End If
+
             If isTastoIniettato Then
+                ' anche un rilascio simulato chiude il tasto: se no resterebbe segnato come premuto per sempre, e ogni Alt
+                ' sembrerebbe usato con un altro tasto (il menu delle opzioni non si aprirebbe più)
+                If isKeyUp Then AggiornaTastiNonModificatori(vkCode, baseKey, False)
                 Return CallNextHookEx(hookID, nCode, wParam, lParam)
             End If
 
@@ -3336,14 +3549,17 @@ Public NotInheritable Class WGTastiera
             End If
 
             If isAltPremuto = 1 AndAlso baseKey = Keys.Escape Then
-                Return CallNextHookEx(hookID, nCode, wParam, lParam)
+                ' Prima Windows riceveva solo Esc, perche' Alt era trattenuto. Ora Alt lo vede, e Alt Esc gli farebbe cambiare
+                ' finestra togliendo il fuoco a WinGabriel: si trattiene anche Esc, cosi' non succede niente come prima.
+                Return TASTO_BLOCCATO
             End If
 
             If (isCtrlSinistroPremuto = 1 OrElse isCtrlDestroPremuto = 1) AndAlso baseKey = Keys.Escape Then
                 If isKeyDown Then
                     EseguiUscitaTemporanea(True)
                 End If
-                Return CallNextHookEx(hookID, nCode, wParam, lParam)
+                ' Windows ora vede anche Ctrl: lasciando passare Esc aprirebbe il menu Start.
+                Return TASTO_BLOCCATO
             End If
 
             ' Control Shift W va al sistema, dove il servizio che riavvia WinGabriel lo aspetta. Control e Shift
@@ -3353,8 +3569,8 @@ Public NotInheritable Class WGTastiera
                 If isKeyDown AndAlso isShiftPremuto = 1 AndAlso (isCtrlSinistroPremuto = 1 OrElse isCtrlDestroPremuto = 1) AndAlso
                    isAltPremuto = 0 AndAlso isAltDestroPremuto = 0 AndAlso
                    Interlocked.CompareExchange(isLWinPremuto, 0, 0) = 0 AndAlso Interlocked.CompareExchange(isRWinPremuto, 0, 0) = 0 Then
+                    ' Control Windows lo ha gia' (l'hook lo lascia passare), Shift no: si manda Shift e poi la W.
                     If Interlocked.Exchange(_controlShiftWInviato, 1) = 0 Then
-                        keybd_event(CByte(Keys.LControlKey), 0, 0, UIntPtr.Zero)
                         keybd_event(CByte(Keys.LShiftKey), 0, 0, UIntPtr.Zero)
                     End If
                     keybd_event(CByte(Keys.W), 0, 0, UIntPtr.Zero)
@@ -3362,7 +3578,6 @@ Public NotInheritable Class WGTastiera
                 ElseIf isKeyUp AndAlso Interlocked.Exchange(_controlShiftWInviato, 0) = 1 Then
                     keybd_event(CByte(Keys.W), 0, KEYEVENTF_KEYUP, UIntPtr.Zero)
                     keybd_event(CByte(Keys.LShiftKey), 0, KEYEVENTF_KEYUP, UIntPtr.Zero)
-                    keybd_event(CByte(Keys.LControlKey), 0, KEYEVENTF_KEYUP, UIntPtr.Zero)
                     Return TASTO_BLOCCATO
                 End If
             End If
@@ -3453,6 +3668,15 @@ Public NotInheritable Class WGTastiera
                     Interlocked.Exchange(_ctrlUsatoPerNavigazione, 1)
                     Interlocked.Exchange(_altUsatoConAltroTasto, 1)
                     AccodaEvento(TipoEvento.ScrivaniaEvento, Keys.None)
+                    Return TASTO_BLOCCATO
+                End If
+
+                ' Control Alt N: il centro notifiche, in tutte e due le modalità (Windows N resta della sola modalità smart). Non con AltGr.
+                If baseKey = Keys.N AndAlso ctrlPremuto AndAlso isAltPremuto = 1 AndAlso isShiftPremuto = 0 AndAlso
+                   Interlocked.CompareExchange(_altGrInCorso, 0, 0) = 0 Then
+                    Interlocked.Exchange(_ctrlUsatoPerNavigazione, 1)
+                    Interlocked.Exchange(_altUsatoConAltroTasto, 1)
+                    AccodaEvento(TipoEvento.CentroNotificheEvento, Keys.None)
                     Return TASTO_BLOCCATO
                 End If
 

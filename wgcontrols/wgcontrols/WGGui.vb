@@ -65,7 +65,7 @@ Public NotInheritable Class WGGui
 
     Private Shared Sub Importa(d As WGDatabase, tabella As String, vecchiaCartella As String, vecchioFile As String, vecchiaTabella As String)
         Try
-            Dim percorso As String = WGDatabase.PercorsoFileDati(vecchiaCartella, vecchioFile)
+            Dim percorso As String = WGDatabase.PercorsoFileDatiSenzaCreare(vecchiaCartella, vecchioFile)
             If String.IsNullOrWhiteSpace(percorso) OrElse Not File.Exists(percorso) Then Return
             Dim contate As Object = d.EseguiScalare("SELECT COUNT(*) FROM " & tabella & ";")
             If contate IsNot Nothing AndAlso Not IsDBNull(contate) AndAlso Convert.ToInt64(contate) > 0 Then Return
@@ -122,7 +122,7 @@ Public NotInheritable Class WGGui
                 If d Is Nothing Then Return
                 _elenchiPronti.Add(tabella)
                 If vecchioTesto = "" Then Return
-                Dim percorso As String = WGDatabase.PercorsoFileDati(vecchiaCartella, vecchioTesto)
+                Dim percorso As String = WGDatabase.PercorsoFileDatiSenzaCreare(vecchiaCartella, vecchioTesto)
                 If String.IsNullOrWhiteSpace(percorso) OrElse Not File.Exists(percorso) Then Return
                 Dim contate As Object = d.EseguiScalare("SELECT COUNT(*) FROM " & tabella & ";")
                 If contate IsNot Nothing AndAlso Not IsDBNull(contate) AndAlso Convert.ToInt64(contate) > 0 Then Return

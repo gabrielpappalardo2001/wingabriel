@@ -35,7 +35,6 @@ Public Structure VoceStorica
     Public Testo As String
 End Structure
 
-
 Public Class Santo
     Public Property Nome As String = ""
     Public Property Descrizione As String = ""
@@ -77,7 +76,6 @@ Public Class CLSAlmanacco
     Private Const WikipediaSummaryUrl As String = "https://it.wikipedia.org/api/rest_v1/page/summary/{0}"
     Private Const WikipediaParseUrl As String = "https://it.wikipedia.org/w/api.php?action=parse&page={0}&prop=wikitext&format=json&formatversion=2"
     Private Const WikipediaSearchUrl As String = "https://it.wikipedia.org/w/api.php?action=query&list=search&srsearch={0}&srlimit=5&format=json&formatversion=2"
-    Private Const SunriseSunsetUrl As String = "https://api.sunrisesunset.io/json?lat={0}&lng={1}&date=today&time_format=24"
     Private Const WikidataSparqlUrl As String = "https://query.wikidata.org/sparql?format=json&query={0}"
 
     Private Const MaxAccaddeOggi As Integer = 12
@@ -203,7 +201,6 @@ Public Class CLSAlmanacco
 
         Return sb.ToString()
     End Function
-
 
     Public Async Function OttieniSantiDelGiorno(dataRif As DateTime) As Task(Of List(Of Santo))
         Dim risultato As New List(Of Santo)()
@@ -451,8 +448,6 @@ Public Class CLSAlmanacco
             Return ""
         End Try
     End Function
-
-
 
     Private Function ConfrontaOnomasticiAlfabetico(a As String, b As String) As Integer
         Try
@@ -954,7 +949,6 @@ Public Class CLSAlmanacco
             Return valore
         End Try
     End Function
-
 
     ''' <summary>
     ''' Esegue una GET e restituisce il corpo della risposta come stringa.

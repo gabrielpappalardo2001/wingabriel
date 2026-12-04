@@ -1,0 +1,57 @@
+﻿I plugin
+
+I plugin sono piccole funzioni aggiuntive che si integrano in WinGabriel. Ognuno di essi inserisce una o più voci nei menu del programma, per esempio in "Altre funzioni". Molti plugin sono già inclusi in WinGabriel.
+
+I plugin inclusi
+
+"Timer": avvisa quando è trascorso il tempo impostato. Il suo menu contiene "Nuovo timer", in cui scrivi la durata, per esempio 5 minuti, 1 ora e 30, oppure 90 secondi. Trovi anche "Timer in corso", che fa ascoltare l'elenco dei timer attivi con il tempo residuo, da cui puoi annullare un timer. Quando un timer scade, la voce dice "Timer finito". Con Alt trovi "Spegni il computer", dove indichi dopo quanto tempo effettuare lo spegnimento. Allo scadere del tempo compare un menu che avvisa dello spegnimento imminente entro un minuto, con le voci "Spegni subito" e "Annulla lo spegnimento". Premendo Esc annulli lo spegnimento. Per spegnere, WinGabriel si chiude normalmente, sincronizza il cloud e chiude anche i programmi rimasti aperti. La voce "Annulla lo spegnimento del computer" compare nel menu del Timer solo a partire dal momento in cui viene programmato uno spegnimento. Lo spegnimento programmato resta attivo anche se esci dal Timer, finché WinGabriel rimane aperto.
+
+"Cronometro": misura il tempo trascorso e rileva i giri. Dispone delle voci "Avvia o ferma", "Tempo", "Segna un giro" e "Elenco dei giri". Con Alt trovi "Azzera".
+
+"Promemoria": ripete un promemoria a intervalli regolari.
+
+"Farmaci": ricorda l'orario dei farmaci e gestisce il registro di quelli assunti.
+
+"Appuntamenti smart": crea gli appuntamenti in agenda a partire da una frase, come "dentista giovedì alle 15".
+
+"Calendario delle feste": gestisce festività, Pasqua, ponti, giorni lavorativi tra due date, conto alla rovescia, età e date da ricordare.
+
+"Calendario liturgico": indica il tempo liturgico, il colore, l'anno e le solennità del giorno o di un'altra data.
+
+"Santo del giorno": indica quali santi si celebrano oggi o in un'altra data.
+
+"Vangelo del giorno": fa ascoltare la ricorrenza, il Vangelo e le letture del giorno o di un'altra data.
+
+"Santo Rosario": offre i misteri del giorno, il rosario da leggere e le preghiere.
+
+"Valute": converte gli importi da una valuta all'altra utilizzando i tassi di cambio della Banca Centrale Europea.
+
+Gestire i plugin
+
+In Impostazioni, alla voce "Plugin", trovi l'elenco dei plugin rilevati. Ciascuno mostra il proprio stato, per esempio "attivo", "disattivato", "non firmato" o "bloccato". Se non è presente alcun plugin, un messaggio dice "Nessun plugin installato".
+
+Premi Invio su un plugin per aprire un menu con queste voci:
+
+"Attiva" oppure "Disattiva": modifica lo stato del plugin.
+
+"Permessi": mostra i permessi del plugin.
+
+"Disinstalla": elimina tutti i file del plugin. Chiede conferma e l'operazione non è reversibile.
+
+"Informazioni": mostra le informazioni relative al plugin.
+
+Sicurezza
+
+I plugin creati dagli sviluppatori di WinGabriel sono firmati. Un plugin non firmato, cioè realizzato da terze parti, prima dell'avvio fa comparire una richiesta. Il messaggio spiega che il plugin non è stato creato dagli sviluppatori di WinGabriel, che il suo codice viene controllato e che non può leggere i dati senza autorizzazione, ma può accedere a internet e mostrare messaggi, chiedendo infine se desideri attivarlo. Se rifiuti, il plugin rimane disattivato e potrai attivate in seguito dalle Impostazioni. Se il file di un plugin viene modificato dopo l'attivazione, WinGabriel ripete la richiesta.
+
+Permessi
+
+Un plugin che necessita di leggere o aggiungere note, rubrica o agenda deve richiederne l'autorizzazione. Compare una richiesta del tipo "Il plugin chiede di leggere le tue note. Vuoi consentirlo?". Puoi revocare un permesso concesso andando in Impostazioni, poi "Plugin", ed entrando nel plugin alla voce "Permessi". Ciascun permesso concesso costituisce una voce di menu, e selezionandola viene chiesto se revocarlo.
+
+Protezioni
+
+Se un plugin genera troppi errori consecutivi, invia un numero eccessivo di richieste in breve tempo o impiega troppo tempo ad avviarsi, WinGabriel lo disattiva e lo segnala con un messaggio. Il resto del programma continua a funzionare regolarmente.
+
+Se WinGabriel non è stato chiuso correttamente l'ultima volta, per sicurezza i plugin non vengono caricati e un messaggio lo segnala. Puoi riattivarli da Impostazioni, alla voce "Plugin".
+
+Un plugin può inoltre essere bloccato dagli sviluppatori di WinGabriel qualora non sia più ritenuto sicuro.

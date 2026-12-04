@@ -1,0 +1,81 @@
+﻿Il braille
+
+WinGabriel usa una barra braille collegata al computer. Sulle celle della barra leggi tutto quello che il programma pronuncia con la voce. Puoi anche scrivere battendo i punti sulla tastiera braille della barra e muoverti nei menu con i tasti della barra.
+
+Barre compatibili
+
+WinGabriel è compatibile con le barre Braille Sense 6 e 6 mini, le altre barre HIMS come Classic, Polaris, Edge e Smart Beetle, e le barre braille di tipo standard HID, che non richiedono driver.
+
+Collegamento
+
+WinGabriel individua automaticamente la barra all'avvio e quando viene collegata. Se la barra si scollega, WinGabriel continua a cercarla.
+
+Con il Bluetooth la barra deve essere già associata a Windows. Con il cavo USB le barre HIMS richiedono i driver HIMS. Senza i driver resta disponibile solo il Bluetooth. Se un altro programma sta usando la barra, WinGabriel non riesce a usarla finché quel programma resta aperto.
+
+Le impostazioni
+
+In Impostazioni scegli la voce "Braille". In questa schermata trovi le opzioni seguenti:
+
+"Braille": imposta su "Acceso" o "Spento".
+
+"Stato della barra braille": un messaggio dice se la barra è collegata.
+
+"Cerca la barra braille": avvia subito una ricerca mostrando una schermata di attesa. Se il braille è spento, un messaggio segnala di accenderlo.
+
+"Punti per cella": scegli sei o otto punti. Se la barra collegata ha sei punti per cella, un messaggio lo segnala.
+
+"Tabella di traduzione per la lettura": imposta la tabella che traduce il testo in braille.
+
+"Tabella di traduzione per la scrittura": imposta la tabella usata per tradurre i punti battuti in lettere.
+
+"Collegamento": imposta su "Automatico", "Manuale, Bluetooth" per provare tutte le porte Bluetooth, "Manuale, USB" per provare tutte le porte e i dispositivi collegati con il cavo, oppure seleziona una porta precisa.
+
+"Cursore sulla barra": imposta su "Acceso" o "Spento".
+
+"Attributi del testo sulla barra": imposta su "Acceso" o "Spento". Con la voce su Acceso, grassetto, corsivo e sottolineato compaiono sulla barra con i punti 7 e 8, dove l'editor li riconosce.
+
+"Tempo dei messaggi": stabilisce per quanto tempo ogni messaggio resta sulla barra. Le opzioni sono 5, 10, 20, 30, 60 o 120 secondi. Il valore predefinito è 10.
+
+"Tempo della lettura continua": stabilisce per quanto tempo ogni testo resta sulla barra durante la lettura continua. Le opzioni sono 10, 20, 30, 60 o 120 secondi. Il valore predefinito è 10.
+
+I tasti della barra
+
+Fuori da un campo di testo i tasti di movimento accanto allo spazio fungono da freccia su, freccia giù, freccia sinistra per andare indietro e freccia destra per entrare, sia nei menu sia nei campi.
+
+Lo spazio oppure il punto 8 confermano ed entrano nella voce, come il tasto Invio.
+
+Il punto 7 torna indietro, come il tasto Esc.
+
+In un campo di testo modificabile i punti battuti sulla tastiera, anche in combinazione, scrivono la lettera corrispondente. Lo spazio scrive lo spazio. Il punto 8 da solo funziona come Invio. Il punto 7 da solo cancella indietro.
+
+Gli accordi con lo spazio funzionano sempre e si attivano quando rilasci i tasti:
+
+Spazio più punto 1 funge da freccia su.
+
+Spazio più punto 4 funge da freccia giù.
+
+Spazio più punto 3 funge da freccia sinistra.
+
+Spazio più punto 6 funge da freccia destra.
+
+Spazio più punti 1 e 3 sposta all'inizio.
+
+Spazio più punti 4 e 6 sposta alla fine.
+
+Spazio più punti 1, 2 e 6 funge da pagina su.
+
+Spazio più punti 3, 4 e 5 funge da pagina giù.
+
+Spazio più punti 1 e 5 funge da Esc.
+
+Spazio più punti 1, 4 e 5 funge da Canc.
+
+Tasti di panoramica e instradamento
+
+I tasti di panoramica fanno scorrere la riga sulle celle della barra.
+
+I tasti di instradamento portano il cursore sulla lettera sotto la cella nei campi di testo. Nel lettore multimediale muovono la riproduzione nel brano.
+
+Dove funziona
+
+Il braille funziona sul testo pronunciato dalla voce, nei menu, negli elenchi e negli editor di testo come i campi di testo e Word, dove la riga del cursore si legge e si scrive sulla barra. La lettura continua segnala l'inizio e la fine sulla barra, e lo spazio braille la interrompe.

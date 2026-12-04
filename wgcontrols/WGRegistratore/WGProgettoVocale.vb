@@ -20,6 +20,8 @@ Public NotInheritable Class TracciaVocale
     Public Fotogrammi As Long
     ''' <summary>Il volume della traccia in percento (100 è quello normale): si alza e si abbassa con AltGr e le frecce.</summary>
     Public Volume As Integer = 100
+    ''' <summary>I segnalibri messi durante la registrazione di una lezione (premendo un tasto qualsiasi): i secondi dall'inizio della traccia.</summary>
+    Public ReadOnly Segnalibri As New List(Of Double)()
 
     Public ReadOnly Property Secondi As Double
         Get
@@ -118,8 +120,12 @@ Public NotInheritable Class ProgettoVocale
                 t.Percorso = Path.Combine(completa, nomeFile)
             End If
             tenuti.Add(nomeFile)
-            radice.Add(New XElement("traccia", New XAttribute("file", nomeFile), New XAttribute("fotogrammi", t.Fotogrammi.ToString(Cultura)),
-                                  New XAttribute("volume", t.Volume.ToString(Cultura))))
+            Dim elementoTraccia As New XElement("traccia", New XAttribute("file", nomeFile), New XAttribute("fotogrammi", t.Fotogrammi.ToString(Cultura)),
+                                  New XAttribute("volume", t.Volume.ToString(Cultura)))
+            For Each sec As Double In t.Segnalibri
+                elementoTraccia.Add(New XElement("segnalibro", New XAttribute("sec", sec.ToString("0.###", Cultura))))
+            Next
+            radice.Add(elementoTraccia)
         Next
         Dim elenco As String = Path.Combine(completa, NomeElenco)
         Dim doc As New XDocument(radice)
@@ -158,6 +164,10 @@ Public NotInheritable Class ProgettoVocale
             Long.TryParse(CType(e.Attribute("fotogrammi"), String), NumberStyles.Integer, Cultura, t.Fotogrammi)
             Dim volume As Integer
             If Integer.TryParse(CType(e.Attribute("volume"), String), NumberStyles.Integer, Cultura, volume) Then t.Volume = Math.Max(0, Math.Min(400, volume))
+            For Each segnalibro As XElement In e.Elements("segnalibro")
+                Dim sec As Double
+                If Double.TryParse(CType(segnalibro.Attribute("sec"), String), NumberStyles.Float, Cultura, sec) AndAlso sec >= 0 Then t.Segnalibri.Add(sec)
+            Next
             p.Tracce.Add(t)
         Next
         Return p

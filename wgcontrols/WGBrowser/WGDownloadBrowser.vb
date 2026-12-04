@@ -282,6 +282,7 @@ Public NotInheritable Class WGDownloadDiretto
     Private _istanteNotifica As DateTime = DateTime.MinValue
 
     Private Const DimensioneBlocco As Integer = 81920
+    Private Const MassimoRedirect As Integer = 20
     Private Const IntervalloNotificaMs As Integer = 500
 
     Public Sub New(elemento As ElementoDownload, intestazioni As Dictionary(Of String, String), notifica As Action(Of ElementoDownload), Optional accettaNomeServer As Boolean = False)
@@ -314,7 +315,7 @@ Public NotInheritable Class WGDownloadDiretto
                 End Try
                 Dim gestore As New HttpClientHandler()
                 gestore.UseCookies = False
-                gestore.AllowAutoRedirect = True
+                gestore.AllowAutoRedirect = False
                 gestore.AutomaticDecompression = DecompressionMethods.None
                 Dim nuovo As New HttpClient(gestore)
                 nuovo.Timeout = Timeout.InfiniteTimeSpan
@@ -372,11 +373,12 @@ Public NotInheritable Class WGDownloadDiretto
         End Try
     End Sub
 
-    Private Function PreparaRichiesta(inizio As Long) As HttpRequestMessage
-        Dim richiesta As New HttpRequestMessage(HttpMethod.Get, _elemento.Indirizzo)
+    Private Function PreparaRichiesta(inizio As Long, indirizzo As String, conCredenziali As Boolean) As HttpRequestMessage
+        Dim richiesta As New HttpRequestMessage(HttpMethod.Get, indirizzo)
         Try
             For Each coppia As KeyValuePair(Of String, String) In _intestazioni
                 If String.IsNullOrWhiteSpace(coppia.Key) OrElse coppia.Value Is Nothing Then Continue For
+                If Not conCredenziali AndAlso (String.Equals(coppia.Key, "Cookie", StringComparison.OrdinalIgnoreCase) OrElse String.Equals(coppia.Key, "Authorization", StringComparison.OrdinalIgnoreCase)) Then Continue For
                 richiesta.Headers.TryAddWithoutValidation(coppia.Key, coppia.Value)
             Next
             If Not richiesta.Headers.Contains("Accept") Then richiesta.Headers.TryAddWithoutValidation("Accept", "*/*")
@@ -385,6 +387,28 @@ Public NotInheritable Class WGDownloadDiretto
             log.ScriviLog("WGDownloadDiretto.PreparaRichiesta: " & ex.Message)
         End Try
         Return richiesta
+    End Function
+
+    ' I redirect si seguono a mano: i cookie del sito non devono arrivare a un altro sito.
+    Private Async Function InviaSeguendoRedirectAsync(prima As HttpRequestMessage, inizio As Long, token As CancellationToken) As Task(Of HttpResponseMessage)
+        Dim origine As Uri = prima.RequestUri
+        Dim richiesta As HttpRequestMessage = prima
+        Dim risposta As HttpResponseMessage = Nothing
+        For passo As Integer = 0 To MassimoRedirect
+            risposta = Await Client().SendAsync(richiesta, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(False)
+            Dim codice As Integer = CInt(risposta.StatusCode)
+            Dim destinazione As Uri = risposta.Headers.Location
+            Dim eRedirect As Boolean = (codice = 301 OrElse codice = 302 OrElse codice = 303 OrElse codice = 307 OrElse codice = 308) AndAlso destinazione IsNot Nothing
+            If Not eRedirect OrElse passo >= MassimoRedirect Then Return risposta
+            If Not destinazione.IsAbsoluteUri Then destinazione = New Uri(richiesta.RequestUri, destinazione)
+            If destinazione.Scheme <> Uri.UriSchemeHttp AndAlso destinazione.Scheme <> Uri.UriSchemeHttps Then Return risposta
+            risposta.Dispose()
+            risposta = Nothing
+            Dim stessoSito As Boolean = String.Equals(destinazione.Scheme, origine.Scheme, StringComparison.OrdinalIgnoreCase) AndAlso String.Equals(destinazione.Host, origine.Host, StringComparison.OrdinalIgnoreCase) AndAlso destinazione.Port = origine.Port
+            If Not ReferenceEquals(richiesta, prima) Then richiesta.Dispose()
+            richiesta = PreparaRichiesta(inizio, destinazione.AbsoluteUri, stessoSito)
+        Next
+        Return risposta
     End Function
 
     Private Shared Function NomeDaDisposizione(disposizione As ContentDispositionHeaderValue) As String
@@ -407,11 +431,16 @@ Public NotInheritable Class WGDownloadDiretto
             If riprendi AndAlso File.Exists(_percorsoParziale) Then inizio = New FileInfo(_percorsoParziale).Length
             Dim cartella As String = Path.GetDirectoryName(_percorsoParziale)
             If Not String.IsNullOrEmpty(cartella) AndAlso Not Directory.Exists(cartella) Then Directory.CreateDirectory(cartella)
-            Using richiesta As HttpRequestMessage = PreparaRichiesta(inizio)
-                Using risposta As HttpResponseMessage = Await Client().SendAsync(richiesta, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(False)
+            Using richiesta As HttpRequestMessage = PreparaRichiesta(inizio, _elemento.Indirizzo, True)
+                Using risposta As HttpResponseMessage = Await InviaSeguendoRedirectAsync(richiesta, inizio, token).ConfigureAwait(False)
                     If Not risposta.IsSuccessStatusCode Then
-                        log.ScriviLog("WGDownloadDiretto.TrasferisciAsync: il server ha risposto " & CInt(risposta.StatusCode) & " per " & _elemento.Indirizzo)
-                        esito = "interrotto"
+                        If inizio > 0 AndAlso risposta.StatusCode = HttpStatusCode.RequestedRangeNotSatisfiable Then
+                            ' Il file parziale non corrisponde più a quello del server: si riparte da zero.
+                            esito = "ricomincia"
+                        Else
+                            log.ScriviLog("WGDownloadDiretto.TrasferisciAsync: il server ha risposto " & CInt(risposta.StatusCode) & " per " & _elemento.Indirizzo)
+                            esito = "interrotto"
+                        End If
                     Else
                         Dim parziale As Boolean = inizio > 0 AndAlso risposta.StatusCode = HttpStatusCode.PartialContent
                         If Not parziale Then inizio = 0
@@ -472,6 +501,9 @@ Public NotInheritable Class WGDownloadDiretto
                     Concludi("completato")
                 Case "annullato"
                     Concludi("annullato")
+                Case "ricomincia"
+                    CancellaParziale()
+                    Await TrasferisciAsync(False, token)
                 Case "pausa"
                     SyncLock _lock
                         _elemento.InPausa = True

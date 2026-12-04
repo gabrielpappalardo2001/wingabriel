@@ -1,0 +1,101 @@
+﻿La fotocamera
+
+Usa la fotocamera per scattare foto e registrare video con la webcam del computer. L'uso avviene solo con la tastiera.
+
+Dove si trova la fotocamera
+
+Nel {menu} apri la voce "Multimedia" e poi scegli "Fotocamera". Nel menu "Multimedia" trovi anche le voci "Media player", "Musica" e "Registratore vocale".
+
+Come si usa
+
+Quando apri la fotocamera compare una schermata e la voce dice "Fotocamera". Aspetta che la videocamera sia pronta e la voce dica "Fotocamera pronta". Se la videocamera non è ancora pronta, un messaggio ti chiede di attendere un momento e riprovare. Se la videocamera si ferma perché viene scollegata o utilizzata da un altro programma, un messaggio ti avvisa.
+
+Premi Invio per scattare una foto quando ti trovi in modalità foto. Se ti trovi in modalità video, premi Invio per avviare la registrazione e premilo di nuovo per fermarla. Ogni volta ascolti un suono. Durante la registrazione la schermata dice "Registrazione in corso" e indica i secondi trascorsi. Alla fine la voce dice "Video registrato". Se hai impostato un tempo massimo e lo raggiungi, la voce dice "Tempo massimo raggiunto".
+
+Premi Spazio per riascoltare l'ultimo video registrato nella stessa schermata e con le stesse opzioni di Alt. La schermata dice "Video" e i secondi, oppure "in pausa" se il video è in pausa. Se non è presente alcun video, un messaggio ti avvisa.
+
+Premi Alt per aprire le opzioni. Premi Esc per chiudere la fotocamera.
+
+Se sono presenti foto o video non ancora salvati quando premi Esc, WinGabriel chiede "Vuoi salvare la foto?", "Vuoi salvare il video?" oppure "Vuoi salvare i" seguito dal numero "file registrati?". Rispondi di sì per salvarli e uscire, oppure rispondi di no per scartarli.
+
+Le opzioni con Alt
+
+Mentre inquadri, premi Alt per aprire un elenco di opzioni. Durante la registrazione le opzioni non sono disponibili. Nell'elenco trovi queste voci:
+
+"Aiuto posizione": uno strumento per posizionarti correttamente davanti alla videocamera.
+
+"Orientamento": per scegliere tra orizzontale o verticale.
+
+"Avanzate": le regolazioni offerte dalla videocamera.
+
+"Risoluzione": per definire la risoluzione delle immagini.
+
+Una voce per l'audio di sottofondo.
+
+"Volume": per regolare il volume.
+
+"Effetti": per applicare effetti alla voce.
+
+"Sincronia": per la sincronizzazione dell'audio.
+
+"Tempo massimo": per impostare la durata massima della registrazione.
+
+"Salva": questa voce compare solo se sono presenti elementi da salvare.
+
+"Fotocamera": questa voce compare solo se il computer dispone di più videocamere e serve per passare a quella successiva.
+
+Se stai riascoltando un video, nell'elenco compare anche la voce "Dall'inizio".
+
+L'aiuto posizione
+
+La voce "Aiuto posizione" utilizza l'intelligenza artificiale Gemini per analizzare l'immagine e aiutarti a posizionarti correttamente davanti alla videocamera. Per usarla è necessaria la chiave di Gemini, da inserire nelle impostazioni dell'intelligenza artificiale. Senza la chiave, un messaggio ti avvisa.
+
+Quando apri l'aiuto posizione, la schermata dice "Aiuto posizione, richiesta" seguito da un numero "di 40". Premi Invio per richiedere un consiglio e la voce lo legge. Premi Alt sinistro per scrivere una nota che spiega la tua situazione, usando la voce "Nota per l'aiuto: spiega la tua situazione".
+
+Hai a disposizione quaranta richieste in totale. Quando terminano, un messaggio ti indica di uscire con Esc e di riaprire l'aiuto dalle opzioni per ricominciare.
+
+Le regolazioni avanzate
+
+Quando apri la voce "Avanzate" trovi le regolazioni offerte dalla videocamera, come luminosità, contrasto, esposizione, messa a fuoco, zoom e bilanciamento del bianco. Per ciascuna di queste regolazioni puoi scegliere tra "Automatico", "Valore" e "Predefinito".
+
+Le voci "Volume", "Effetti", "Sincronia" e il sottofondo funzionano nello stesso modo del registratore vocale.
+
+Salvare foto e video
+
+Foto e video rimangono da salvare finché non scegli l'opzione "Salva". Questa opzione compare solo se sono presenti elementi da salvare. Se hai registrato più file, puoi scegliere se salvare "Tutti" oppure "Solo l'ultimo". Alla fine la voce dice "Salvataggio finito".
+
+La posizione in cui salvi i file dipende dalla scelta effettuata nella voce "Dove salvare" delle impostazioni. Se hai scelto "Cartella utente", i video vengono salvati nella cartella Video dell'utente e le foto nella cartella Immagini, e il comando "Salva" richiede unicamente il nome del file. Se hai scelto "Da scegliere", il programma richiede ogni volta sia la cartella sia il nome.
+
+Le impostazioni della fotocamera
+
+Puoi modificare il comportamento della fotocamera aprendo la voce "Impostazioni della fotocamera" disponibile in Impostazioni, Applicazioni, Fotocamera. Nel menu trovi queste voci:
+
+"Modalità": per scegliere tra "Video" e "Foto".
+
+"Videocamera": per scegliere la videocamera.
+
+"Orientamento": per scegliere tra "Orizzontale" e "Verticale".
+
+"Risoluzione": per impostare la risoluzione.
+
+"Fotogrammi": per scegliere i fotogrammi.
+
+"Qualità": per scegliere tra "Alta", "Media" o "Bassa".
+
+"Dove salvare": per scegliere tra "Cartella utente" o "Da scegliere".
+
+"Avanzate": per le regolazioni avanzate.
+
+"Microfono": per scegliere il microfono.
+
+"Effetti": per gli effetti.
+
+"Sincronia": per la sincronizzazione.
+
+"Ripeti sottofondo": per ripetere l'audio di sottofondo.
+
+Puoi scegliere la modalità foto o video direttamente da questo menu. Dalla configurazione puoi anche calibrare la videocamera.
+
+Informazioni sui video
+
+I video registrano audio e immagini nello stesso file, già sincronizzati. Se hai applicato effetti alla voce o un sottofondo, il programma rielabora l'audio dopo la registrazione e lo unisce al video. Il sottofondo si ascolta durante la registrazione.

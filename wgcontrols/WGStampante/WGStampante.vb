@@ -1,4 +1,4 @@
-Imports Microsoft.Win32
+﻿Imports Microsoft.Win32
 Imports System
 Imports System.Collections.Generic
 Imports System.Diagnostics
@@ -222,17 +222,8 @@ Public Class WGStampante
     Private Const PRINTER_ENUM_LOCAL As UInteger = 2
     Private Const PRINTER_ENUM_CONNECTIONS As UInteger = 4
     Private Const PRINTER_ENUM_NAME As UInteger = &H8
-    Private Const PRINTER_ENUM_REMOTE As UInteger = &H10
-    Private Const PRINTER_ENUM_NETWORK As UInteger = &H40
     Private Const PRINTER_ENUM_CONTAINER As UInteger = &H8000
     Private Const PRINTER_ATTRIBUTE_NETWORK As UInteger = &H10
-    Private Const PRINTER_ATTRIBUTE_LOCAL As UInteger = &H40
-    Private Const RESOURCE_GLOBALNET As Integer = 2
-    Private Const RESOURCETYPE_ANY As Integer = 0
-    Private Const RESOURCETYPE_PRINT As Integer = 2
-    Private Const RESOURCEUSAGE_CONTAINER As Integer = 2
-    Private Const ERROR_NO_MORE_ITEMS As Integer = 259
-    Private Const ERROR_MORE_DATA As Integer = 234
     Private Const PRINTER_STATUS_PAPER_JAM As UInteger = &H8
     Private Const PRINTER_STATUS_PAPER_OUT As UInteger = &H10
     Private Const PRINTER_STATUS_PAPER_PROBLEM As UInteger = &H40
@@ -246,12 +237,10 @@ Public Class WGStampante
     Private Const PRINTER_STATUS_OUT_OF_MEMORY As UInteger = &H200000
     Private Const PRINTER_STATUS_DOOR_OPEN As UInteger = &H400000
     Private Const PRINTER_STATUS_ERROR As UInteger = &H2
-    Private Const JOB_STATUS_PAUSED As UInteger = &H1
     Private Const JOB_STATUS_ERROR As UInteger = &H2
     Private Const JOB_STATUS_DELETING As UInteger = &H4
     Private Const JOB_STATUS_OFFLINE As UInteger = &H20
     Private Const JOB_STATUS_PAPEROUT As UInteger = &H40
-    Private Const JOB_STATUS_PRINTING As UInteger = &H10
     Private Const JOB_STATUS_PRINTED As UInteger = &H80
     Private Const JOB_STATUS_DELETED As UInteger = &H100
     Private Const JOB_STATUS_USER_INTERVENTION As UInteger = &H400
@@ -711,7 +700,6 @@ Public Class WGStampante
             Return ""
         End Try
     End Function
-
 
     ' La cartella dei log: con il programma installato (Programmi\WinGabriel) %LocalAppData%\WinGabriel\logs, con quello portatile logs
     ' nella cartella del programma. Lo stesso criterio di WGPercorsiApplicazione, che qui non si può usare.

@@ -55,7 +55,6 @@ Partial Public Class MenuRubrica
     Private _chiaveRubricaDaRinominare As String = ""
     Private _chiaveAccountRubricaCorrente As String = ""
     Private _chiaveContattoCorrente As String = ""
-    Private _chiaveCategoriaCorrente As String = ""
     Private _chiaveAccountSinc As String = ""
     Private _elencoTabella As DataTable
     Private _rigaCorrente As DataRow
@@ -1807,16 +1806,12 @@ Partial Public Class MenuRubrica
                 _listaCategorie.aggiungiElemento(riga("Nome").ToString(), riga("ChiaveWG").ToString())
             Next
             _listaCategorie.aggiungiOpzione("Nuova categoria", AddressOf VoceNuovaCategoriaDaLista)
-            _listaCategorie.aggiungiOpzione("Elimina la categoria selezionata dopo invio", AddressOf VoceDummy)
             AddHandler _listaCategorie.ElementoSelezionato, AddressOf CategoriaSelezionata
             AddHandler _listaCategorie.escPremuto, AddressOf ListaCategorieAbbandonata
             _listaCategorie.avvia()
         Catch ex As Exception
             log.ScriviLog("MenuRubrica.VoceElencoCategorie: " & ex.Message)
         End Try
-    End Sub
-
-    Private Sub VoceDummy(sender As Object, e As EventArgs)
     End Sub
 
     Private Sub VoceNuovaCategoriaDaLista(sender As Object, e As EventArgs)

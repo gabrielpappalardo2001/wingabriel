@@ -20,8 +20,6 @@ Public NotInheritable Class WGTrascrittoreLocale
         Cohere = 3
     End Enum
 
-    Public Const ESITO_ANNULLATO As String = "annullato"
-
     Private Const NOME_CARTELLA_MODELLI As String = "modelli"
     Private Const NOME_FILE_VARIANTE As String = "parakeet_variante.txt"
     Private Const FILE_TOKEN As String = "tokens.txt"
@@ -40,9 +38,6 @@ Public NotInheritable Class WGTrascrittoreLocale
     Private Const SECONDI_BLOCCO_MASSIMO As Integer = 30
     Private Const CAMPIONI_FINESTRA_TAGLIO As Integer = FREQUENZA_CAMPIONAMENTO \ 10
     Private Const MINUTI_RILASCIO_INATTIVITA As Integer = 10
-    Private Const DIMENSIONE_BUFFER_SCARICAMENTO As Integer = 81920
-    Private Const MILLISECONDI_TIMEOUT_RISPOSTA As Integer = 60000
-    Private Const MILLISECONDI_TIMEOUT_LETTURA As Integer = 120000
 
     Private NotInheritable Class DatiVariante
         Public Property Nome As String
@@ -129,8 +124,6 @@ Public NotInheritable Class WGTrascrittoreLocale
             .MemoriaConsigliata = 12288L * MEGABYTE,
             .SpazioMinimo = 6144L * MEGABYTE}
     }
-
-    Private Const MINUTI_MASSIMI_ESTRAZIONE As Integer = 30
 
     Private Shared ReadOnly _bloccoVariante As New Object()
     Private Shared _varianteCaricata As Boolean = False
@@ -492,6 +485,70 @@ Public NotInheritable Class WGTrascrittoreLocale
     End Function
 
     ''' <summary>
+    ''' L'indirizzo dell'archivio della variante: per Cohere, l'ultimo pubblicato tra i modelli di sherpa-onnx (il nome contiene la data);
+    ''' se GitHub non risponde, quello conosciuto.
+    ''' </summary>
+    Private Shared Function IndirizzoArchivioAttuale(datiVariante As DatiVariante) As String
+        Try
+            If String.IsNullOrEmpty(datiVariante.IndirizzoArchivio) Then Return ""
+            Dim prefisso As String = System.Text.RegularExpressions.Regex.Replace(Path.GetFileName(datiVariante.IndirizzoArchivio), "-\d{4}-\d{2}-\d{2}\.tar\.bz2$", "-")
+            ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol Or SecurityProtocolType.Tls12
+            Using client As New System.Net.Http.HttpClient()
+                client.Timeout = TimeSpan.FromSeconds(20)
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("WinGabriel")
+                Dim uscita As Newtonsoft.Json.Linq.JObject = Newtonsoft.Json.Linq.JObject.Parse(client.GetStringAsync("https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/asr-models").GetAwaiter().GetResult())
+                Dim migliore As String = ""
+                For Each pacchetto As Newtonsoft.Json.Linq.JToken In CType(uscita("assets"), Newtonsoft.Json.Linq.JArray)
+                    Dim nome As String = CStr(pacchetto("name"))
+                    If Not nome.StartsWith(prefisso, StringComparison.OrdinalIgnoreCase) OrElse Not nome.EndsWith(".tar.bz2", StringComparison.OrdinalIgnoreCase) Then Continue For
+                    If String.Compare(nome, Path.GetFileName(migliore), StringComparison.OrdinalIgnoreCase) > 0 Then migliore = CStr(pacchetto("browser_download_url"))
+                Next
+                If migliore <> "" Then Return migliore
+            End Using
+        Catch ex As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.IndirizzoArchivioAttuale: {ex.Message}")
+        End Try
+        Return datiVariante.IndirizzoArchivio
+    End Function
+
+    ''' <summary>I file della variante: sempre l'ultima versione pubblicata. soloMancanti lascia fuori quelli già completi.</summary>
+    Private Shared Function ElementiVariante(variante As VarianteModello, soloMancanti As Boolean) As List(Of ElementoModello)
+        Dim datiVariante As DatiVariante = Dati(variante)
+        Dim elementi As New List(Of ElementoModello)()
+        If Not String.IsNullOrEmpty(datiVariante.IndirizzoArchivio) Then
+            elementi.Add(New ElementoModello() With {.Indirizzo = IndirizzoArchivioAttuale(datiVariante), .NomeFile = "modello.tar.bz2", .DimensioneMinima = 100L * MEGABYTE, .Estrazione = TipoEstrazioneModello.TarBz2})
+            Return elementi
+        End If
+        For indice As Integer = 0 To datiVariante.NomiFile.Length - 1
+            If soloMancanti AndAlso FileCompleto(PercorsoFile(variante, datiVariante.NomiFile(indice)), datiVariante.DimensioniMinime(indice)) Then Continue For
+            elementi.Add(New ElementoModello() With {.Indirizzo = datiVariante.IndirizzoBase & datiVariante.NomiFile(indice), .NomeFile = datiVariante.NomiFile(indice), .DimensioneMinima = datiVariante.DimensioniMinime(indice)})
+        Next
+        Return elementi
+    End Function
+
+    Private Shared Function GruppoVariante(variante As VarianteModello) As GruppoModelli
+        Dim datiVariante As DatiVariante = Dati(variante)
+        Dim daArchivio As Boolean = Not String.IsNullOrEmpty(datiVariante.IndirizzoArchivio)
+        Return New GruppoModelli With {
+            .Chiave = "trascrittore-" & variante.ToString(),
+            .Descrizione = "modello vocale locale " & datiVariante.Nome,
+            .Elementi = Function() ElementiVariante(variante, False),
+            .Installato = Function() ModelloPresente(variante),
+            .Installa = Function(temporanea As String, scaricati As List(Of ElementoModello)) InstallaModello(variante, temporanea, daArchivio)}
+    End Function
+
+    ''' <summary>Registra le varianti del modello vocale locale per l'aggiornamento automatico (si controllano solo quelle installate).</summary>
+    Public Shared Sub RegistraAggiornamenti()
+        Try
+            For Each variante As VarianteModello In [Enum].GetValues(GetType(VarianteModello))
+                AggiornamentoModelli.Registra(GruppoVariante(variante))
+            Next
+        Catch ex As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.RegistraAggiornamenti: {ex.Message}")
+        End Try
+    End Sub
+
+    ''' <summary>
     ''' Avvia nel centro di controllo lo scaricamento del modello della versione scelta, con la percentuale e senza attese. Restituisce ""
     ''' se è partito (o se il modello c'è già), altrimenti il motivo per cui non può partire. Alla fine alTermine riceve "" se il modello
     ''' è pronto, "annullato" se si è annullato, altrimenti il motivo del fallimento.
@@ -506,25 +563,16 @@ Public NotInheritable Class WGTrascrittoreLocale
                 Return ""
             End If
 
-            Dim cartella As String = CartellaModello(variante)
-            Dim elementi As New List(Of ElementoModello)()
             Dim daArchivio As Boolean = Not String.IsNullOrEmpty(datiVariante.IndirizzoArchivio)
-            If daArchivio Then
-                If Not File.Exists(Path.Combine(Environment.SystemDirectory, "tar.exe")) Then Return "Per estrarre il modello " & datiVariante.Nome & " serve tar.exe, presente in Windows 10 dalla versione 1803 e in Windows 11, che su questo computer manca."
-                elementi.Add(New ElementoModello() With {.Indirizzo = datiVariante.IndirizzoArchivio, .NomeFile = "modello.tar.bz2", .DimensioneMinima = 100L * MEGABYTE, .Estrazione = TipoEstrazioneModello.TarBz2})
-            Else
-                For indice As Integer = 0 To datiVariante.NomiFile.Length - 1
-                    If FileCompleto(PercorsoFile(variante, datiVariante.NomiFile(indice)), datiVariante.DimensioniMinime(indice)) Then Continue For
-                    elementi.Add(New ElementoModello() With {.Indirizzo = datiVariante.IndirizzoBase & datiVariante.NomiFile(indice) & "?download=true", .NomeFile = datiVariante.NomiFile(indice), .DimensioneMinima = datiVariante.DimensioniMinime(indice)})
-                Next
-            End If
+            If daArchivio AndAlso Not File.Exists(Path.Combine(Environment.SystemDirectory, "tar.exe")) Then Return "Per estrarre il modello " & datiVariante.Nome & " serve tar.exe, presente in Windows 10 dalla versione 1803 e in Windows 11, che su questo computer manca."
+            Dim elementi As List(Of ElementoModello) = ElementiVariante(variante, True)
 
             ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol Or SecurityProtocolType.Tls12
             Dim installa As Func(Of String, String) =
                 Function(temporanea As String) As String
                     Return InstallaModello(variante, temporanea, daArchivio)
                 End Function
-            WGCentroDiControllo.GetInstance().AggiungiScaricamentoModelli("trascrittore-" & variante.ToString(), "modello vocale locale " & datiVariante.Nome, elementi, installa, alTermine)
+            AggiornamentoModelli.Scarica(GruppoVariante(variante), elementi, alTermine)
             Return ""
         Catch ex As Exception
             log.ScriviLog($"WGTrascrittoreLocale.ScaricaModello: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
@@ -539,7 +587,11 @@ Public NotInheritable Class WGTrascrittoreLocale
             Dim cartella As String = CartellaModello(variante)
             Directory.CreateDirectory(cartella)
             For Each nomeFile As String In datiVariante.NomiFile
-                Dim origine As String = If(daArchivio, Path.Combine(temporanea, "modello", datiVariante.CartellaArchivio, nomeFile), Path.Combine(temporanea, nomeFile))
+                Dim origine As String = Path.Combine(temporanea, nomeFile)
+                If daArchivio Then
+                    Dim trovati As String() = If(Directory.Exists(Path.Combine(temporanea, "modello")), Directory.GetFiles(Path.Combine(temporanea, "modello"), nomeFile, SearchOption.AllDirectories), New String() {})
+                    origine = If(trovati.Length > 0, trovati(0), Path.Combine(temporanea, "modello", datiVariante.CartellaArchivio, nomeFile))
+                End If
                 Dim destinazione As String = Path.Combine(cartella, nomeFile)
                 If Not File.Exists(origine) Then
                     If File.Exists(destinazione) Then Continue For
@@ -700,9 +752,94 @@ Public NotInheritable Class WGTrascrittoreLocale
         configurazione.ModelConfig.Debug = 0
         configurazione.ModelConfig.Provider = "cpu"
         configurazione.ModelConfig.ModelType = "nemo_transducer"
-        configurazione.DecodingMethod = "greedy_search"
-        configurazione.MaxActivePaths = 4
-        Return New OfflineRecognizer(configurazione)
+        ' Ricerca a fasci (beam search) sempre attiva, non solo con le parole suggerite: valuta più ipotesi in parallelo e regge meglio le
+        ' pronunce imprecise (r moscia, erre resa come elle o vu, consonanti addolcite) rispetto alla decodifica greedy (una sola ipotesi).
+        configurazione.DecodingMethod = "modified_beam_search"
+        configurazione.MaxActivePaths = PERCORSI_ATTIVI_RICERCA
+        ' Parole suggerite: il modello le preferisce quando l'audio le può contenere (nomi di luogo, parole dei comandi). Se non si riesce a
+        ' prepararle, o il motore non le accetta, si decodifica nel modo di prima.
+        Dim fileSuggerite As String = If(UsaParoleSuggerite, PreparaParoleSuggerite(variante), "")
+        If fileSuggerite <> "" Then
+            Try
+                configurazione.DecodingMethod = "modified_beam_search"
+                configurazione.HotwordsFile = fileSuggerite
+                configurazione.HotwordsScore = PUNTEGGIO_PAROLE_SUGGERITE
+                configurazione.ModelConfig.ModelingUnit = "bpe"
+                configurazione.ModelConfig.BpeVocab = Path.Combine(CartellaModello(variante), FILE_VOCABOLARIO)
+                Return New OfflineRecognizer(configurazione)
+            Catch exSuggerite As Exception
+                log.ScriviLog($"WGTrascrittoreLocale.CreaRiconoscitore (parole suggerite): {exSuggerite.Message}")
+                configurazione.HotwordsFile = ""
+                configurazione.HotwordsScore = 0.0F
+                configurazione.ModelConfig.ModelingUnit = ""
+                configurazione.ModelConfig.BpeVocab = ""
+            End Try
+        End If
+        ' Ricerca a fasci senza parole suggerite; solo se il motore non la accetta si ripiega sulla decodifica greedy (una sola ipotesi per volta).
+        Try
+            Return New OfflineRecognizer(configurazione)
+        Catch exFasci As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.CreaRiconoscitore (ricerca a fasci): {exFasci.Message}")
+            configurazione.DecodingMethod = "greedy_search"
+            configurazione.MaxActivePaths = 4
+            Return New OfflineRecognizer(configurazione)
+        End Try
+    End Function
+
+    Private Const PERCORSI_ATTIVI_RICERCA As Integer = 8
+
+    Private Const FILE_VOCABOLARIO As String = "bpe.vocab"
+    Private Const FILE_PAROLE_SUGGERITE As String = "parole-suggerite.txt"
+    Private Const PUNTEGGIO_PAROLE_SUGGERITE As Single = 1.5F
+    Private Shared _paroleSuggerite As String() = New String() {}
+
+    ''' <summary>Falso solo per i confronti del banco di prova: si decodifica senza parole suggerite.</summary>
+    Public Shared Property UsaParoleSuggerite As Boolean = True
+
+    ''' <summary>Le parole che il riconoscimento deve preferire (nome della parola di attivazione, verbi dei comandi, comuni italiani).</summary>
+    Public Shared Property ParoleSuggerite As String()
+        Get
+            Return _paroleSuggerite
+        End Get
+        Set(valore As String())
+            _paroleSuggerite = If(valore, New String() {})
+        End Set
+    End Property
+
+    Private Shared Function PreparaParoleSuggerite(variante As VarianteModello) As String
+        Try
+            If _paroleSuggerite.Length = 0 Then Return ""
+            Dim cartella As String = CartellaModello(variante)
+            Dim vocabolario As String = Path.Combine(cartella, FILE_VOCABOLARIO)
+            If Not File.Exists(vocabolario) Then
+                Dim righe As New List(Of String)
+                Dim posizione As Integer = 0
+                For Each riga As String In File.ReadAllLines(PercorsoFile(variante, FILE_TOKEN))
+                    Dim pezzi As String() = riga.Split(" "c)
+                    If pezzi.Length < 2 Then Continue For
+                    Dim pezzo As String = String.Join(" ", pezzi, 0, pezzi.Length - 1)
+                    posizione += 1
+                    If pezzo.StartsWith("<", StringComparison.Ordinal) Then Continue For
+                    righe.Add(pezzo & vbTab & (-posizione / 100.0F).ToString("0.0000", Globalization.CultureInfo.InvariantCulture))
+                Next
+                File.WriteAllLines(vocabolario, righe, New Text.UTF8Encoding(False))
+            End If
+            Dim elenco As New List(Of String)
+            Dim viste As New HashSet(Of String)(StringComparer.Ordinal)
+            For Each parola As String In _paroleSuggerite
+                Dim pulita As String = If(parola, "").Trim()
+                If pulita.Length < 4 Then Continue For
+                ' una parola può portare il suo punteggio ("posta :2.5"); senza, vale quello comune
+                If Not viste.Add(pulita) Then Continue For
+                elenco.Add(If(pulita.Contains(" :"), pulita, pulita & " :" & PUNTEGGIO_PAROLE_SUGGERITE.ToString("0.0", Globalization.CultureInfo.InvariantCulture)))
+            Next
+            Dim fileParole As String = Path.Combine(cartella, FILE_PAROLE_SUGGERITE)
+            File.WriteAllLines(fileParole, elenco, New Text.UTF8Encoding(False))
+            Return fileParole
+        Catch ex As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.PreparaParoleSuggerite: {ex.Message}")
+            Return ""
+        End Try
     End Function
 
     Private Shared Function AssicuraRiconoscitore(ByRef errore As String) As Boolean
@@ -793,6 +930,7 @@ Public NotInheritable Class WGTrascrittoreLocale
                 campioni(indice) = BitConverter.ToInt16(audio, indice * 2) / 32768.0F
             Next
             If campioni.Length > SECONDI_BLOCCO_MASSIMO * frequenza Then Return TrascriviCampioni(campioni, frequenza, errore)
+            campioni = NormalizzaCampioni(campioni)
 
             SyncLock _bloccoRiconoscitore
                 If Not AssicuraRiconoscitore(errore) Then Return ""
@@ -905,6 +1043,7 @@ Public NotInheritable Class WGTrascrittoreLocale
         Try
             If campioni Is Nothing OrElse campioni.Length = 0 Then Return ""
             If frequenza <= 0 Then frequenza = FREQUENZA_CAMPIONAMENTO
+            campioni = NormalizzaCampioni(campioni)
 
             SyncLock _bloccoRiconoscitore
                 If Not AssicuraRiconoscitore(errore) Then Return ""
@@ -928,6 +1067,426 @@ Public NotInheritable Class WGTrascrittoreLocale
         End Try
     End Function
 
+    Private Const SOGLIA_SILENZIO As Single = 0.003F
+    Private Const PICCO_OBIETTIVO As Single = 0.7F
+    Private Const GUADAGNO_MASSIMO As Single = 8.0F
+    Private Const CASELLE_ISTOGRAMMA As Integer = 2048
+    Private Const FRAZIONE_PICCO As Double = 0.999
+
+    ''' <summary>
+    ''' Toglie l'eventuale scostamento continuo e porta al giusto livello le voci basse (microfono lontano, parlato sommesso o biascicato):
+    ''' il livello si misura senza i picchi isolati (scatti, colpi di microfono), quindi un click non impedisce di amplificare la voce.
+    ''' Non cambia la durata, perciò i tempi delle parole restano corretti.
+    ''' </summary>
+    Private Shared Function NormalizzaCampioni(campioni As Single()) As Single()
+        Try
+            If campioni Is Nothing OrElse campioni.Length = 0 Then Return campioni
+            Dim somma As Double = 0
+            For indice As Integer = 0 To campioni.Length - 1
+                somma += campioni(indice)
+            Next
+            Dim media As Single = CSng(somma / campioni.Length)
+
+            Dim caselle(CASELLE_ISTOGRAMMA - 1) As Integer
+            For indice As Integer = 0 To campioni.Length - 1
+                Dim valore As Single = Math.Abs(campioni(indice) - media)
+                Dim casella As Integer = CInt(Math.Min(CSng(CASELLE_ISTOGRAMMA - 1), valore * CASELLE_ISTOGRAMMA))
+                caselle(casella) += 1
+            Next
+            Dim soglia As Long = CLng(Math.Ceiling(campioni.Length * FRAZIONE_PICCO))
+            Dim accumulati As Long = 0
+            Dim picco As Single = 1.0F
+            For casella As Integer = 0 To CASELLE_ISTOGRAMMA - 1
+                accumulati += caselle(casella)
+                If accumulati >= soglia Then
+                    picco = (casella + 1) / CSng(CASELLE_ISTOGRAMMA)
+                    Exit For
+                End If
+            Next
+            If picco < SOGLIA_SILENZIO Then Return campioni
+
+            Dim guadagno As Single = Math.Min(GUADAGNO_MASSIMO, PICCO_OBIETTIVO / picco)
+            If guadagno < 1.0F Then guadagno = 1.0F
+            Dim risultato(campioni.Length - 1) As Single
+            For indice As Integer = 0 To campioni.Length - 1
+                Dim valore As Single = (campioni(indice) - media) * guadagno
+                If valore > 1.0F Then valore = 1.0F
+                If valore < -1.0F Then valore = -1.0F
+                risultato(indice) = valore
+            Next
+            Return risultato
+        Catch ex As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.NormalizzaCampioni: {ex.Message}")
+            Return campioni
+        End Try
+    End Function
+
+    ' ---- Correzione delle pronunce imprecise, con riconoscimento automatico del tipo di r -----------------------------------------------
+    ' Chi ha la r moscia produce al suo posto suoni diversi: liquidi (l, v, w: "Woma" per Roma) oppure gutturali (c, g, ch: "oche" per ore).
+    ' Il modello scrive ciò che sente. Una parola trascritta che differisce da una parola nota (parole suggerite e parole comuni con la r)
+    ' soltanto per questi suoni viene riportata alla parola nota, purché la corrispondenza sia unica e la parola trascritta non sia a sua
+    ' volta una parola comune (sola, male, reggi...).
+    ' Non occorre dire che tipo di r si ha: ogni volta che si nota uno scambio, lo si conta per il suo tipo; quando un tipo è stato visto
+    ' abbastanza spesso, su parole diverse e rispetto alle parole con la r pronunciate bene, la correzione di quel tipo si attiva da sola.
+    ' Il profilo imparato si salva su file e si può azzerare con AzzeraProfiloErre.
+
+    Private Const LUNGHEZZA_MINIMA_FONETICA As Integer = 3
+    Private Const PROVE_MINIME_ERRE As Integer = 3
+    Private Const PAROLE_DIVERSE_MINIME_ERRE As Integer = 2
+    Private Const QUOTA_MINIMA_ERRE As Double = 0.2
+    Private Const TOTALE_MASSIMO_PROVE_ERRE As Integer = 2000
+    Private Const PAROLE_MEMORIZZATE_MASSIMO As Integer = 20
+    Private Const SECONDI_SALVATAGGIO_PROFILO As Integer = 20
+    Private Const NOME_FILE_PROFILO_ERRE As String = "profilo_erre.txt"
+
+    ''' <summary>Quali suoni il parlante usa al posto della r: Liquide = l, v, w; Gutturali = c, g, k, h, ch, gh (r uvulare, "ore" sentito "oche").</summary>
+    <Flags>
+    Public Enum ScambiErre
+        Nessuno = 0
+        Liquide = 1
+        Gutturali = 2
+    End Enum
+
+    Private Shared ReadOnly _modiRilevamento As ScambiErre() = New ScambiErre() {ScambiErre.Liquide, ScambiErre.Gutturali, ScambiErre.Liquide Or ScambiErre.Gutturali}
+
+    Private Shared ReadOnly _bloccoIndiceFonetico As New Object()
+    Private Shared _indici As Dictionary(Of ScambiErre, Dictionary(Of String, String)) = Nothing
+    Private Shared _paroleSuggeriteEsatte As HashSet(Of String) = Nothing
+    Private Shared _elencoDellIndice As String() = Nothing
+
+    Private Shared ReadOnly _bloccoProfiloErre As New Object()
+    Private Shared _profiloCaricato As Boolean = False
+    Private Shared _profiloModificato As Boolean = False
+    Private Shared _ultimoSalvataggioProfilo As DateTime = DateTime.MinValue
+    Private Shared _proveLiquide As Integer = 0
+    Private Shared _proveGutturali As Integer = 0
+    Private Shared _corretteConErre As Integer = 0
+    Private Shared ReadOnly _paroleLiquide As New HashSet(Of String)(StringComparer.Ordinal)
+    Private Shared ReadOnly _paroleGutturali As New HashSet(Of String)(StringComparer.Ordinal)
+    Private Shared _scambiErreForzati As ScambiErre = ScambiErre.Nessuno
+
+    ''' <summary>Falso per disattivare del tutto la correzione fonetica.</summary>
+    Public Shared Property CorreggiPronuncia As Boolean = True
+
+    ''' <summary>Vero (predefinito): il tipo di r si impara da solo osservando le trascrizioni. Falso: valgono solo i tipi forzati con ScambiErreAttivi.</summary>
+    Public Shared Property RilevaScambiErreAutomaticamente As Boolean = True
+
+    ''' <summary>I tipi di scambio imparati finora dal profilo automatico.</summary>
+    Public Shared ReadOnly Property ScambiErreRilevati As ScambiErre
+        Get
+            Try
+                CaricaProfiloErre()
+                SyncLock _bloccoProfiloErre
+                    Dim risultato As ScambiErre = ScambiErre.Nessuno
+                    If ClasseConfermata(_proveLiquide, _paroleLiquide.Count) Then risultato = risultato Or ScambiErre.Liquide
+                    If ClasseConfermata(_proveGutturali, _paroleGutturali.Count) Then risultato = risultato Or ScambiErre.Gutturali
+                    Return risultato
+                End SyncLock
+            Catch ex As Exception
+                log.ScriviLog($"WGTrascrittoreLocale.ScambiErreRilevati: {ex.Message}")
+                Return ScambiErre.Nessuno
+            End Try
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' I tipi di scambio effettivamente corretti: quelli imparati (se il rilevamento automatico è attivo) più quelli forzati.
+    ''' L'assegnazione forza un tipo a mano, senza aspettare che lo si impari.
+    ''' </summary>
+    Public Shared Property ScambiErreAttivi As ScambiErre
+        Get
+            Dim risultato As ScambiErre = _scambiErreForzati
+            If RilevaScambiErreAutomaticamente Then risultato = risultato Or ScambiErreRilevati
+            Return risultato
+        End Get
+        Set(valore As ScambiErre)
+            _scambiErreForzati = valore
+        End Set
+    End Property
+
+    Private Shared Function ClasseConfermata(prove As Integer, paroleDiverse As Integer) As Boolean
+        If prove < PROVE_MINIME_ERRE OrElse paroleDiverse < PAROLE_DIVERSE_MINIME_ERRE Then Return False
+        Return prove / CDbl(prove + _corretteConErre) >= QUOTA_MINIMA_ERRE
+    End Function
+
+    Private Shared Function PercorsoProfiloErre() As String
+        Try
+            Return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, NOME_CARTELLA_MODELLI, NOME_FILE_PROFILO_ERRE)
+        Catch ex As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.PercorsoProfiloErre: {ex.Message}")
+            Return NOME_FILE_PROFILO_ERRE
+        End Try
+    End Function
+
+    Private Shared Sub CaricaProfiloErre()
+        SyncLock _bloccoProfiloErre
+            If _profiloCaricato Then Return
+            _profiloCaricato = True
+            Try
+                Dim percorso As String = PercorsoProfiloErre()
+                If Not File.Exists(percorso) Then Return
+                For Each riga As String In File.ReadAllLines(percorso)
+                    Dim separatore As Integer = riga.IndexOf("="c)
+                    If separatore <= 0 Then Continue For
+                    Dim nome As String = riga.Substring(0, separatore).Trim()
+                    Dim valore As String = riga.Substring(separatore + 1).Trim()
+                    Dim numero As Integer
+                    Select Case nome
+                        Case "liquide"
+                            If Integer.TryParse(valore, numero) AndAlso numero >= 0 Then _proveLiquide = numero
+                        Case "gutturali"
+                            If Integer.TryParse(valore, numero) AndAlso numero >= 0 Then _proveGutturali = numero
+                        Case "corrette"
+                            If Integer.TryParse(valore, numero) AndAlso numero >= 0 Then _corretteConErre = numero
+                        Case "parole-liquide"
+                            For Each parola As String In valore.Split(","c)
+                                If parola.Trim() <> "" AndAlso _paroleLiquide.Count < PAROLE_MEMORIZZATE_MASSIMO Then _paroleLiquide.Add(parola.Trim())
+                            Next
+                        Case "parole-gutturali"
+                            For Each parola As String In valore.Split(","c)
+                                If parola.Trim() <> "" AndAlso _paroleGutturali.Count < PAROLE_MEMORIZZATE_MASSIMO Then _paroleGutturali.Add(parola.Trim())
+                            Next
+                    End Select
+                Next
+            Catch ex As Exception
+                log.ScriviLog($"WGTrascrittoreLocale.CaricaProfiloErre: {ex.Message}")
+            End Try
+        End SyncLock
+    End Sub
+
+    ''' <summary>Salva su file il profilo imparato, se è cambiato dall'ultimo salvataggio.</summary>
+    Public Shared Sub SalvaProfiloErre()
+        Try
+            SyncLock _bloccoProfiloErre
+                If Not _profiloModificato Then Return
+                Dim percorso As String = PercorsoProfiloErre()
+                Directory.CreateDirectory(Path.GetDirectoryName(percorso))
+                Dim righe As New List(Of String) From {
+                    "liquide=" & _proveLiquide.ToString(Globalization.CultureInfo.InvariantCulture),
+                    "gutturali=" & _proveGutturali.ToString(Globalization.CultureInfo.InvariantCulture),
+                    "corrette=" & _corretteConErre.ToString(Globalization.CultureInfo.InvariantCulture),
+                    "parole-liquide=" & String.Join(",", _paroleLiquide),
+                    "parole-gutturali=" & String.Join(",", _paroleGutturali)}
+                File.WriteAllLines(percorso, righe, New Text.UTF8Encoding(False))
+                _profiloModificato = False
+                _ultimoSalvataggioProfilo = DateTime.UtcNow
+            End SyncLock
+        Catch ex As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.SalvaProfiloErre: {ex.Message}")
+        End Try
+    End Sub
+
+    ''' <summary>Dimentica quanto imparato sul tipo di r (da usare se il profilo è sbagliato o cambia il parlante).</summary>
+    Public Shared Sub AzzeraProfiloErre()
+        Try
+            SyncLock _bloccoProfiloErre
+                _profiloCaricato = True
+                _proveLiquide = 0
+                _proveGutturali = 0
+                _corretteConErre = 0
+                _paroleLiquide.Clear()
+                _paroleGutturali.Clear()
+                _profiloModificato = True
+            End SyncLock
+            _ultimoSalvataggioProfilo = DateTime.MinValue
+            SalvaProfiloErre()
+        Catch ex As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.AzzeraProfiloErre: {ex.Message}")
+        End Try
+    End Sub
+
+    ' classe = Liquide o Gutturali: si è visto uno scambio di quel tipo; classe = Nessuno: una parola con la r è stata scritta giusta.
+    Private Shared Sub RegistraEsitoErre(classe As ScambiErre, parola As String)
+        Try
+            CaricaProfiloErre()
+            Dim salva As Boolean = False
+            SyncLock _bloccoProfiloErre
+                If classe = ScambiErre.Liquide Then
+                    _proveLiquide += 1
+                    If _paroleLiquide.Count < PAROLE_MEMORIZZATE_MASSIMO Then _paroleLiquide.Add(parola)
+                ElseIf classe = ScambiErre.Gutturali Then
+                    _proveGutturali += 1
+                    If _paroleGutturali.Count < PAROLE_MEMORIZZATE_MASSIMO Then _paroleGutturali.Add(parola)
+                Else
+                    _corretteConErre += 1
+                End If
+                If _proveLiquide + _proveGutturali + _corretteConErre > TOTALE_MASSIMO_PROVE_ERRE Then
+                    _proveLiquide \= 2
+                    _proveGutturali \= 2
+                    _corretteConErre \= 2
+                End If
+                _profiloModificato = True
+                salva = (DateTime.UtcNow - _ultimoSalvataggioProfilo).TotalSeconds >= SECONDI_SALVATAGGIO_PROFILO
+            End SyncLock
+            If salva Then SalvaProfiloErre()
+        Catch ex As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.RegistraEsitoErre: {ex.Message}")
+        End Try
+    End Sub
+
+    ' Parole di uso comune con la r: entrano sempre nell'indice fonetico (non diventano parole suggerite per il riconoscimento): servono a
+    ' riportare "oche" a "ore" e simili, e a contare quante volte la r è stata scritta giusta.
+    Private Shared ReadOnly _paroleFrequentiConErre As String() = {
+        "ore", "ora", "sera", "prego", "favore", "parola", "parole", "grazie", "errore", "numero", "giorno", "giorni", "ripeti", "ripetere",
+        "aprire", "chiudere", "scrivere", "cartella", "programma", "ricorda", "ricordami", "orologio", "quarto", "trenta", "marzo", "aprile",
+        "martedì", "mercoledì", "venerdì", "correggi", "correggere", "indietro", "leggere", "leggi", "ricerca", "cerca"}
+
+    Private Shared ReadOnly _paroleComuniDaNonCorreggere As New HashSet(Of String)(New String() {
+        "sola", "sora", "male", "mare", "mela", "mera", "pelo", "pero", "palo", "paro", "pala", "para", "vela", "vera", "vola", "volo", "sala",
+        "sara", "cara", "cala", "caro", "calo", "cura", "lana", "rana", "luna", "runa", "lato", "rato", "lama", "rama", "lupo", "lari", "pure",
+        "pule", "alto", "arto", "corte", "colte", "carta", "porta", "forte", "parte", "sole", "sore", "vero", "velo", "giro", "tela", "tera",
+        "terra", "palla", "parla", "parli", "perle", "mille", "sapere", "valore", "colore", "calore", "rumore", "lavoro",
+        "volta", "ripete", "vorrei", "vorrai", "lavare", "pulire", "lista", "salvare", "reggi", "reggere", "cerco", "certo", "corso", "gorgo"}, StringComparer.Ordinal)
+    Private Shared _paroleUtenteDaNonCorreggere As New HashSet(Of String)(StringComparer.Ordinal)
+
+    ''' <summary>Parole comuni che non vanno mai toccate dalla correzione fonetica, oltre a quelle già previste.</summary>
+    Public Shared Property ParoleDaNonCorreggere As String()
+        Get
+            Dim elenco(_paroleUtenteDaNonCorreggere.Count - 1) As String
+            _paroleUtenteDaNonCorreggere.CopyTo(elenco)
+            Return elenco
+        End Get
+        Set(valore As String())
+            Dim nuove As New HashSet(Of String)(StringComparer.Ordinal)
+            If valore IsNot Nothing Then
+                For Each parola As String In valore
+                    Dim normale As String = NormalizzaParolaCompitazione(If(parola, "").Trim())
+                    If normale <> "" Then nuove.Add(normale)
+                Next
+            End If
+            _paroleUtenteDaNonCorreggere = nuove
+        End Set
+    End Property
+
+    ' Le lettere che si scambiano con la r valgono tutte "R" nella chiave: l, v, w (liquide) e c, g, k, h con i gruppi ch, gh (gutturali).
+    ' La chiave può quindi essere più corta della parola ("oche" e "ore" hanno la stessa chiave "oRe").
+    Private Shared Function ChiaveFonetica(parola As String, modo As ScambiErre) As String
+        Dim normale As String = NormalizzaParolaCompitazione(parola)
+        Dim liquide As Boolean = (modo And ScambiErre.Liquide) <> 0
+        Dim gutturali As Boolean = (modo And ScambiErre.Gutturali) <> 0
+        Dim chiave As New Text.StringBuilder(normale.Length)
+        Dim posizione As Integer = 0
+        While posizione < normale.Length
+            Dim carattere As Char = normale(posizione)
+            If gutturali AndAlso (carattere = "c"c OrElse carattere = "g"c) AndAlso posizione + 1 < normale.Length AndAlso normale(posizione + 1) = "h"c Then
+                chiave.Append("R"c)
+                posizione += 2
+                Continue While
+            End If
+            If carattere = "r"c OrElse (liquide AndAlso (carattere = "l"c OrElse carattere = "v"c OrElse carattere = "w"c)) OrElse
+               (gutturali AndAlso (carattere = "c"c OrElse carattere = "g"c OrElse carattere = "k"c OrElse carattere = "h"c)) Then
+                chiave.Append("R"c)
+            Else
+                chiave.Append(carattere)
+            End If
+            posizione += 1
+        End While
+        Return chiave.ToString()
+    End Function
+
+    Private Shared Sub AssicuraIndici()
+        SyncLock _bloccoIndiceFonetico
+            If _indici IsNot Nothing AndAlso Object.ReferenceEquals(_elencoDellIndice, _paroleSuggerite) Then Return
+            Dim nuovi As New Dictionary(Of ScambiErre, Dictionary(Of String, String))()
+            Dim ambigue As New Dictionary(Of ScambiErre, HashSet(Of String))()
+            For Each modo As ScambiErre In _modiRilevamento
+                nuovi(modo) = New Dictionary(Of String, String)(StringComparer.Ordinal)
+                ambigue(modo) = New HashSet(Of String)(StringComparer.Ordinal)
+            Next
+            Dim esatte As New HashSet(Of String)(StringComparer.Ordinal)
+            Try
+                Dim sorgenti As New List(Of String)(_paroleSuggerite)
+                sorgenti.AddRange(_paroleFrequentiConErre)
+                For Each voce As String In sorgenti
+                    Dim testo As String = If(voce, "").Trim()
+                    Dim posizionePunteggio As Integer = testo.IndexOf(" :", StringComparison.Ordinal)
+                    If posizionePunteggio >= 0 Then testo = testo.Substring(0, posizionePunteggio)
+                    For Each pezzo As String In testo.Split(" "c)
+                        Dim parola As String = pezzo.Trim()
+                        If parola.Length < LUNGHEZZA_MINIMA_FONETICA Then Continue For
+                        Dim normale As String = NormalizzaParolaCompitazione(parola)
+                        esatte.Add(normale)
+                        For Each modo As ScambiErre In _modiRilevamento
+                            Dim chiave As String = ChiaveFonetica(parola, modo)
+                            If chiave = normale Then Continue For ' nessuna lettera scambiabile in questo modo: niente da correggere
+                            Dim esistente As String = Nothing
+                            If nuovi(modo).TryGetValue(chiave, esistente) Then
+                                If NormalizzaParolaCompitazione(esistente) <> normale Then ambigue(modo).Add(chiave)
+                            Else
+                                nuovi(modo)(chiave) = parola
+                            End If
+                        Next
+                    Next
+                Next
+                For Each modo As ScambiErre In _modiRilevamento
+                    For Each chiave As String In ambigue(modo)
+                        nuovi(modo).Remove(chiave)
+                    Next
+                Next
+            Catch ex As Exception
+                log.ScriviLog($"WGTrascrittoreLocale.AssicuraIndici: {ex.Message}")
+                For Each modo As ScambiErre In _modiRilevamento
+                    nuovi(modo).Clear()
+                Next
+            End Try
+            _paroleSuggeriteEsatte = esatte
+            _indici = nuovi
+            _elencoDellIndice = _paroleSuggerite
+        End SyncLock
+    End Sub
+
+    Private Shared Function CorreggiParolaFonetica(corrispondenza As Text.RegularExpressions.Match, indici As Dictionary(Of ScambiErre, Dictionary(Of String, String)), esatte As HashSet(Of String), attivi As ScambiErre) As String
+        Try
+            Dim parola As String = corrispondenza.Value
+            If parola.Length < LUNGHEZZA_MINIMA_FONETICA Then Return parola
+            Dim normale As String = NormalizzaParolaCompitazione(parola)
+            If esatte.Contains(normale) Then
+                ' una parola nota con la r scritta giusta: serve a distinguere chi ha davvero uno scambio da chi no
+                If normale.IndexOf("r"c) >= 0 Then RegistraEsitoErre(ScambiErre.Nessuno, normale)
+                Return parola
+            End If
+            If _paroleComuniDaNonCorreggere.Contains(normale) OrElse _paroleUtenteDaNonCorreggere.Contains(normale) Then Return parola
+
+            Dim misto As ScambiErre = ScambiErre.Liquide Or ScambiErre.Gutturali
+            Dim classe As ScambiErre
+            Dim obiettivo As String = Nothing
+            If indici(ScambiErre.Liquide).TryGetValue(ChiaveFonetica(parola, ScambiErre.Liquide), obiettivo) Then
+                classe = ScambiErre.Liquide
+            ElseIf indici(ScambiErre.Gutturali).TryGetValue(ChiaveFonetica(parola, ScambiErre.Gutturali), obiettivo) Then
+                classe = ScambiErre.Gutturali
+            ElseIf indici(misto).TryGetValue(ChiaveFonetica(parola, misto), obiettivo) Then
+                classe = misto
+            Else
+                Return parola
+            End If
+
+            ' Si conta ogni scambio puro visto, anche se quel tipo non è ancora attivo: è così che il profilo si forma.
+            If classe <> misto Then RegistraEsitoErre(classe, normale)
+            If (attivi And classe) <> classe Then Return parola
+
+            If Char.IsUpper(parola(0)) AndAlso Not Char.IsUpper(obiettivo(0)) Then obiettivo = Char.ToUpperInvariant(obiettivo(0)) & obiettivo.Substring(1)
+            Return obiettivo
+        Catch ex As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.CorreggiParolaFonetica: {ex.Message}")
+            Return corrispondenza.Value
+        End Try
+    End Function
+
+    Public Shared Function CorreggiPronunciaImprecisa(testo As String) As String
+        Try
+            If Not CorreggiPronuncia OrElse String.IsNullOrEmpty(testo) Then Return If(testo, "")
+            If _scambiErreForzati = ScambiErre.Nessuno AndAlso Not RilevaScambiErreAutomaticamente Then Return testo
+            AssicuraIndici()
+            Dim indici As Dictionary(Of ScambiErre, Dictionary(Of String, String)) = _indici
+            Dim esatte As HashSet(Of String) = _paroleSuggeriteEsatte
+            Dim attivi As ScambiErre = ScambiErreAttivi
+            Return Text.RegularExpressions.Regex.Replace(testo, "\p{L}+", New Text.RegularExpressions.MatchEvaluator(Function(m As Text.RegularExpressions.Match) CorreggiParolaFonetica(m, indici, esatte, attivi)))
+        Catch ex As Exception
+            log.ScriviLog($"WGTrascrittoreLocale.CorreggiPronunciaImprecisa: {ex.Message}")
+            Return If(testo, "")
+        End Try
+    End Function
+
     Private Shared ReadOnly _lettereCompitazione As Dictionary(Of String, String) = CreaLettereCompitazione()
     Private Shared ReadOnly _coppieCompitazione As Dictionary(Of String, String) = CreaCoppieCompitazione()
     Private Shared ReadOnly _dominiCompitazione As New HashSet(Of String)(New String() {"gmail", "hotmail", "outlook", "libero", "yahoo", "icloud", "live", "alice", "tiscali", "virgilio", "fastwebnet", "pec", "com", "it", "net", "org", "eu", "info"}, StringComparer.Ordinal)
@@ -944,7 +1503,8 @@ Public NotInheritable Class WGTrascrittoreLocale
                 "ancona=a", "bologna=b", "bari=b", "como=c", "domodossola=d", "empoli=e", "firenze=f", "genova=g", "hotel=h", "imola=i", "jolly=j", "jersey=j", "kursaal=k", "livorno=l", "milano=m", "napoli=n", "otranto=o", "padova=p", "palermo=p", "quarto=q", "quadro=q", "roma=r", "savona=s", "sassari=s", "torino=t", "taranto=t", "udine=u", "venezia=v", "washington=w", "xeres=x", "xilofono=x", "yacht=y", "york=y", "yogurt=y", "zara=z",
                 "alfa=a", "alpha=a", "bravo=b", "charlie=c", "delta=d", "echo=e", "eco=e", "foxtrot=f", "golf=g", "india=i", "juliett=j", "juliet=j", "kilo=k", "lima=l", "mike=m", "november=n", "oscar=o", "papa=p", "quebec=q", "romeo=r", "sierra=s", "tango=t", "uniform=u", "victor=v", "whiskey=w", "whisky=w", "xray=x", "yankee=y", "zulu=z",
                 "zero=0", "uno=1", "una=1", "due=2", "tre=3", "quattro=4", "cinque=5", "sei=6", "sette=7", "otto=8", "nove=9",
-                "chiocciola=@", "chiocciolina=@", "at=@", "punto=.", "trattino=-", "meno=-", "underscore=_", "sottolineato=_", "barra=/"}
+                "chiocciola=@", "chiocciolina=@", "at=@", "punto=.", "trattino=-", "meno=-", "underscore=_", "sottolineato=_", "barra=/",
+                "ere=r", "evve=r", "ewwe=r", "eve=r", "loma=r", "woma=r", "voma=r", "lomeo=r", "womeo=r", "vomeo=r"}
             For Each coppia As String In coppie
                 Dim separatore As Integer = coppia.IndexOf("="c)
                 lettere(coppia.Substring(0, separatore)) = coppia.Substring(separatore + 1)
@@ -1105,6 +1665,8 @@ Public NotInheritable Class WGTrascrittoreLocale
         Try
             If String.IsNullOrEmpty(testo) Then Return If(testo, "")
             Dim corretto As String = Text.RegularExpressions.Regex.Replace(testo, "(?<![\p{L}\p{N}])([Uu])(?=[Ii][Nn])", Function(m As Text.RegularExpressions.Match) If(m.Value = "U", "W", "w"))
+            ' Prima la pronuncia (Woma -> Roma), poi la compitazione, così anche le parole di compitazione dette con la r moscia vengono riconosciute.
+            corretto = CorreggiPronunciaImprecisa(corretto)
             Return ConvertiCompitazione(corretto)
         Catch ex As Exception
             log.ScriviLog($"WGTrascrittoreLocale.CorreggiTrascrizione: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
@@ -1209,6 +1771,7 @@ Public NotInheritable Class WGTrascrittoreLocale
 
     Public Shared Sub Rilascia()
         Try
+            SalvaProfiloErre()
             SyncLock _bloccoRiconoscitore
                 If _timerRilascio IsNot Nothing Then
                     _timerRilascio.Dispose()

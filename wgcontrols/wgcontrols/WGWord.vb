@@ -25,6 +25,8 @@ Partial Public Class WGWord
     Private tastiera As WGTastiera = WGTastiera.GetInstance()
     Public Property SolaLettura As Boolean = False
     Public Event menudestroaperto(sender As Object, e As EventArgs)
+    ''' <summary>La collaborazione chiede di chiudere questo documento (lo stesso file è stato aperto altrove).</summary>
+    Public Event RichiestaChiusuraCollaborazione(sender As Object, e As EventArgs)
 
     Private _menuGestioneIndice As WGMenuLista
     <DllImport("user32.dll", SetLastError:=True)>
@@ -257,7 +259,6 @@ Partial Public Class WGWord
     Private _menuRecupero As WGMenuLista
     Private _menuFont As WGMenuLista
     Private _menuDimensioni As WGMenuLista
-    Private _menuIndice As WGMenuLista
     Private _menuSuggerimenti As WGMenuLista
     Private _menuInserisciEmogi As WGMenuLista
     Private _menuElencoLink As WGMenuLista
@@ -294,8 +295,16 @@ Partial Public Class WGWord
     Private _isModified As Boolean = False
 
     Friend _docTitle As String = "Nuovo Documento"
+
+    ' Il campo che ospita il documento ne dice già il titolo all'apertura: il primo "aperto" a caricamento finito non va ripetuto.
+    Friend AnnuncioAperturaGiaDato As Boolean = False
+
+    Friend Function ConsumaAnnuncioAperturaGiaDato() As Boolean
+        If Not AnnuncioAperturaGiaDato Then Return False
+        AnnuncioAperturaGiaDato = False
+        Return True
+    End Function
     Private _safeWidthTemp As Integer = 800
-    Private _pendingLoadElements As List(Of DocElement)
 
     Public HeaderText As String = ""
     Public FooterText As String = ""
@@ -325,11 +334,6 @@ Partial Public Class WGWord
     Friend _stiliTitolo As New Dictionary(Of String, Integer)
     Friend _pendingStiliTitolo As Dictionary(Of String, Integer)
     Friend _pendingCommenti As Dictionary(Of String, List(Of String))
-    Private _letturaInPausa As Boolean = False
-    Private _ultimaFraseLetta As String = ""
-    Private _modalitaConcentrazione As Boolean = False
-    Private _correttoreOrigConcentrazione As String = ""
-    Private _ecoOrigConcentrazione As String = ""
     Protected Overrides Sub OnGotFocus(e As EventArgs)
         Try
             MyBase.OnGotFocus(e)
@@ -342,15 +346,10 @@ Partial Public Class WGWord
         End Try
     End Sub
 
-    Private _campoNotaCorrente As WGCampoTesto
     Friend _tblSelAttiva As Boolean = False
     Friend _tblSelModalita As String = ""
     Friend _tblSelAncora As Integer = -1
     Private _tipoNotaCorrente As String = ""
-    Private _campoCommentoCorrente As WGCampoTesto
-    Private _campoCarattereSpecialeCorrente As WGCampoTesto
-    Private _menuSimboliCorrente As WGMenuLista
-    Private _menuStrutturaCorrente As WGMenuLista
 
     Public Class StatoCursore
         Public Property InTabella As Boolean = False
@@ -411,7 +410,6 @@ Partial Public Class WGWord
 
             InizializzaCorrettore()
 
-
         Catch ex As Exception
             logger.ScriviLog(ex.Message)
             Dim msgErrore As New WGMessaggi()
@@ -459,13 +457,13 @@ Partial Public Class WGWord
 
     Private Sub WGTastiera_AltRilasciato()
         Try
-            Dim apriMenuDocumento As Boolean = _altPremutoDaHook AndAlso Not _altUsatoConAltroTasto AndAlso _modalitaCampo
+            Dim apriMenuOpzioni As Boolean = _altPremutoDaHook AndAlso Not _altUsatoConAltroTasto AndAlso _modalitaCampo
             _altPremutoDaHook = False
             _altUsatoConAltroTasto = False
-            If Not apriMenuDocumento Then Return
+            If Not apriMenuOpzioni Then Return
             If Me.IsDisposed OrElse Me.Disposing OrElse Not Me.IsHandleCreated Then Return
             If Not Me.ContainsFocus Then Return
-            MostraMenuFormattazione()
+            RaiseEvent RichiestaMenuOpzioni(Me, EventArgs.Empty)
         Catch ex As Exception
             logger.ScriviLog(ex.Message)
         End Try
@@ -721,7 +719,6 @@ Partial Public Class WGWord
         End Try
     End Sub
 
-
     Private Sub OnCambiatoTema(sender As Object, e As EventArgs)
         Try
             If Me.IsDisposed Then Return
@@ -891,71 +888,6 @@ Partial Public Class WGWord
             End If
         Catch ex As Exception
             logger.ScriviLog(ex.Message)
-        End Try
-    End Sub
-
-    Public Shared Function EstraiTestoGrezzo(filePath As String) As String
-        Try
-            Dim elements = WGWordUtils.CaricaDocumento(filePath, Function() False)
-            Dim sb As New StringBuilder()
-            For Each el In elements
-                If TypeOf el Is DocParagraph Then
-
-                    sb.AppendLine(DirectCast(el, DocParagraph).GetText())
-                End If
-            Next
-            Return sb.ToString()
-        Catch ex As Exception
-            Dim logger As New Logger()
-            logger.ScriviLog(ex.Message)
-
-            Return ""
-        End Try
-    End Function
-
-    Public Function CiSonoTestiDaRecuperare() As Boolean
-        Try
-            If _sqlite IsNot Nothing Then Return _sqlite.CiSonoTesti()
-            Return False
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-
-            Return False
-        End Try
-    End Function
-
-    Public Sub MostraTestiDaRecuperare()
-        Try
-            If Me.IsDisposed OrElse Me.Disposing Then Return
-            Dim elementi = _sqlite.OttieniTutti()
-            If elementi.Count = 0 Then
-                MostraMessaggioStato("Nessun testo da recuperare.")
-                Return
-            End If
-
-            If _menuRecupero IsNot Nothing Then
-                _menuRecupero.abbandona()
-
-                _menuRecupero = Nothing
-            End If
-
-            _menuRecupero = New WGMenuLista()
-            _menuRecupero.impostaTitolo("Seleziona testi da recuperare")
-
-            _menuRecupero.multiselezioneConsentita = True
-            _menuRecupero.aggiungiOpzione("Apri selezionati", AddressOf AzioneRecuperoApri)
-            _menuRecupero.aggiungiOpzione("Elimina selezionati", AddressOf AzioneRecuperoElimina)
-
-
-            For Each kvp In elementi
-                _menuRecupero.aggiungiElemento(kvp.Key & " (" & kvp.Value.ToString("dd/MM/yyyy HH:mm") & ")", kvp.Key)
-            Next
-            _menuRecupero.avvia()
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-            Dim msgErrore As New WGMessaggi()
-            msgErrore.Messaggio(ex.Message)
-            msgErrore.ShowDialog()
         End Try
     End Sub
 
@@ -1158,67 +1090,9 @@ Partial Public Class WGWord
     End Sub
 
     Public Function HaModifiche() As Boolean
-        Return _isModified
+        ' In collaborazione il documento è quello di Nextcloud, che si sincronizza da solo: niente domande di salvataggio.
+        Return _isModified AndAlso _collab Is Nothing
     End Function
-
-    Public Sub RimuoviRighe()
-        Try
-            If Me.IsDisposed OrElse Me.Disposing OrElse SolaLettura Then Return
-
-            Dim removed As Boolean = False
-            SyncLock _elementsLock
-                If _elements Is Nothing Then Return
-
-                For i As Integer = _elements.Count - 1 To 0 Step -1
-                    Dim el As DocElement = _elements(i)
-
-                    If TypeOf el Is DocParagraph Then
-                        Dim p As DocParagraph = DirectCast(el, DocParagraph)
-                        Dim txt As String = p.GetText()
-
-                        Dim hasImages As Boolean = False
-                        For Each r As DocRun In p.Runs
-                            If r.IsImage Then
-
-                                hasImages = True
-                                Exit For
-                            End If
-                        Next
-
-                        If String.IsNullOrWhiteSpace(txt) AndAlso Not hasImages Then
-                            _elements.RemoveAt(i)
-                            removed = True
-
-                        End If
-                    End If
-                Next
-
-                If _elements.Count = 0 Then
-                    _elements.Add(New DocParagraph())
-
-                End If
-            End SyncLock
-
-            If removed Then
-                _caretIndex = 0
-                _caretCharIndex = 0
-                _selectionActive = False
-
-                _isModified = True
-                TriggerLayout()
-                InvalidateRect(Me.Handle, IntPtr.Zero, False)
-                UpdateCaretAndNotify(False)
-
-                MostraMessaggioStato("Righe vuote rimosse")
-            End If
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-            Dim msgErrore As New WGMessaggi()
-            msgErrore.Messaggio(ex.Message)
-            msgErrore.ShowDialog()
-        End Try
-
-    End Sub
 
     Private Function TryDeleteImage() As Boolean
         Try
@@ -1296,6 +1170,27 @@ Partial Public Class WGWord
 
             Dim handled As Boolean = False
 
+            ' Matematica: Control Alt con le frecce si muove dentro la formula (giù entra, su esce, destra e sinistra passano ai pezzi accanto, Home torna all'intera).
+            If ctrlPremuto AndAlso (_altPremutoDaHook OrElse tastiera.AltSinistroAttualmentePremuto) AndAlso ContestoMatematico() Then
+                Select Case (key And Keys.KeyCode)
+                    Case Keys.Down
+                        NavigaFormula("giu")
+                        Return True
+                    Case Keys.Up
+                        NavigaFormula("su")
+                        Return True
+                    Case Keys.Right
+                        NavigaFormula("avanti")
+                        Return True
+                    Case Keys.Left
+                        NavigaFormula("indietro")
+                        Return True
+                    Case Keys.Home
+                        NavigaFormula("inizio")
+                        Return True
+                End Select
+            End If
+
             Dim altDestroReale As Boolean = _altDestroPremutoDaHook OrElse tastiera.AltDestroAttualmentePremuto
             If altDestroReale Then
                 Dim risultatoAltGr As String = SimboloAltGr(key And Keys.KeyCode, shiftPremuto)
@@ -1326,7 +1221,6 @@ Partial Public Class WGWord
                 End If
             End If
 
-
             Dim eTastoNavigazione As Boolean = (key = Keys.Left OrElse key = Keys.Right OrElse key = Keys.Up OrElse key = Keys.Down OrElse
                                                 key = Keys.Home OrElse key = Keys.End OrElse key = Keys.PageUp OrElse key = Keys.PageDown OrElse
                                                 key = Keys.Tab)
@@ -1350,7 +1244,6 @@ Partial Public Class WGWord
             End SyncLock
 
             Dim isTable As Boolean = (currentEl IsNot Nothing AndAlso TypeOf currentEl Is DocTable)
-
 
             Select Case key
                 Case Keys.Add, Keys.Oemplus
@@ -1537,7 +1430,6 @@ Partial Public Class WGWord
                             imageHandled = TryDeleteImage()
                         End If
 
-
                         If Not imageHandled Then
                             If SelezioneAttivaNonVuota() Then
                                 DeleteSelection()
@@ -1642,7 +1534,7 @@ Partial Public Class WGWord
                         Else
                             If SolaLettura Then Return True
 
-                            If _modalitaCampo AndAlso Not isTable Then
+                            If _modalitaCampo AndAlso Not isTable AndAlso Not shiftPremuto Then
                                 If RegistraInvioConsecutivoCampo() Then
                                     NotificaConfermaCampo()
                                     Return True
@@ -1661,6 +1553,10 @@ Partial Public Class WGWord
                                 Dim eNotaCorrente As Boolean = paraNotaCorrente IsNot Nothing AndAlso Not String.IsNullOrEmpty(paraNotaCorrente.BookmarkId) AndAlso (paraNotaCorrente.BookmarkId.StartsWith("NOTA_PIE_") OrElse paraNotaCorrente.BookmarkId.StartsWith("NOTA_FINE_"))
                                 If eNotaCorrente Then
                                     InsertChar(ControlChars.Lf)
+                                ElseIf shiftPremuto Then
+                                    ' Maiusc Invio, come in Word: si va a capo senza iniziare un paragrafo nuovo.
+                                    InsertChar(ControlChars.Lf)
+                                    lettura.LeggiTesto("a capo")
                                 Else
                                     BreakLine()
                                 End If
@@ -1713,6 +1609,21 @@ Partial Public Class WGWord
 
                     If ctrlPremuto Then
                         SelectAll()
+                        handled = True
+                    End If
+
+                Case Keys.D
+                    ' Control D: nelle righe di matematica copia la riga sotto, per il passaggio successivo.
+                    If ctrlPremuto AndAlso ContestoMatematico() Then
+                        If SolaLettura Then Return True
+                        DuplicaRigaSotto()
+                        handled = True
+                    End If
+
+                Case Keys.M
+                    ' Control Alt M: accende e spegne la modalità matematica.
+                    If ctrlPremuto AndAlso (_altPremutoDaHook OrElse tastiera.AltSinistroAttualmentePremuto) Then
+                        CommutaModalitaMatematica()
                         handled = True
                     End If
 
@@ -1921,7 +1832,6 @@ Partial Public Class WGWord
                 InvalidateRect(Me.Handle, IntPtr.Zero, False)
                 UpdateCaretAndNotify(False)
             End If
-
 
             Return handled
         Catch ex As Exception

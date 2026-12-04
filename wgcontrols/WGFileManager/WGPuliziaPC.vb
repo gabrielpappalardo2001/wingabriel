@@ -41,6 +41,8 @@ Public Class WGPuliziaPC
     Public Class VocePulizia
         Public Property Nome As String = ""
         Public Property BytesLiberati As Long = 0
+        ''' <summary>Byte spostati nel Cestino: lo spazio si libera solo svuotandolo, quindi non entrano in BytesLiberati.</summary>
+        Public Property BytesNelCestino As Long = 0
         Public Property ElementiEliminati As Integer = 0
         Public Property Saltata As Boolean = False
         Public Property Nota As String = ""
@@ -63,6 +65,26 @@ Public Class WGPuliziaPC
             End Get
         End Property
 
+        Public ReadOnly Property TotaleNelCestino As Long
+            Get
+                Dim totale As Long = 0
+                For Each voce As VocePulizia In Voci
+                    totale += voce.BytesNelCestino
+                Next
+                Return totale
+            End Get
+        End Property
+
+        Public ReadOnly Property ElementiNelCestino As Integer
+            Get
+                Dim totale As Integer = 0
+                For Each voce As VocePulizia In Voci
+                    If voce.BytesNelCestino > 0 Then totale += voce.ElementiEliminati
+                Next
+                Return totale
+            End Get
+        End Property
+
         Public ReadOnly Property CiSonoVociSaltate As Boolean
             Get
                 For Each voce As VocePulizia In Voci
@@ -77,17 +99,60 @@ Public Class WGPuliziaPC
         Public Bytes As Long = 0
         Public Elementi As Integer = 0
         Public NonEliminati As Integer = 0
+        Public Modificati As Integer = 0
     End Class
 
     Private Class FileCandidato
         Public Percorso As String = ""
         Public Lunghezza As Long = 0
         Public Creazione As DateTime = DateTime.MinValue
+        Public UltimaModificaUtc As DateTime = DateTime.MinValue
+    End Class
+
+    ''' <summary>Un file con la dimensione e la data di modifica che aveva durante l'analisi dei duplicati.</summary>
+    Public Class FileDuplicato
+        Public Property Percorso As String = ""
+        Public Property Lunghezza As Long = 0
+        Public Property UltimaModificaUtc As DateTime = DateTime.MinValue
+    End Class
+
+    ''' <summary>Una copia da conservare e le copie identiche che si possono eliminare.</summary>
+    Public Class GruppoDuplicati
+        Public Property Conservato As FileDuplicato
+        Public ReadOnly Property Duplicati As New List(Of FileDuplicato)()
+    End Class
+
+    ''' <summary>Risultato della ricerca dei duplicati: nessun file è stato ancora modificato.</summary>
+    Public Class AnalisiDuplicati
+        Public ReadOnly Property Gruppi As New List(Of GruppoDuplicati)()
+
+        Public ReadOnly Property NumeroDuplicati As Integer
+            Get
+                Dim totale As Integer = 0
+                For Each gruppo As GruppoDuplicati In Gruppi
+                    totale += gruppo.Duplicati.Count
+                Next
+                Return totale
+            End Get
+        End Property
+
+        Public ReadOnly Property BytesRecuperabili As Long
+            Get
+                Dim totale As Long = 0
+                For Each gruppo As GruppoDuplicati In Gruppi
+                    For Each duplicato As FileDuplicato In gruppo.Duplicati
+                        totale += duplicato.Lunghezza
+                    Next
+                Next
+                Return totale
+            End Get
+        End Property
     End Class
 
     Public Function Esegui(tipo As String) As RisultatoPulizia
         Dim risultato As New RisultatoPulizia()
         Try
+            tipo = If(tipo, "").Trim().ToLowerInvariant()
             risultato.SonoAmministratore = SonoAmministratore()
             risultato.DiscoSistema = DiscoDiSistema()
             risultato.SpazioLiberoPrima = SpazioLibero(risultato.DiscoSistema)
@@ -98,7 +163,8 @@ Public Class WGPuliziaPC
                 Case "cestino"
                     EseguiVoce(risultato, "Cestino", AddressOf SvuotaCestinoInterno)
                 Case "duplicati"
-                    EseguiVoce(risultato, "File duplicati", AddressOf EliminaDuplicatiInterno)
+                    ' Mai senza conferma: l'eliminazione dei duplicati passa da TrovaDuplicati e EliminaDuplicatiConfermati.
+                    AggiungiVoceSaltata(risultato, "File duplicati", "L'eliminazione dei duplicati richiede prima l'analisi e la conferma dell'utente.")
                 Case "avanzata"
                     EseguiAvanzata(risultato)
                 Case "componenti"
@@ -123,10 +189,16 @@ Public Class WGPuliziaPC
             If risultato Is Nothing Then Return "Pulizia terminata con errori. Controlla il log."
             Dim testo As New StringBuilder()
             Dim totale As Long = risultato.TotaleLiberato
+            Dim nelCestino As Long = risultato.TotaleNelCestino
             If totale > 0 Then
                 testo.Append("Pulizia completata. Spazio liberato: " & FormatoDimensione(totale) & ".")
+            ElseIf nelCestino > 0 Then
+                testo.Append("Pulizia completata.")
             Else
                 testo.Append("Pulizia completata. Non è stato liberato spazio.")
+            End If
+            If nelCestino > 0 Then
+                testo.Append(" " & risultato.ElementiNelCestino.ToString() & " file duplicati spostati nel Cestino (" & FormatoDimensione(nelCestino) & "): lo spazio si libera svuotando il Cestino.")
             End If
             If risultato.SpazioLiberoDopo >= 0 AndAlso Not String.IsNullOrEmpty(risultato.DiscoSistema) Then
                 testo.Append(" Spazio libero sul disco " & risultato.DiscoSistema.TrimEnd("\"c) & " ora: " & FormatoDimensione(risultato.SpazioLiberoDopo) & ".")
@@ -150,8 +222,13 @@ Public Class WGPuliziaPC
                 If voce.Saltata Then
                     righe.Add(voce.Nome & ": saltata. " & voce.Nota)
                 Else
-                    Dim riga As String = voce.Nome & ": " & FormatoDimensione(voce.BytesLiberati)
-                    If voce.ElementiEliminati > 0 Then riga &= " in " & voce.ElementiEliminati.ToString() & " elementi"
+                    Dim riga As String
+                    If voce.BytesNelCestino > 0 Then
+                        riga = voce.Nome & ": " & voce.ElementiEliminati.ToString() & " file spostati nel Cestino (" & FormatoDimensione(voce.BytesNelCestino) & ")"
+                    Else
+                        riga = voce.Nome & ": " & FormatoDimensione(voce.BytesLiberati)
+                        If voce.ElementiEliminati > 0 Then riga &= " in " & voce.ElementiEliminati.ToString() & " elementi"
+                    End If
                     If Not String.IsNullOrEmpty(voce.Nota) Then riga &= ". " & voce.Nota
                     righe.Add(riga)
                 End If
@@ -185,9 +262,10 @@ Public Class WGPuliziaPC
         End Try
     End Function
 
-    Public Function EliminaDuplicatiSicuri() As Long
+    ''' <summary>Sposta nel Cestino i duplicati di un'analisi già confermata dall'utente. Restituisce i byte spostati nel Cestino.</summary>
+    Public Function EliminaDuplicatiSicuri(analisi As AnalisiDuplicati) As Long
         Try
-            Return Esegui("duplicati").TotaleLiberato
+            Return EliminaDuplicatiConfermati(analisi).TotaleNelCestino
         Catch ex As Exception
             _log.ScriviLog("WGPuliziaPC.EliminaDuplicatiSicuri - Errore: " & ex.Message)
             Return 0
@@ -232,7 +310,16 @@ Public Class WGPuliziaPC
     End Sub
 
     Private Sub EseguiTemporanei(risultato As RisultatoPulizia)
-        EseguiVoce(risultato, "File temporanei dell'utente", Sub(c) PulisciContenuto(Path.GetTempPath(), ORE_TEMPORANEI, c))
+        EseguiVoce(risultato, "File temporanei dell'utente", Sub(c)
+                                                                 Dim cartellaTemp As String = Path.GetTempPath().TrimEnd("\"c)
+                                                                 Dim nomeCartella As String = Path.GetFileName(cartellaTemp)
+                                                                 ' Se TEMP è stata impostata su una cartella qualsiasi (es. quella dei documenti) non si cancella nulla.
+                                                                 If nomeCartella.IndexOf("temp", StringComparison.OrdinalIgnoreCase) < 0 AndAlso nomeCartella.IndexOf("tmp", StringComparison.OrdinalIgnoreCase) < 0 Then
+                                                                     _log.ScriviLog("WGPuliziaPC - La cartella TEMP non sembra temporanea, saltata: " & cartellaTemp)
+                                                                     Return
+                                                                 End If
+                                                                 PulisciContenuto(cartellaTemp, ORE_TEMPORANEI, c)
+                                                             End Sub)
         EseguiVoce(risultato, "File temporanei di Windows", Sub(c) PulisciContenuto(Path.Combine(CartellaWindows(), "Temp"), ORE_TEMPORANEI, c))
     End Sub
 
@@ -304,9 +391,61 @@ Public Class WGPuliziaPC
         End Try
     End Sub
 
-    Private Sub PulisciContenuto(cartella As String, etaMinimaOre As Double, contatore As Contatore)
+    ' Cartelle che non vanno mai svuotate, anche se una variabile d'ambiente (TEMP) o una giunzione le indicasse.
+    Private Function PercorsoProtetto(cartella As String) As Boolean
+        Try
+            Dim completo As String = Path.GetFullPath(cartella).TrimEnd("\"c)
+            Dim radice As String = Path.GetPathRoot(completo)
+            If String.IsNullOrEmpty(radice) OrElse String.Equals(completo & "\", radice, StringComparison.OrdinalIgnoreCase) Then Return True
+            Dim protetti As New List(Of String) From {
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                Environment.GetFolderPath(Environment.SpecialFolder.System),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                Environment.GetFolderPath(Environment.SpecialFolder.Desktop),
+                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                Path.GetDirectoryName(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile))}
+            For Each p As String In protetti
+                If Not String.IsNullOrEmpty(p) AndAlso String.Equals(completo, p.TrimEnd("\"c), StringComparison.OrdinalIgnoreCase) Then Return True
+            Next
+            Return False
+        Catch
+            Return True
+        End Try
+    End Function
+
+    ' Dalla base fino alla cartella nessun componente deve essere una giunzione o un collegamento simbolico:
+    ' un utente potrebbe averne creato uno per far cancellare, con i diritti di amministratore, cartelle di sistema.
+    Private Function SenzaCollegamenti(percorso As String, baseSicura As String) As Boolean
+        Try
+            Dim corrente As String = Path.GetFullPath(percorso).TrimEnd("\"c)
+            Dim limiteBase As String = If(String.IsNullOrEmpty(baseSicura), "", Path.GetFullPath(baseSicura).TrimEnd("\"c))
+            While Not String.IsNullOrEmpty(corrente)
+                If Directory.Exists(corrente) AndAlso (File.GetAttributes(corrente) And FileAttributes.ReparsePoint) = FileAttributes.ReparsePoint Then Return False
+                If String.Equals(corrente, limiteBase, StringComparison.OrdinalIgnoreCase) Then Exit While
+                corrente = Path.GetDirectoryName(corrente)
+            End While
+            Return True
+        Catch
+            Return False
+        End Try
+    End Function
+
+    Private Sub PulisciContenuto(cartella As String, etaMinimaOre As Double, contatore As Contatore, Optional baseSicura As String = Nothing)
         Try
             If String.IsNullOrWhiteSpace(cartella) OrElse Not Directory.Exists(cartella) Then Return
+            If PercorsoProtetto(cartella) Then
+                _log.ScriviLog("WGPuliziaPC.PulisciContenuto - Cartella protetta, non viene pulita: " & cartella)
+                Return
+            End If
+            If Not SenzaCollegamenti(cartella, baseSicura) Then
+                _log.ScriviLog("WGPuliziaPC.PulisciContenuto - Percorso con giunzioni o collegamenti simbolici, non viene pulito: " & cartella)
+                Return
+            End If
             Dim limite As DateTime = DateTime.Now.AddHours(-etaMinimaOre)
             PulisciRicorsivo(New DirectoryInfo(cartella), limite, contatore, False)
         Catch ex As Exception
@@ -331,7 +470,8 @@ Public Class WGPuliziaPC
 
         For Each f As FileInfo In files
             Try
-                If f.LastWriteTime > limite Then Continue For
+                ' Un file estratto o copiato da poco può conservare una data di modifica vecchia: conta anche la creazione.
+                If f.LastWriteTime > limite OrElse f.CreationTime > limite Then Continue For
                 Dim lunghezza As Long = f.Length
                 If (f.Attributes And FileAttributes.ReadOnly) = FileAttributes.ReadOnly Then
                     f.Attributes = FileAttributes.Normal
@@ -399,7 +539,7 @@ Public Class WGPuliziaPC
                     If esclusi.Contains(nome) Then Continue For
                     Dim attributi As FileAttributes = File.GetAttributes(cartellaUtente)
                     If (attributi And FileAttributes.ReparsePoint) = FileAttributes.ReparsePoint Then Continue For
-                    PulisciContenuto(Path.Combine(cartellaUtente, "AppData", "Local", "Temp"), ORE_TEMPORANEI, contatore)
+                    PulisciContenuto(Path.Combine(cartellaUtente, "AppData", "Local", "Temp"), ORE_TEMPORANEI, contatore, cartellaUtente)
                 Catch exUtente As Exception
                     RegistraNonEliminato(cartellaUtente, exUtente, contatore)
                 End Try
@@ -490,6 +630,7 @@ Public Class WGPuliziaPC
                 End If
                 processo.WaitForExit()
                 uscita = lettura.Result
+                Dim ignorato As String = letturaErrori.Result
                 Return processo.ExitCode
             End Using
         Catch ex As Exception
@@ -501,7 +642,7 @@ Public Class WGPuliziaPC
     Private Function ServizioInEsecuzione(nome As String) As Boolean
         Try
             Dim uscita As String = String.Empty
-            Dim codice As Integer = EseguiProcesso("sc.exe", "query " & nome, TIMEOUT_SERVIZIO_MS, uscita)
+            Dim codice As Integer = EseguiProcesso(PercorsoEseguibileSistema("sc.exe"), "query " & nome, TIMEOUT_SERVIZIO_MS, uscita)
             If codice <> 0 Then Return False
             Return uscita.IndexOf("RUNNING", StringComparison.OrdinalIgnoreCase) >= 0
         Catch ex As Exception
@@ -516,7 +657,7 @@ Public Class WGPuliziaPC
             Try
                 If Not ServizioInEsecuzione(nome) Then Continue For
                 Dim uscita As String = String.Empty
-                Dim codice As Integer = EseguiProcesso("net.exe", "stop " & nome & " /y", TIMEOUT_SERVIZIO_MS, uscita)
+                Dim codice As Integer = EseguiProcesso(PercorsoEseguibileSistema("net.exe"), "stop " & nome & " /y", TIMEOUT_SERVIZIO_MS, uscita)
                 If codice = 0 Then
                     fermati.Add(nome)
                 Else
@@ -535,7 +676,7 @@ Public Class WGPuliziaPC
             For indice As Integer = nomi.Count - 1 To 0 Step -1
                 Try
                     Dim uscita As String = String.Empty
-                    Dim codice As Integer = EseguiProcesso("net.exe", "start " & nomi(indice), TIMEOUT_SERVIZIO_MS, uscita)
+                    Dim codice As Integer = EseguiProcesso(PercorsoEseguibileSistema("net.exe"), "start " & nomi(indice), TIMEOUT_SERVIZIO_MS, uscita)
                     If codice <> 0 Then
                         _log.ScriviLog("WGPuliziaPC.AvviaServizi - net start " & nomi(indice) & " ha restituito " & codice.ToString())
                     End If
@@ -548,17 +689,21 @@ Public Class WGPuliziaPC
         End Try
     End Sub
 
-    Private Function PercorsoDism() As String
+    Private Function PercorsoEseguibileSistema(nome As String) As String
         Try
             Dim windows As String = CartellaWindows()
             If Environment.Is64BitOperatingSystem AndAlso Not Environment.Is64BitProcess Then
-                Return Path.Combine(windows, "Sysnative", "dism.exe")
+                Return Path.Combine(windows, "Sysnative", nome)
             End If
-            Return Path.Combine(windows, "System32", "dism.exe")
+            Return Path.Combine(windows, "System32", nome)
         Catch ex As Exception
-            _log.ScriviLog("WGPuliziaPC.PercorsoDism - Errore: " & ex.Message)
-            Return "dism.exe"
+            _log.ScriviLog("WGPuliziaPC.PercorsoEseguibileSistema - Errore: " & ex.Message)
+            Return nome
         End Try
+    End Function
+
+    Private Function PercorsoDism() As String
+        Return PercorsoEseguibileSistema("dism.exe")
     End Function
 
     Private Sub PulisciComponentiConDism(contatore As Contatore)
@@ -642,87 +787,196 @@ Public Class WGPuliziaPC
         Next
     End Sub
 
-    Private Sub EliminaDuplicatiInterno(contatore As Contatore)
+    ' ---------------------------------------------------------------------------------------------
+    ' Eliminazione dei duplicati in due fasi, perché una cancellazione non si può annullare:
+    '   1) TrovaDuplicati: cerca e verifica i duplicati (stessa dimensione, stesso hash e confronto byte per byte)
+    '      senza toccare nulla. L'utente vede l'elenco e decide.
+    '   2) EliminaDuplicatiConfermati: prima di ogni eliminazione si ricontrolla che la copia da conservare esista
+    '      ancora, che nessuno dei due file sia cambiato dopo l'analisi e che il contenuto sia ancora identico.
+    '      I duplicati vanno nel Cestino (non cancellati in modo definitivo) e per ogni gruppo resta sempre una copia.
+    ' ---------------------------------------------------------------------------------------------
+    Private Function RaccogliCandidatiDuplicati() As List(Of FileCandidato)
+        Dim cartelleDaScansionare As New List(Of String)()
+        cartelleDaScansionare.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments))
+        cartelleDaScansionare.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures))
+        cartelleDaScansionare.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic))
+        cartelleDaScansionare.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos))
+        cartelleDaScansionare.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"))
+
+        Dim tuttiIFile As New List(Of FileInfo)()
+        Dim cartelleVisitate As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each cartella As String In cartelleDaScansionare
+            Try
+                If String.IsNullOrWhiteSpace(cartella) Then Continue For
+                If Not cartelleVisitate.Add(cartella) Then Continue For
+                If WGRete.IsRemoto(cartella) Then
+                    _log.ScriviLog("WGPuliziaPC.TrovaDuplicati - Cartella su rete esclusa dalla ricerca dei duplicati: " & cartella)
+                    Continue For
+                End If
+                If Directory.Exists(cartella) Then
+                    RaccogliFile(New DirectoryInfo(cartella), tuttiIFile)
+                End If
+            Catch ex As Exception
+                _log.ScriviLog("WGPuliziaPC.TrovaDuplicati - Errore scansione cartella " & cartella & ": " & ex.Message)
+            End Try
+        Next
+
+        Dim percorsiVisti As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        Dim candidati As New List(Of FileCandidato)()
+        For Each f As FileInfo In tuttiIFile
+            Try
+                If Not percorsiVisti.Add(f.FullName) Then Continue For
+                If (f.Attributes And FileAttributes.System) = FileAttributes.System Then Continue For
+                If (CInt(f.Attributes) And MASCHERA_FILE_NON_LOCALI) <> 0 Then Continue For
+                Dim lunghezza As Long = f.Length
+                If lunghezza < 1024 Then Continue For
+                candidati.Add(New FileCandidato() With {.Percorso = f.FullName, .Lunghezza = lunghezza, .Creazione = f.CreationTime, .UltimaModificaUtc = f.LastWriteTimeUtc})
+            Catch ex As Exception
+                _log.ScriviLog("WGPuliziaPC.TrovaDuplicati - Errore lettura file " & f.FullName & ": " & ex.Message)
+            End Try
+        Next
+        Return candidati
+    End Function
+
+    ''' <summary>Cerca i file duplicati senza modificare nulla. Restituisce Nothing se la ricerca fallisce.
+    ''' Un file è duplicato solo se ha la stessa dimensione, lo stesso hash e lo stesso contenuto byte per byte.
+    ''' Per ogni gruppo si conserva la copia più vecchia.</summary>
+    Public Function TrovaDuplicati() As AnalisiDuplicati
         Try
-            Dim cartelleDaScansionare As New List(Of String)()
-            cartelleDaScansionare.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments))
-            cartelleDaScansionare.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures))
-            cartelleDaScansionare.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyMusic))
-            cartelleDaScansionare.Add(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos))
-            cartelleDaScansionare.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"))
-
-            Dim tuttiIFile As New List(Of FileInfo)()
-            Dim cartelleVisitate As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-            For Each cartella As String In cartelleDaScansionare
-                Try
-                    If String.IsNullOrWhiteSpace(cartella) Then Continue For
-                    If Not cartelleVisitate.Add(cartella) Then Continue For
-                    If WGRete.IsRemoto(cartella) Then
-                        _log.ScriviLog("WGPuliziaPC.EliminaDuplicati - Cartella su rete esclusa dalla ricerca dei duplicati: " & cartella)
-                        Continue For
-                    End If
-                    If Directory.Exists(cartella) Then
-                        RaccogliFile(New DirectoryInfo(cartella), tuttiIFile)
-                    End If
-                Catch ex As Exception
-                    _log.ScriviLog("WGPuliziaPC.EliminaDuplicati - Errore scansione cartella " & cartella & ": " & ex.Message)
-                End Try
-            Next
-
-            Dim percorsiVisti As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
-            Dim candidati As New List(Of FileCandidato)()
-            For Each f As FileInfo In tuttiIFile
-                Try
-                    If Not percorsiVisti.Add(f.FullName) Then Continue For
-                    If (f.Attributes And FileAttributes.System) = FileAttributes.System Then Continue For
-                    If (CInt(f.Attributes) And MASCHERA_FILE_NON_LOCALI) <> 0 Then Continue For
-                    Dim lunghezza As Long = f.Length
-                    If lunghezza < 1024 Then Continue For
-                    candidati.Add(New FileCandidato() With {.Percorso = f.FullName, .Lunghezza = lunghezza, .Creazione = f.CreationTime})
-                Catch ex As Exception
-                    _log.ScriviLog("WGPuliziaPC.EliminaDuplicati - Errore lettura file " & f.FullName & ": " & ex.Message)
-                End Try
-            Next
+            Dim analisi As New AnalisiDuplicati()
+            Dim candidati As List(Of FileCandidato) = RaccogliCandidatiDuplicati()
 
             Dim gruppi As List(Of List(Of FileCandidato)) = candidati.GroupBy(Function(c) c.Lunghezza).Where(Function(g) g.Count() > 1).Select(Function(g) g.OrderBy(Function(x) x.Creazione).ThenBy(Function(x) x.Percorso, StringComparer.OrdinalIgnoreCase).ToList()).ToList()
 
             Dim opzioni As New ParallelOptions()
             opzioni.MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount \ 2)
 
-            Parallel.ForEach(gruppi, opzioni, Sub(gruppo) ProcessaGruppoDuplicati(gruppo, contatore))
-        Catch ex As Exception
-            _log.ScriviLog("WGPuliziaPC.EliminaDuplicati - Errore: " & ex.GetType().FullName & " - " & ex.Message)
-            Throw
-        End Try
-    End Sub
+            Dim bloccoRisultati As New Object()
+            Parallel.ForEach(gruppi, opzioni, Sub(gruppo)
+                                                  Dim trovati As List(Of GruppoDuplicati) = TrovaDuplicatiNelGruppo(gruppo)
+                                                  If trovati.Count > 0 Then
+                                                      SyncLock bloccoRisultati
+                                                          analisi.Gruppi.AddRange(trovati)
+                                                      End SyncLock
+                                                  End If
+                                              End Sub)
 
-    Private Sub ProcessaGruppoDuplicati(gruppo As List(Of FileCandidato), contatore As Contatore)
+            analisi.Gruppi.Sort(Function(a, b) String.Compare(a.Conservato.Percorso, b.Conservato.Percorso, StringComparison.OrdinalIgnoreCase))
+            Return analisi
+        Catch ex As Exception
+            _log.ScriviLog("WGPuliziaPC.TrovaDuplicati - Errore: " & ex.GetType().FullName & " - " & ex.Message)
+            Return Nothing
+        End Try
+    End Function
+
+    Private Function TrovaDuplicatiNelGruppo(gruppo As List(Of FileCandidato)) As List(Of GruppoDuplicati)
+        Dim risultato As New List(Of GruppoDuplicati)()
         Try
-            Dim conservati As New Dictionary(Of String, FileCandidato)()
+            Dim perHash As New Dictionary(Of String, GruppoDuplicati)()
             For Each candidato As FileCandidato In gruppo
                 Try
                     Dim hash As String = CalcolaHash(candidato.Percorso)
-                    Dim originale As FileCandidato = Nothing
-                    If conservati.TryGetValue(hash, originale) Then
-                        If File.Exists(originale.Percorso) AndAlso ContenutoIdentico(originale.Percorso, candidato.Percorso) Then
-                            Dim attributi As FileAttributes = File.GetAttributes(candidato.Percorso)
-                            If (attributi And FileAttributes.ReadOnly) = FileAttributes.ReadOnly Then
-                                File.SetAttributes(candidato.Percorso, FileAttributes.Normal)
-                            End If
-                            File.Delete(candidato.Percorso)
-                            Interlocked.Add(contatore.Bytes, candidato.Lunghezza)
-                            Interlocked.Increment(contatore.Elementi)
+                    Dim esistente As GruppoDuplicati = Nothing
+                    If perHash.TryGetValue(hash, esistente) Then
+                        If ContenutoIdentico(esistente.Conservato.Percorso, candidato.Percorso) Then
+                            esistente.Duplicati.Add(New FileDuplicato() With {.Percorso = candidato.Percorso, .Lunghezza = candidato.Lunghezza, .UltimaModificaUtc = candidato.UltimaModificaUtc})
                         End If
                     Else
-                        conservati.Add(hash, candidato)
+                        Dim nuovo As New GruppoDuplicati()
+                        nuovo.Conservato = New FileDuplicato() With {.Percorso = candidato.Percorso, .Lunghezza = candidato.Lunghezza, .UltimaModificaUtc = candidato.UltimaModificaUtc}
+                        perHash.Add(hash, nuovo)
+                        risultato.Add(nuovo)
                     End If
                 Catch exFile As Exception
-                    _log.ScriviLog("WGPuliziaPC.EliminaDuplicati - Errore su " & candidato.Percorso & ": " & exFile.GetType().FullName & " - " & exFile.Message)
+                    _log.ScriviLog("WGPuliziaPC.TrovaDuplicati - Errore su " & candidato.Percorso & ": " & exFile.GetType().FullName & " - " & exFile.Message)
                 End Try
             Next
         Catch exGruppo As Exception
-            _log.ScriviLog("WGPuliziaPC.EliminaDuplicati - Errore nel gruppo: " & exGruppo.Message)
+            _log.ScriviLog("WGPuliziaPC.TrovaDuplicati - Errore nel gruppo: " & exGruppo.Message)
         End Try
+        Return risultato.Where(Function(g) g.Duplicati.Count > 0).ToList()
+    End Function
+
+    ''' <summary>Sposta nel Cestino i duplicati trovati da TrovaDuplicati, dopo averli verificati di nuovo uno per uno.
+    ''' Va chiamata solo dopo la conferma dell'utente.</summary>
+    Public Function EliminaDuplicatiConfermati(analisi As AnalisiDuplicati) As RisultatoPulizia
+        Dim risultato As New RisultatoPulizia()
+        Try
+            risultato.SonoAmministratore = SonoAmministratore()
+            risultato.DiscoSistema = DiscoDiSistema()
+            risultato.SpazioLiberoPrima = SpazioLibero(risultato.DiscoSistema)
+
+            Dim contatore As New Contatore()
+            Dim voce As New VocePulizia() With {.Nome = "File duplicati"}
+            Try
+                EliminaDuplicatiVerificati(analisi, contatore)
+            Catch ex As Exception
+                voce.Nota = "Errore durante l'eliminazione dei duplicati, controlla il log."
+                _log.ScriviLog("WGPuliziaPC.EliminaDuplicatiConfermati - Errore: " & ex.GetType().FullName & " - " & ex.Message)
+            End Try
+            voce.BytesNelCestino = contatore.Bytes
+            voce.ElementiEliminati = contatore.Elementi
+            If String.IsNullOrEmpty(voce.Nota) Then
+                Dim note As New List(Of String)()
+                If contatore.Modificati > 0 Then note.Add(contatore.Modificati.ToString() & " file non eliminati perché sono cambiati dopo l'analisi.")
+                If contatore.NonEliminati > 0 Then note.Add(contatore.NonEliminati.ToString() & " file non eliminati perché in uso o protetti.")
+                voce.Nota = String.Join(" ", note)
+            End If
+            risultato.Voci.Add(voce)
+
+            risultato.SpazioLiberoDopo = SpazioLibero(risultato.DiscoSistema)
+        Catch ex As Exception
+            _log.ScriviLog("WGPuliziaPC.EliminaDuplicatiConfermati - Errore: " & ex.GetType().FullName & " - " & ex.Message)
+        End Try
+        Return risultato
+    End Function
+
+    Private Sub EliminaDuplicatiVerificati(analisi As AnalisiDuplicati, contatore As Contatore)
+        If analisi Is Nothing Then Return
+        For Each gruppo As GruppoDuplicati In analisi.Gruppi
+            Try
+                ' Se la copia da conservare è sparita o è cambiata non si elimina nessun duplicato del gruppo:
+                ' potrebbe essere l'unica copia rimasta.
+                If Not FileInvariato(gruppo.Conservato) Then
+                    Interlocked.Add(contatore.Modificati, gruppo.Duplicati.Count)
+                    Continue For
+                End If
+                Dim percorsoConservato As String = Path.GetFullPath(gruppo.Conservato.Percorso)
+
+                For Each duplicato As FileDuplicato In gruppo.Duplicati
+                    Try
+                        If String.Equals(percorsoConservato, Path.GetFullPath(duplicato.Percorso), StringComparison.OrdinalIgnoreCase) Then Continue For
+                        If Not FileInvariato(duplicato) OrElse Not ContenutoIdentico(gruppo.Conservato.Percorso, duplicato.Percorso) Then
+                            Interlocked.Increment(contatore.Modificati)
+                            Continue For
+                        End If
+                        SpostaNelCestino(duplicato.Percorso)
+                        Interlocked.Add(contatore.Bytes, duplicato.Lunghezza)
+                        Interlocked.Increment(contatore.Elementi)
+                    Catch exFile As Exception
+                        RegistraNonEliminato(duplicato.Percorso, exFile, contatore)
+                    End Try
+                Next
+            Catch exGruppo As Exception
+                _log.ScriviLog("WGPuliziaPC.EliminaDuplicati - Errore nel gruppo: " & exGruppo.Message)
+            End Try
+        Next
+    End Sub
+
+    ' Il file esiste ancora e ha la stessa dimensione e la stessa data di modifica che aveva durante l'analisi.
+    Private Function FileInvariato(voce As FileDuplicato) As Boolean
+        Try
+            Dim info As New FileInfo(voce.Percorso)
+            If Not info.Exists Then Return False
+            Return info.Length = voce.Lunghezza AndAlso info.LastWriteTimeUtc = voce.UltimaModificaUtc
+        Catch ex As Exception
+            _log.ScriviLog("WGPuliziaPC.FileInvariato - Errore su " & voce.Percorso & ": " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    Private Sub SpostaNelCestino(percorso As String)
+        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(percorso, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin, Microsoft.VisualBasic.FileIO.UICancelOption.ThrowException)
     End Sub
 
     Private Function CalcolaHash(percorsoFile As String) As String

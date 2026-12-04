@@ -1,0 +1,50 @@
+﻿Calcolatrice, matematica e ripasso
+
+Questi strumenti si trovano nel menu "Scuola" e in "Altre funzioni". In modalità verifica trovi solo la Calcolatrice.
+
+Calcolatrice
+
+Non c'è un campo dove scrivere le espressioni, ma fai un'operazione alla volta. Inserisci il primo numero e poi scegli l'operazione tra:
+
+Più.
+Meno.
+Per.
+Diviso.
+Potenza.
+Percentuale.
+Resto.
+Radice per scegliere l'indice.
+Conversioni scegliendo la categoria come lunghezza, massa, volume, temperatura, tempo, velocità, energia o dati, e poi l'unità di partenza e di arrivo.
+Funzioni come radice quadrata, radice cubica, valore assoluto, cambia segno, logaritmo decimale, logaritmo naturale e altre.
+Memoria con "Somma alla memoria", "Sottrai dalla memoria", "Richiama la memoria", "Azzera la memoria".
+Passaggi per leggere l'elenco di tutto quello che hai fatto.
+Nuovo calcolo.
+
+Il titolo del menu dice il valore corrente. La divisione per zero e il numero non valido mostrano un messaggio.
+
+Matematica
+
+Nel menu "Matematica" trovi le voci "Nuova formula", "Formule recenti" se ce ne sono, e "Da appunti" per prendere la formula dagli appunti di Windows. Scrivi la formula con la tastiera in forma lineare. Ecco alcuni esempi:
+
+a/b per la frazione.
+x^2 per la potenza.
+x_1 per il pedice.
+sqrt(x) per la radice.
+root(3)(x) per la radice con indice.
+sum_(i=1)^n per la somma.
+int_0^1 per l'integrale.
+lim_(x->0) per il limite.
+Lettere greche con il nome come alpha e pi.
+inf per infinito.
+sin, cos, tan, log, ln.
+<=, >=, !=, ->, +-.
+
+Si capiscono anche i comandi LaTeX più comuni come \frac{a}{b}, \sqrt[3]{x}, \leq, \cdot e le matrici. Se la formula non si capisce, un messaggio te lo dice. Quando l'hai scritta, il menu della formula offre "Leggi" per ascoltarla in italiano parlato, per esempio "x al quadrato più tre x meno cinque uguale a zero", "Esplora" per muoverti nella formula a pezzi ed entrare in un blocco senza perdere il filo, "LaTeX", "Copia LaTeX" negli appunti e "Modifica".
+
+Matematica nell'editor
+
+Nei documenti Word, aprendo il menu di campo con Alt in un campo di testo trovi "Modalità matematica" per attivarla o disattivarla e "Matematica". Con la modalità attiva, ciò che scrivi come formula diventa una vera formula di Word e viene letta in italiano. La scorciatoia Control Alt M serve ad attivare e disattivare. Dentro una formula ti muovi con Control Alt e le frecce: la freccia in basso entra nel pezzo, la freccia in alto esce, le frecce destra e sinistra passano da un pezzo all'altro, e Home torna alla formula intera. Control D copia la riga sotto, utile per risolvere un'equazione passo passo. La formula è disegnata sotto la riga nell'editor per chi ha poca vista.
+
+Ripasso
+
+Nel menu "Scuola" trovi la voce "Ripasso". C'è solo se l'intelligenza artificiale è accesa e configurata. A scuola compare solo se l'insegnante l'ha accesa, e in verifica non c'è mai. Scegli un file PDF, DOCX, TXT o MD. WinGabriel prepara cinque domande e te le fa una alla volta. Rispondi scrivendo e dopo ogni risposta senti la correzione, fino al messaggio finale che dice "Il ripasso è finito".

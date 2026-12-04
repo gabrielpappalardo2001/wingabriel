@@ -1,5 +1,7 @@
 Imports System
 Imports System.IO
+Imports System.Reflection
+Imports System.Runtime.CompilerServices
 Imports System.Runtime.InteropServices
 Imports System.Text
 
@@ -21,6 +23,7 @@ Public NotInheritable Class WGCifraturaNativa
     Public Const ErroreAutenticazione As Integer = -4
     Public Const ErroreFile As Integer = -5
     Public Const ErroreFormato As Integer = -6
+    Public Const ErroreNonAutorizzato As Integer = -7
     Public Const ErroreLibreria As Integer = -100
 
     <UnmanagedFunctionPointer(CallingConvention.StdCall)>
@@ -31,9 +34,6 @@ Public NotInheritable Class WGCifraturaNativa
 
     <UnmanagedFunctionPointer(CallingConvention.StdCall)>
     Private Delegate Function DPbkdf2(pw As Byte(), pwLen As Integer, sale As Byte(), saleLen As Integer, iter As Integer, out As Byte(), outLen As Integer) As Integer
-
-    <UnmanagedFunctionPointer(CallingConvention.StdCall)>
-    Private Delegate Function DChiaveIncorporata(<MarshalAs(UnmanagedType.LPStr)> scopo As String, out32 As Byte()) As Integer
 
     <UnmanagedFunctionPointer(CallingConvention.StdCall)>
     Private Delegate Function DGcm(chiave As Byte(), dati As Byte(), n As Integer, aad As Byte(), aadLen As Integer, out As Byte(), outCap As Integer) As Integer
@@ -61,7 +61,7 @@ Public NotInheritable Class WGCifraturaNativa
     Private Shared _errore As String = ""
     Private Shared _casuali As DCasuali
     Private Shared _pbkdf2 As DPbkdf2
-    Private Shared _chiaveIncorporata As DChiaveIncorporata
+    Private Shared _derivaPassword As DPbkdf2
     Private Shared _gcmCifra As DGcm
     Private Shared _gcmDecifra As DGcm
     Private Shared _proteggi As DBlob
@@ -144,14 +144,14 @@ Public NotInheritable Class WGCifraturaNativa
                         Return
                     End If
                     Dim versione As DVersione = Funzione(Of DVersione)(modulo, "WGC_Versione")
-                    If versione() <> 1 Then
+                    If versione() <> 2 Then
                         _errore = "Versione della libreria di cifratura non compatibile."
                         Registra("WGCifraturaNativa.Carica: " & _errore)
                         Return
                     End If
                     _casuali = Funzione(Of DCasuali)(modulo, "WGC_Casuali")
                     _pbkdf2 = Funzione(Of DPbkdf2)(modulo, "WGC_Pbkdf2")
-                    _chiaveIncorporata = Funzione(Of DChiaveIncorporata)(modulo, "WGC_ChiaveIncorporata")
+                    _derivaPassword = Funzione(Of DPbkdf2)(modulo, "WGC_DerivaPassword")
                     _gcmCifra = Funzione(Of DGcm)(modulo, "WGC_GcmCifra")
                     _gcmDecifra = Funzione(Of DGcm)(modulo, "WGC_GcmDecifra")
                     _proteggi = Funzione(Of DBlob)(modulo, "WGC_Proteggi")
@@ -181,13 +181,6 @@ Public NotInheritable Class WGCifraturaNativa
         End Get
     End Property
 
-    Public Shared ReadOnly Property ErroreCaricamento As String
-        Get
-            Carica()
-            Return _errore
-        End Get
-    End Property
-
     ' Ultimo errore interno della libreria nativa su questo thread: il passo fallito e il codice di Windows.
     Public Shared Function DettaglioNativo() As String
         Try
@@ -210,6 +203,7 @@ Public NotInheritable Class WGCifraturaNativa
                 Case ErroreAutenticazione : Return "password o chiave sbagliata, o dati alterati"
                 Case ErroreFile : Return "errore di file"
                 Case ErroreFormato : Return "formato o modo diverso"
+                Case ErroreNonAutorizzato : Return "uso non consentito: chi chiama non e un programma o una libreria di WinGabriel"
                 Case ErroreLibreria : Return "libreria non disponibile"
                 Case Else : Return "codice " & codice
             End Select
@@ -290,6 +284,13 @@ Public NotInheritable Class WGCifraturaNativa
             End Using
             If Convert.ToBase64String(nativa) <> Convert.ToBase64String(gestita) Then Return "PBKDF2 nativo diverso da quello di .NET"
 
+            Dim pepe1 As Byte() = DerivaPbkdf2Pepe("controllo", sale, 1000, 64)
+            If pepe1 Is Nothing Then Return "derivazione con il segreto non riuscita: " & DettaglioNativo()
+            Dim pepe2 As Byte() = DerivaPbkdf2Pepe("controllo", sale, 1000, 64)
+            If pepe2 Is Nothing OrElse Convert.ToBase64String(pepe1) <> Convert.ToBase64String(pepe2) Then Return "derivazione con il segreto, risultato non costante"
+            If Convert.ToBase64String(pepe1) = Convert.ToBase64String(nativa) Then Return "derivazione con il segreto uguale a quella senza"
+            If Convert.ToBase64String(pepe1, 0, 32) = Convert.ToBase64String(pepe1, 32, 32) Then Return "derivazione con il segreto, i due blocchi sono uguali"
+
             Dim chiave As Byte() = Casuali(32)
             If chiave Is Nothing Then Return "chiave casuale: " & DettaglioNativo()
             Dim chiaro As Byte() = Encoding.UTF8.GetBytes("prova di cifratura " & Convert.ToBase64String(sale))
@@ -328,8 +329,12 @@ Public NotInheritable Class WGCifraturaNativa
     ' Primitive
     ' ------------------------------------------------------------------------------------------
 
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function Casuali(quanti As Integer) As Byte()
         Try
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then
+                Return Nothing
+            End If
             If Not Disponibile OrElse quanti < 0 Then Return Nothing
             Dim buf(quanti - 1) As Byte
             If quanti = 0 Then Return buf
@@ -342,8 +347,12 @@ Public NotInheritable Class WGCifraturaNativa
     End Function
 
     ''' <summary>PBKDF2-HMAC-SHA256. Dà gli stessi byte di Rfc2898DeriveBytes con SHA256.</summary>
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function DerivaPbkdf2(password As String, sale As Byte(), iterazioni As Integer, lunghezza As Integer) As Byte()
         Try
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then
+                Return Nothing
+            End If
             If Not Disponibile OrElse String.IsNullOrEmpty(password) OrElse sale Is Nothing OrElse sale.Length = 0 Then Return Nothing
             Dim pw As Byte() = Encoding.UTF8.GetBytes(password)
             Dim uscita(lunghezza - 1) As Byte
@@ -360,22 +369,39 @@ Public NotInheritable Class WGCifraturaNativa
         End Try
     End Function
 
-    ''' <summary>Chiave di 32 byte legata a uno scopo, derivata dal segreto della libreria.</summary>
-    Public Shared Function ChiaveScopo(scopo As String) As Byte()
+    ''' <summary>
+    ''' PBKDF2-HMAC-SHA256 con il segreto di WinGabriel mescolato al risultato: i byte dipendono dalla password, dal sale e dal
+    ''' segreto incorporato nella libreria nativa, quindi non si ricalcolano dalla sola password. Lunghezza multipla di 32, fino a 128.
+    ''' Serve per le chiavi e i verificatori di agende, rubriche e dati riservati.
+    ''' </summary>
+    <MethodImpl(MethodImplOptions.NoInlining)>
+    Public Shared Function DerivaPbkdf2Pepe(password As String, sale As Byte(), iterazioni As Integer, lunghezza As Integer) As Byte()
         Try
-            If Not Disponibile Then Return Nothing
-            Dim chiave(31) As Byte
-            If _chiaveIncorporata(If(scopo, ""), chiave) <> 0 Then Return Nothing
-            Return chiave
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then Return Nothing
+            If Not Disponibile OrElse String.IsNullOrEmpty(password) OrElse sale Is Nothing OrElse sale.Length = 0 Then Return Nothing
+            If lunghezza <= 0 OrElse lunghezza > 128 OrElse lunghezza Mod 32 <> 0 Then Return Nothing
+            Dim pw As Byte() = Encoding.UTF8.GetBytes(password)
+            Dim uscita(lunghezza - 1) As Byte
+            Dim r As Integer = _derivaPassword(pw, pw.Length, sale, sale.Length, iterazioni, uscita, lunghezza)
+            Array.Clear(pw, 0, pw.Length)
+            If r <> 0 Then
+                Fallimento("DerivaPbkdf2Pepe", r)
+                Return Nothing
+            End If
+            Return uscita
         Catch ex As Exception
-            Registra("WGCifraturaNativa.ChiaveScopo: " & Breve(ex))
+            Registra("WGCifraturaNativa.DerivaPbkdf2Pepe: " & Breve(ex))
             Return Nothing
         End Try
     End Function
 
     ''' <summary>AES-256-GCM con una chiave di 32 byte. Il risultato è nonce(12) + cifrato + tag(16). Nothing se fallisce.</summary>
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function CifraConChiave(chiave As Byte(), chiaro As Byte(), Optional aad As Byte() = Nothing) As Byte()
         Try
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then
+                Return Nothing
+            End If
             If Not Disponibile OrElse chiave Is Nothing OrElse chiave.Length <> 32 OrElse chiaro Is Nothing Then Return Nothing
             If aad Is Nothing Then aad = New Byte() {}
             Dim uscita(chiaro.Length + 27) As Byte
@@ -393,8 +419,12 @@ Public NotInheritable Class WGCifraturaNativa
     End Function
 
     ''' <summary>Inverso di CifraConChiave. Nothing se la chiave è sbagliata o i dati sono alterati.</summary>
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function DecifraConChiave(chiave As Byte(), cifrato As Byte(), Optional aad As Byte() = Nothing) As Byte()
         Try
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then
+                Return Nothing
+            End If
             If Not Disponibile OrElse chiave Is Nothing OrElse chiave.Length <> 32 OrElse cifrato Is Nothing OrElse cifrato.Length < 28 Then Return Nothing
             If aad Is Nothing Then aad = New Byte() {}
             Dim uscita(cifrato.Length - 28) As Byte
@@ -416,8 +446,12 @@ Public NotInheritable Class WGCifraturaNativa
     ' ------------------------------------------------------------------------------------------
 
     ''' <summary>Protegge dei byte. password vuota: senza password, con la chiave dello scopo. Nothing se fallisce.</summary>
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function Proteggi(scopo As String, chiaro As Byte(), Optional password As String = "") As Byte()
         Try
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then
+                Return Nothing
+            End If
             If Not Disponibile OrElse chiaro Is Nothing Then Return Nothing
             Dim pw As Byte() = PasswordInByte(password)
             Dim uscita(chiaro.Length + 63) As Byte
@@ -439,9 +473,14 @@ Public NotInheritable Class WGCifraturaNativa
     ''' Apre dei byte protetti. esito: 0 riuscito, ErroreAutenticazione password sbagliata o dati alterati,
     ''' ErroreFormato serve la password (o non serve), ErroreLibreria libreria assente.
     ''' </summary>
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function Rivela(scopo As String, protetto As Byte(), password As String, ByRef esito As Integer) As Byte()
         Try
             esito = 0
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then
+                esito = ErroreNonAutorizzato
+                Return Nothing
+            End If
             Try
                 If Not Disponibile Then
                     esito = ErroreLibreria
@@ -483,8 +522,12 @@ Public NotInheritable Class WGCifraturaNativa
     End Function
 
     ''' <summary>Protegge un testo e lo restituisce come "WGX:" + base64. Stringa vuota se il testo è vuoto o la cifratura fallisce.</summary>
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function ProteggiTesto(scopo As String, testo As String, Optional password As String = "") As String
         Try
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then
+                Return ""
+            End If
             If String.IsNullOrEmpty(testo) Then Return ""
             Dim blob As Byte() = Proteggi(scopo, Encoding.UTF8.GetBytes(testo), password)
             If blob Is Nothing Then Return ""
@@ -496,9 +539,14 @@ Public NotInheritable Class WGCifraturaNativa
     End Function
 
     ''' <summary>Apre un testo "WGX:...". Stringa vuota se non si riesce (esito dice perché).</summary>
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function RivelaTesto(scopo As String, protetto As String, password As String, ByRef esito As Integer) As String
         Try
             esito = 0
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then
+                esito = ErroreNonAutorizzato
+                Return ""
+            End If
             Try
                 If Not EProtetto(protetto) Then
                     esito = ErroreFormato
@@ -519,8 +567,10 @@ Public NotInheritable Class WGCifraturaNativa
         End Try
     End Function
 
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function RivelaTesto(scopo As String, protetto As String) As String
         Try
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then Return ""
             Dim esito As Integer = 0
             Return RivelaTesto(scopo, protetto, "", esito)
         Catch ex As Exception
@@ -534,8 +584,12 @@ Public NotInheritable Class WGCifraturaNativa
     ' ------------------------------------------------------------------------------------------
 
     ''' <summary>Cifra un file. password vuota: senza password. Restituisce 0 se riuscito, altrimenti un codice di errore.</summary>
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function CifraFile(origine As String, destinazione As String, Optional password As String = "") As Integer
         Try
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then
+                Return ErroreNonAutorizzato
+            End If
             If Not Disponibile Then Return ErroreLibreria
             Dim pw As Byte() = PasswordInByte(password)
             Dim r As Integer = _cifraFile(origine, destinazione, pw, pw.Length)
@@ -549,8 +603,12 @@ Public NotInheritable Class WGCifraturaNativa
     End Function
 
     ''' <summary>Apre un file cifrato con CifraFile. Restituisce 0 se riuscito; ErroreAutenticazione se la password è sbagliata.</summary>
+    <MethodImpl(MethodImplOptions.NoInlining)>
     Public Shared Function DecifraFile(origine As String, destinazione As String, Optional password As String = "") As Integer
         Try
+            If Not WGSigillo.Autorizzato(Assembly.GetCallingAssembly()) Then
+                Return ErroreNonAutorizzato
+            End If
             If Not Disponibile Then Return ErroreLibreria
             Dim pw As Byte() = PasswordInByte(password)
             Dim r As Integer = _decifraFile(origine, destinazione, pw, pw.Length)
@@ -572,7 +630,7 @@ Public NotInheritable Class WGCifraturaNativa
                 If f.Read(testa, 0, 4) < 4 Then Return ""
             End Using
             Dim sigla As String = Encoding.ASCII.GetString(testa)
-            If sigla = "WGFP" Then Return "P"
+            If sigla = "WGFP" OrElse sigla = "WGFQ" Then Return "P"
             If sigla = "WGFN" Then Return "N"
             Return ""
         Catch ex As Exception

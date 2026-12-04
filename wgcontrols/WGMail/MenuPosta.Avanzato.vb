@@ -1,4 +1,4 @@
-Imports System
+﻿Imports System
 Imports System.Collections.Generic
 Imports System.Windows.Forms
 Imports wgcontrols
@@ -8,11 +8,9 @@ Imports wgcontrols
 Partial Public Class MenuPosta
 
     Private _postaAvanzata As PostaAvanzata
-    Private _menuFirme As WGMenu
     Private _listaFirme As WGMenuLista
     Private _campiFirma As Campi
     Private _firmaInModifica As FirmaMail
-    Private _menuRegole As WGMenu
     Private _listaRegole As WGMenuLista
     Private _campiRegola As Campi
     Private _regolaInModifica As RegolaMail

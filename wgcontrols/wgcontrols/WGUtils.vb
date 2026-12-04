@@ -43,9 +43,19 @@ Public Module WGUtils
         End Try
     End Sub
 
+    ''' <summary>Cosa fare a ogni chiusura ordinata di WinGabriel (anche per un aggiornamento): chi lo imposta spegne le sue spie, come l'avvio sicuro dei plugin.</summary>
+    Public AlleUscita As Action
+
     Public Sub uscita()
         Try
             programmadisattivato = True
+
+            Try
+                Dim alla As Action = AlleUscita
+                If alla IsNot Nothing Then alla.Invoke()
+            Catch ex As Exception
+                _scrittoreLogMod.ScriviLog($"Errore operazioni di uscita: {ex.Message}")
+            End Try
 
             Try
                 WGMouseLock.Riattiva()
@@ -60,6 +70,12 @@ Public Module WGUtils
                 End If
             Catch ex As Exception
                 _scrittoreLogMod.ScriviLog($"Errore arresto voce uscita: {ex.Message}")
+            End Try
+
+            Try
+                WGTastiera.RiportaTastieraWindows()
+            Catch ex As Exception
+                _scrittoreLogMod.ScriviLog($"Errore ripristino tastiera uscita: {ex.Message}")
             End Try
 
             WGStatoApplicazione.ChiusuraRegolare()
@@ -79,6 +95,10 @@ Public Module WGUtils
 
     Public Class WGStatoApplicazione
         Private Shared mutexApp As Mutex
+        ' Il mutex si rilascia solo se è davvero nostro e dal thread che lo ha preso: da un altro thread (per esempio quello di
+        ' un'eccezione non gestita) ReleaseMutex solleva «metodo di sincronizzazione chiamato da un blocco non sincronizzato».
+        Private Shared mutexPosseduto As Boolean
+        Private Shared threadMutex As Integer
         Private Shared eventoErrore As EventWaitHandle
         Private Shared ReadOnly _scrittoreLog As New Logger()
 
@@ -86,6 +106,8 @@ Public Module WGUtils
             Try
                 Dim createdNew As Boolean
                 mutexApp = New Mutex(True, "WGApplicazioneInEsecuzione", createdNew)
+                mutexPosseduto = createdNew
+                threadMutex = Thread.CurrentThread.ManagedThreadId
                 eventoErrore = New EventWaitHandle(False, EventResetMode.ManualReset, "WGApplicazioneErroreCritico")
                 eventoErrore.Reset()
             Catch ex As Exception
@@ -104,8 +126,12 @@ Public Module WGUtils
         Public Shared Sub ChiusuraRegolare()
             Try
                 If mutexApp IsNot Nothing Then
-                    mutexApp.ReleaseMutex()
+                    If mutexPosseduto AndAlso Thread.CurrentThread.ManagedThreadId = threadMutex Then
+                        mutexApp.ReleaseMutex()
+                        mutexPosseduto = False
+                    End If
                     mutexApp.Dispose()
+                    mutexApp = Nothing
                 End If
                 If eventoErrore IsNot Nothing Then
                     eventoErrore.Dispose()
@@ -236,7 +262,6 @@ Public Module WGUtils
         Private Shared ReadOnly _lock As New Object()
         Private Shared _istanza As WGSpinnerOverlay
 
-        Private Const GWL_EXSTYLE As Integer = -20
         Private Const WS_EX_NOACTIVATE As Integer = &H8000000
         Private Const WS_EX_TOOLWINDOW As Integer = &H80
 
@@ -415,7 +440,6 @@ Public Module WGUtils
         Private _ctsSuonoAttesa As CancellationTokenSource
         Private _taskSuonoAttesa As Task
 
-        Private ReadOnly _percorsoFileSuono As String = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "waiting_sound.wav")
         Private _suonoInterrotto As Boolean = False
 
         Private Core As WGChore
@@ -691,14 +715,6 @@ Public Module WGUtils
             End Try
         End Sub
 
-        Public Sub AggiungiWGFormDialogo(controllo As Control)
-            AggiungiWgForm(controllo)
-        End Sub
-
-        Public Sub RimuoviWGFormDialogo(controllo As Control)
-            RimuoviWGForm(controllo)
-        End Sub
-
         Public Function PuoRicevereInput(controllo As Control) As Boolean
             Try
                 If controllo Is Nothing Then Return False
@@ -720,10 +736,6 @@ Public Module WGUtils
                 _scrittoreLog.ScriviLog($"HaFinestreVisibili (compatibilità): {ex.Message}")
                 Return False
             End Try
-        End Function
-
-        Public Function HaFinestreAperte() As Boolean
-            Return HaFinestreVisibili()
         End Function
 
         Public ReadOnly Property UltimoFormNelloStack As Form
@@ -809,25 +821,6 @@ Public Module WGUtils
     End Class
 
     ''' <summary>
-    ''' Rappresenta una singola voce (file) del rilascio firmato.
-    ''' </summary>
-    Public Class WGVoceFileRemoto
-        Public Property PercorsoRelativo As String = String.Empty
-        Public Property Tipo As String = "normale" ' "normale" oppure "libmpv"
-        Public Property DataModificaRemota As DateTime = DateTime.MinValue
-        Public Property UrlRelativaX86 As String = String.Empty
-        Public Property UrlRelativaX64 As String = String.Empty
-    End Class
-
-    ''' <summary>
-    ''' Elenco completo (cartelle + file) del rilascio firmato.
-    ''' </summary>
-    Public Class WGElencoFileRemoto
-        Public Property Cartelle As New List(Of String)
-        Public Property Voci As New List(Of WGVoceFileRemoto)
-    End Class
-
-    ''' <summary>
     ''' Esito dell'operazione di scaricamento file mancanti/aggiornati.
     ''' </summary>
     Public Class WGRisultatoAggiornamentoFile
@@ -837,319 +830,6 @@ Public Module WGUtils
         Public Property FileSaltati As Integer = 0
         Public Property FileFalliti As Integer = 0
         Public Property Errori As New List(Of String)
-    End Class
-
-    Public Class WGAggiornatoreFile
-
-        Private Shared ReadOnly _scrittoreLog As New Logger()
-        Private Shared ReadOnly _lockEsecuzione As New Object()
-
-        Private Const APP_NOME As String = "wingabriel"
-        ' Indirizzo della cartella con i file del rilascio scelto (lo imposta OttieniElencoFileRemoto).
-        Private Shared _urlBaseFile As String = ""
-
-        Private Const NUMERO_MASSIMO_DOWNLOAD_PARALLELI As Integer = 6
-
-        Private Shared ReadOnly _httpClient As HttpClient = CreaHttpClient()
-
-        Private Shared _fileTotali As Integer = 0
-        Private Shared _fileCompletati As Integer = 0
-
-        Private Shared Function CreaHttpClient() As HttpClient
-            Try
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12
-                ServicePointManager.Expect100Continue = False
-                ServicePointManager.UseNagleAlgorithm = False
-                ServicePointManager.DefaultConnectionLimit = Math.Max(ServicePointManager.DefaultConnectionLimit, NUMERO_MASSIMO_DOWNLOAD_PARALLELI * 2)
-            Catch ex As Exception
-                _scrittoreLog.ScriviLog($"Errore configurazione ServicePointManager: {ex.Message}")
-            End Try
-
-            Dim client As New HttpClient()
-            client.Timeout = TimeSpan.FromMinutes(10)
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("WinGabriel-Updater/1.0")
-            Return client
-        End Function
-
-        ''' <summary>
-        ''' Percentuale corrente (0-100) dell'operazione di aggiornamento in corso.
-        ''' Calcolata sui contatori reali dei file completati, quindi precisa.
-        ''' Se non c'è alcuna operazione in corso restituisce 100.
-        ''' </summary>
-        Public Shared ReadOnly Property PercentualeCorrente As Integer
-            Get
-                Try
-                    Dim totale As Integer = Interlocked.CompareExchange(_fileTotali, 0, 0)
-                    Dim completati As Integer = Interlocked.CompareExchange(_fileCompletati, 0, 0)
-                    If totale <= 0 Then Return 100
-                    Dim percentuale As Integer = CInt(Math.Floor((completati / CDbl(totale)) * 100))
-                    Return Math.Min(Math.Max(percentuale, 0), 100)
-                Catch ex As Exception
-                    _scrittoreLog.ScriviLog($"Errore lettura PercentualeCorrente: {ex.Message}")
-                    Return 0
-                End Try
-            End Get
-        End Property
-
-        ''' <summary>
-        ''' Scarica tutti i file mancanti o modificati rispetto a quanto presente sul
-        ''' server (in base alla data di ultima modifica) creando le cartelle
-        ''' necessarie. Gestisce separatamente i file libmpv (x86/x64). Chiamata
-        ''' bloccante: ritorna solo a operazione conclusa (o annullata).
-        ''' </summary>
-        ''' <param name="cartellaInstallazione">Cartella dell'applicazione. Se non specificata viene usata la cartella dell'eseguibile corrente.</param>
-        ''' <param name="tokenAnnullamento">Token opzionale per annullare l'operazione in corso.</param>
-        Public Shared Function ScaricaFileMancantiEAggiornati(Optional cartellaInstallazione As String = Nothing,
-                                                                Optional tokenAnnullamento As CancellationToken = Nothing) As WGRisultatoAggiornamentoFile
-            Dim risultato As New WGRisultatoAggiornamentoFile()
-
-            ' Un solo aggiornamento alla volta: eventuali altre chiamate restano
-            ' bloccate qui finché quella in corso non è terminata.
-            SyncLock _lockEsecuzione
-                Try
-                    If String.IsNullOrWhiteSpace(cartellaInstallazione) Then
-                        cartellaInstallazione = AppDomain.CurrentDomain.BaseDirectory
-                    End If
-
-                    Interlocked.Exchange(_fileTotali, 0)
-                    Interlocked.Exchange(_fileCompletati, 0)
-
-                    Dim elenco As WGElencoFileRemoto = OttieniElencoFileRemoto()
-                    If elenco Is Nothing OrElse (elenco.Voci.Count = 0 AndAlso elenco.Cartelle.Count = 0) Then
-                        risultato.Successo = True
-                        Return risultato
-                    End If
-
-                    ' Tiene solo i file/cartelle x86 oppure x64 compatibili con il sistema
-                    ' operativo corrente: se il PC è a 64 bit ignora completamente
-                    ' l'eventuale cartella x86 (anche se presente localmente da
-                    ' un'installazione precedente) e viceversa. I file libmpv non sono
-                    ' toccati qui: la loro architettura è già scelta in ScaricaVoceFile.
-                    FiltraVociPerArchitettura(elenco)
-
-                    CreaCartelleMancanti(cartellaInstallazione, elenco)
-
-                    Dim daScaricare As List(Of WGVoceFileRemoto) =
-                        elenco.Voci.Where(Function(v) FileDaAggiornare(cartellaInstallazione, v)).ToList()
-
-                    risultato.FileSaltati = elenco.Voci.Count - daScaricare.Count
-
-                    If daScaricare.Count = 0 Then
-                        risultato.Successo = True
-                        Return risultato
-                    End If
-
-                    Interlocked.Exchange(_fileTotali, daScaricare.Count)
-
-                    Dim scaricatiOk As Integer = 0
-                    Dim falliti As Integer = 0
-                    Dim erroriSync As New List(Of String)
-                    Dim lockErrori As New Object()
-
-                    Dim opzioniParallelo As New ParallelOptions() With {
-                        .MaxDegreeOfParallelism = NUMERO_MASSIMO_DOWNLOAD_PARALLELI,
-                        .CancellationToken = tokenAnnullamento
-                    }
-
-                    Try
-                        Parallel.ForEach(daScaricare, opzioniParallelo,
-                            Sub(voce)
-                                Try
-                                    tokenAnnullamento.ThrowIfCancellationRequested()
-                                    ScaricaVoceFile(cartellaInstallazione, voce)
-                                    Interlocked.Increment(scaricatiOk)
-                                Catch exAnnulla As OperationCanceledException
-                                    Throw
-                                Catch ex As Exception
-                                    Interlocked.Increment(falliti)
-                                    SyncLock lockErrori
-                                        erroriSync.Add($"{voce.PercorsoRelativo}: {ex.Message}")
-                                    End SyncLock
-                                    _scrittoreLog.ScriviLog($"Errore download {voce.PercorsoRelativo}: {ex.Message}")
-                                Finally
-                                    Interlocked.Increment(_fileCompletati)
-                                End Try
-                            End Sub)
-                    Catch exAnnullaEsterno As OperationCanceledException
-                        risultato.Annullato = True
-                    Catch exAgg As AggregateException
-                        If exAgg.InnerExceptions.Any(Function(x) TypeOf x Is OperationCanceledException) Then
-                            risultato.Annullato = True
-                        Else
-                            Throw
-                        End If
-                    End Try
-
-                    risultato.FileScaricati = scaricatiOk
-                    risultato.FileFalliti = falliti
-                    risultato.Errori = erroriSync
-                    risultato.Successo = Not risultato.Annullato AndAlso falliti = 0
-                Catch ex As Exception
-                    _scrittoreLog.ScriviLog($"Errore ScaricaFileMancantiEAggiornati: {ex.Message} {ex.StackTrace}")
-                    risultato.Successo = False
-                    risultato.Errori.Add(ex.Message)
-                Finally
-                    Interlocked.Exchange(_fileTotali, 0)
-                    Interlocked.Exchange(_fileCompletati, 0)
-                End Try
-            End SyncLock
-
-            Return risultato
-        End Function
-
-        ''' <summary>L'elenco dei file del rilascio firmato (stabile o beta, secondo l'impostazione). Solo i file di quella versione: del resto che sta sul sito non si scarica niente.</summary>
-        Private Shared Function OttieniElencoFileRemoto() As WGElencoFileRemoto
-            Dim elenco As New WGElencoFileRemoto()
-            Try
-                Dim canale As String = RilascioFirmato.NormalizzaCanale(New WGConfig().LeggiValore("canale_aggiornamenti"))
-                Dim errore As String = ""
-                Dim manifest As RilascioFirmato.Manifest = RilascioFirmato.Leggi(APP_NOME, canale, errore)
-                If manifest Is Nothing Then
-                    _scrittoreLog.ScriviLog($"OttieniElencoFileRemoto: nessun rilascio valido ({errore})")
-                    Return elenco
-                End If
-                _urlBaseFile = manifest.UrlBaseFile
-                For Each c As String In manifest.Cartelle
-                    If Not String.IsNullOrWhiteSpace(c) AndAlso Not c.Contains("..") Then elenco.Cartelle.Add(c)
-                Next
-                For Each v As RilascioFirmato.VoceManifest In manifest.Voci
-                    If String.IsNullOrWhiteSpace(v.Percorso) OrElse v.Percorso.Contains("..") OrElse RilascioFirmato.FileDaNonScaricare(v.Percorso) Then Continue For
-                    Dim voce As New WGVoceFileRemoto()
-                    voce.PercorsoRelativo = v.Percorso
-                    Dim dataModifica As DateTime
-                    If DateTime.TryParse(v.DataUtc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal Or DateTimeStyles.AssumeUniversal, dataModifica) Then voce.DataModificaRemota = dataModifica
-                    If v.Libmpv Then
-                        voce.Tipo = "libmpv"
-                        voce.UrlRelativaX86 = v.UrlX86
-                        voce.UrlRelativaX64 = v.UrlX64
-                    End If
-                    elenco.Voci.Add(voce)
-                Next
-            Catch ex As Exception
-                _scrittoreLog.ScriviLog($"Errore OttieniElencoFileRemoto: {ex.Message} {ex.StackTrace}")
-            End Try
-            Return elenco
-        End Function
-
-        ''' <summary>
-        ''' Rimuove dall'elenco remoto tutte le cartelle e i file "normali" che si
-        ''' trovano dentro la cartella x86 o x64 non compatibile con il sistema
-        ''' operativo corrente (es. le voci "x86/..." su un PC a 64 bit, o "x64/..."
-        ''' su un PC a 32 bit). In questo modo non vengono mai scaricati né creati
-        ''' file dell'architettura sbagliata, anche se sul server sono presenti
-        ''' entrambe le cartelle. Le voci di tipo "libmpv" non sono toccate: la loro
-        ''' architettura è già scelta correttamente in ScaricaVoceFile.
-        ''' </summary>
-        Private Shared Sub FiltraVociPerArchitettura(elenco As WGElencoFileRemoto)
-            Try
-                Dim cartellaArchSbagliata As String = If(Environment.Is64BitOperatingSystem, "x86", "x64")
-
-                elenco.Cartelle = elenco.Cartelle.
-                    Where(Function(c) Not PercorsoInCartella(c, cartellaArchSbagliata)).
-                    ToList()
-
-                elenco.Voci = elenco.Voci.
-                    Where(Function(v) v.Tipo.Equals("libmpv", StringComparison.OrdinalIgnoreCase) OrElse
-                                       Not PercorsoInCartella(v.PercorsoRelativo, cartellaArchSbagliata)).
-                    ToList()
-            Catch ex As Exception
-                _scrittoreLog.ScriviLog($"Errore FiltraVociPerArchitettura: {ex.Message}")
-            End Try
-        End Sub
-
-        ''' <summary>
-        ''' Vero se percorsoRelativo coincide con nomeCartella oppure si trova al suo
-        ''' interno (a qualsiasi profondità), es. "x86" o "x86/qualcosa/altro.dll"
-        ''' rispetto a nomeCartella = "x86".
-        ''' </summary>
-        Private Shared Function PercorsoInCartella(percorsoRelativo As String, nomeCartella As String) As Boolean
-            If String.IsNullOrEmpty(percorsoRelativo) Then Return False
-            Dim normalizzato As String = percorsoRelativo.Replace("\"c, "/"c).TrimStart("/"c)
-            Return normalizzato.Equals(nomeCartella, StringComparison.OrdinalIgnoreCase) OrElse
-                   normalizzato.StartsWith(nomeCartella & "/", StringComparison.OrdinalIgnoreCase)
-        End Function
-
-        Private Shared Sub CreaCartelleMancanti(cartellaBase As String, elenco As WGElencoFileRemoto)
-            Try
-                For Each percorsoCartella As String In elenco.Cartelle
-                    Try
-                        Dim percorsoCompleto As String = Path.Combine(cartellaBase, percorsoCartella.Replace("/"c, Path.DirectorySeparatorChar))
-                        If Not Directory.Exists(percorsoCompleto) Then
-                            Directory.CreateDirectory(percorsoCompleto)
-                        End If
-                    Catch ex As Exception
-                        _scrittoreLog.ScriviLog($"Errore creazione cartella {percorsoCartella}: {ex.Message}")
-                    End Try
-                Next
-
-                For Each voce As WGVoceFileRemoto In elenco.Voci
-                    If voce.Tipo.Equals("libmpv", StringComparison.OrdinalIgnoreCase) Then Continue For ' va nella radice, nessuna sottocartella
-                    Try
-                        Dim percorsoCompleto As String = OttieniPercorsoLocale(cartellaBase, voce)
-                        Dim cartellaFile As String = Path.GetDirectoryName(percorsoCompleto)
-                        If Not String.IsNullOrEmpty(cartellaFile) AndAlso Not Directory.Exists(cartellaFile) Then
-                            Directory.CreateDirectory(cartellaFile)
-                        End If
-                    Catch ex As Exception
-                        _scrittoreLog.ScriviLog($"Errore creazione cartella per file {voce.PercorsoRelativo}: {ex.Message}")
-                    End Try
-                Next
-            Catch ex As Exception
-                _scrittoreLog.ScriviLog($"Errore CreaCartelleMancanti: {ex.Message}")
-            End Try
-        End Sub
-
-        Private Shared Function OttieniPercorsoLocale(cartellaBase As String, voce As WGVoceFileRemoto) As String
-            If voce.Tipo.Equals("libmpv", StringComparison.OrdinalIgnoreCase) Then
-                ' Il file libmpv va sempre nella cartella dell'applicazione, nome invariato.
-                Return Path.Combine(cartellaBase, Path.GetFileName(voce.PercorsoRelativo))
-            Else
-                Return Path.Combine(cartellaBase, voce.PercorsoRelativo.Replace("/"c, Path.DirectorySeparatorChar))
-            End If
-        End Function
-
-        Private Shared Function FileDaAggiornare(cartellaBase As String, voce As WGVoceFileRemoto) As Boolean
-            Try
-                Dim percorsoLocale As String = OttieniPercorsoLocale(cartellaBase, voce)
-                Return Not File.Exists(percorsoLocale)
-            Catch ex As Exception
-                _scrittoreLog.ScriviLog($"Errore FileDaAggiornare {voce.PercorsoRelativo}: {ex.Message}")
-                Return True
-            End Try
-        End Function
-
-        Private Shared Sub ScaricaVoceFile(cartellaBase As String, voce As WGVoceFileRemoto)
-            Dim urlRelativa As String
-
-            If voce.Tipo.Equals("libmpv", StringComparison.OrdinalIgnoreCase) Then
-                urlRelativa = If(Environment.Is64BitOperatingSystem, voce.UrlRelativaX64, voce.UrlRelativaX86)
-            Else
-                urlRelativa = voce.PercorsoRelativo
-            End If
-
-            If String.IsNullOrWhiteSpace(urlRelativa) Then
-                Throw New InvalidOperationException("URL di download non disponibile per la voce.")
-            End If
-
-            If String.IsNullOrEmpty(_urlBaseFile) Then Throw New InvalidOperationException("Indirizzo del rilascio non disponibile.")
-            Dim urlCompleto As String = RilascioFirmato.UrlFile(_urlBaseFile, urlRelativa)
-            Dim percorsoLocale As String = OttieniPercorsoLocale(cartellaBase, voce)
-            Dim cartellaFile As String = Path.GetDirectoryName(percorsoLocale)
-            If Not String.IsNullOrEmpty(cartellaFile) AndAlso Not Directory.Exists(cartellaFile) Then
-                Directory.CreateDirectory(cartellaFile)
-            End If
-
-            Dim percorsoTemporaneo As String = percorsoLocale & ".wgtmp"
-
-            Dim datiFile As Byte() = _httpClient.GetByteArrayAsync(urlCompleto).GetAwaiter().GetResult()
-            File.WriteAllBytes(percorsoTemporaneo, datiFile)
-
-            If File.Exists(percorsoLocale) Then
-                File.Delete(percorsoLocale)
-            End If
-            File.Move(percorsoTemporaneo, percorsoLocale)
-            WGUtils.RimuoviMarkOfTheWeb(percorsoLocale)
-        End Sub
     End Class
 
     Public Class WGUtilsDataOra
@@ -1803,81 +1483,4 @@ Public Module WGUtils
         End Function
     End Class
 
-    Public Class WGGestoreSuoniSistema
-        Private Shared ReadOnly _scrittoreLog As New Logger()
-        <Guid("5CDF2C82-151E-4045-9E0F-DB97F2AA1603"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)>
-        Private Interface IAudioEndpointVolume
-            Function NotUsed1() As Integer
-            Function NotUsed2() As Integer
-            Function NotUsed3() As Integer
-            Function NotUsed4() As Integer
-            Function NotUsed5() As Integer
-            Function NotUsed6() As Integer
-            Function SetMute(<MarshalAs(UnmanagedType.Bool)> bMute As Boolean, <MarshalAs(UnmanagedType.LPStruct)> EventContext As Guid) As Integer
-            Function GetMute(<MarshalAs(UnmanagedType.Bool)> ByRef pbMute As Boolean) As Integer
-        End Interface
-
-        <Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)>
-        Private Interface IMMDevice
-            Function Activate(<MarshalAs(UnmanagedType.LPStruct)> iid As Guid, dwClsCtx As Integer, pActivationParams As IntPtr, <MarshalAs(UnmanagedType.IUnknown)> ByRef ppInterface As Object) As Integer
-        End Interface
-
-        <Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)>
-        Private Interface IMMDeviceEnumerator
-            Function NotUsed1() As Integer
-            Function GetDefaultAudioEndpoint(dataFlow As Integer, role As Integer, ByRef ppDevice As IMMDevice) As Integer
-        End Interface
-
-        Public Sub SilenziaSuoniWindows(stato As Boolean)
-            Dim enumerator As IMMDeviceEnumerator = Nothing
-            Dim device As IMMDevice = Nothing
-            Dim endpointVolume As Object = Nothing
-            Try
-                enumerator = CType(Activator.CreateInstance(Type.GetTypeFromCLSID(New Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), True)), IMMDeviceEnumerator)
-                enumerator.GetDefaultAudioEndpoint(0, 1, device)
-
-                Dim iidIAudioEndpointVolume As New Guid("5CDF2C82-151E-4045-9E0F-DB97F2AA1603")
-                device.Activate(iidIAudioEndpointVolume, 23, IntPtr.Zero, endpointVolume)
-
-                Dim volume As IAudioEndpointVolume = CType(endpointVolume, IAudioEndpointVolume)
-                volume.SetMute(stato, Guid.Empty)
-            Catch ex As Exception
-                _scrittoreLog.ScriviLog($"Errore SilenziaSuoniWindows: {ex.Message} {ex.StackTrace}")
-            Finally
-                Try
-                    If endpointVolume IsNot Nothing Then Marshal.ReleaseComObject(endpointVolume)
-                    If device IsNot Nothing Then Marshal.ReleaseComObject(device)
-                    If enumerator IsNot Nothing Then Marshal.ReleaseComObject(enumerator)
-                Catch exFin As Exception
-                    _scrittoreLog.ScriviLog($"Errore rilascio risorse in SilenziaSuoniWindows: {exFin.Message}")
-                End Try
-            End Try
-        End Sub
-
-        Public Sub RiattivaSuoniWindows()
-            Dim enumerator As IMMDeviceEnumerator = Nothing
-            Dim device As IMMDevice = Nothing
-            Dim endpointVolume As Object = Nothing
-            Try
-                enumerator = CType(Activator.CreateInstance(Type.GetTypeFromCLSID(New Guid("BCDE0395-E52F-467C-8E3D-C4579291692E"), True)), IMMDeviceEnumerator)
-                enumerator.GetDefaultAudioEndpoint(0, 1, device)
-
-                Dim iidIAudioEndpointVolume As New Guid("5CDF2C82-151E-4045-9E0F-DB97F2AA1603")
-                device.Activate(iidIAudioEndpointVolume, 23, IntPtr.Zero, endpointVolume)
-
-                Dim volume As IAudioEndpointVolume = CType(endpointVolume, IAudioEndpointVolume)
-                volume.SetMute(False, Guid.Empty)
-            Catch ex As Exception
-                _scrittoreLog.ScriviLog($"Errore RiattivaSuoniWindows: {ex.Message} {ex.StackTrace}")
-            Finally
-                Try
-                    If endpointVolume IsNot Nothing Then Marshal.ReleaseComObject(endpointVolume)
-                    If device IsNot Nothing Then Marshal.ReleaseComObject(device)
-                    If enumerator IsNot Nothing Then Marshal.ReleaseComObject(enumerator)
-                Catch exFin As Exception
-                    _scrittoreLog.ScriviLog($"Errore rilascio risorse in RiattivaSuoniWindows: {exFin.Message}")
-                End Try
-            End Try
-        End Sub
-    End Class
 End Module

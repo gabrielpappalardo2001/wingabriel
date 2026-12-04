@@ -1,0 +1,25 @@
+﻿Nel Quotidiano
+
+Nel Quotidiano è un giornale online che si trova all'indirizzo nelquotidiano.news. WinGabriel raccoglie gli articoli di questa testata e consente di leggerli direttamente, senza aprire il browser.
+
+Come trovare il giornale
+
+Apri il {menu}, vai sulla voce "Web" e premi Invio. Trovi la voce "Nel Quotidiano" subito dopo "Quotidiani Online".
+
+Le voci del menu
+
+Entrando nel giornale ascolti un elenco con tre voci.
+
+"Elenco articoli": scarica la lista degli articoli ordinati dal più recente. Durante lo scaricamento la voce segnala l'attesa. Se il giornale non ha articoli la schermata dice "Non ci sono ancora articoli".
+
+"Sezioni": mostra le sezioni del giornale nello stesso ordine in cui compaiono sul sito, indicando quanti articoli contiene ciascuna. Premi Invio su una sezione per ascoltare solo i suoi articoli.
+
+"Configurazione": gestisce le notifiche per le nuove pubblicazioni. Contiene la voce "Avviso quando viene pubblicato un nuovo articolo", che offre le scelte "Avviso attivo" e "Avviso non attivo".
+
+Leggere gli articoli
+
+Sull'elenco degli articoli premi Invio per scaricare il testo completo. La voce segnala l'attesa durante il download. Il testo si apre in un campo di lettura dove puoi scorrere riga per riga usando le frecce della tastiera.
+
+Funzionamento dell'avviso
+
+Quando imposti l'avviso su attivo, WinGabriel controlla la presenza di nuovi articoli ogni mezz'ora e poco dopo l'avvio del programma. Se individua un articolo appena uscito inserisce una notifica nel centro notifiche. Questa funzione rispetta l'impostazione del non disturbare. Premi Invio sulla notifica per aprire direttamente l'elenco degli articoli. La prima volta che attivi questa opzione non ricevi avvisi per gli articoli già pubblicati in precedenza.

@@ -307,8 +307,6 @@ Public Class CLSFtp
     Private Const ATTESA_TRA_TENTATIVI_MS As Integer = 1000
     Public Const PORTA_FTPS_IMPLICITO As Integer = 990
     Private Const NOME_FILE_DB_FTP As String = "ftpservers.db"
-    ' Cartella dei log: %LocalAppData%\WinGabriel\logs\logs.txt
-    Private Const CARTELLA_LOG_FTP As String = ""
     Private Const NOME_FILE_LOG_FTP As String = "logs.txt"
     Private Const MAX_SERVER_RECENTI As Integer = 15
     Private Shared ReadOnly EntropiaFtp As Byte() = {84, 21, 233, 12, 189, 77, 5, 240, 156, 63, 91, 18, 202, 47, 111, 9}
@@ -345,6 +343,7 @@ Public Class CLSFtp
             If ex IsNot Nothing AndAlso Not String.IsNullOrEmpty(ex.Message) AndAlso ex.Message.IndexOf("duplicate column", StringComparison.OrdinalIgnoreCase) >= 0 Then
                 Return
             End If
+            ScriviLog(messaggio, ex)
         Catch
         End Try
     End Sub
@@ -373,7 +372,17 @@ Public Class CLSFtp
         End Get
     End Property
 
+    Private Shared _dbFtpInizializzato As Boolean = False
+    Private Shared ReadOnly _lockInizializzazioneDb As New Object()
+
     Private Sub InizializzaDbFtp()
+        SyncLock _lockInizializzazioneDb
+            If _dbFtpInizializzato Then Return
+            InizializzaDbFtpInterno()
+        End SyncLock
+    End Sub
+
+    Private Sub InizializzaDbFtpInterno()
         Try
             Using conn As New SQLiteConnection(ConnectionStringFtp)
                 conn.Open()
@@ -489,6 +498,7 @@ Public Class CLSFtp
                     ScriviLog("CLSFtp.InizializzaDbFtp chiave", exChiave)
                 End Try
             End Using
+            _dbFtpInizializzato = True
         Catch ex As Exception
             ScriviLog("CLSFtp.InizializzaDbFtp - Errore", ex)
         End Try
@@ -793,13 +803,13 @@ Public Class CLSFtp
                 Return ""
             End If
 
-            Using aes As Aes = Aes.Create()
-                aes.KeySize = 256
-                aes.Mode = CipherMode.CBC
-                aes.Padding = PaddingMode.PKCS7
-                aes.Key = chiaveAes
-                aes.IV = iv
-                Using decryptor = aes.CreateDecryptor()
+            Using algoritmoAes As Aes = Aes.Create()
+                algoritmoAes.KeySize = 256
+                algoritmoAes.Mode = CipherMode.CBC
+                algoritmoAes.Padding = PaddingMode.PKCS7
+                algoritmoAes.Key = chiaveAes
+                algoritmoAes.IV = iv
+                Using decryptor = algoritmoAes.CreateDecryptor()
                     Dim datiChiaro As Byte() = decryptor.TransformFinalBlock(datiCriptati, 0, datiCriptati.Length)
                     Return Encoding.UTF8.GetString(datiChiaro)
                 End Using
@@ -1828,7 +1838,7 @@ Public Class CLSFtp
                 p = p.Replace("//", "/")
             End While
             If p.Length >= 2 AndAlso Char.IsLetter(p(0)) AndAlso p(1) = ":"c Then p = "/" & p
-            While p.Length > 1 AndAlso p.EndsWith("/")
+            While p.Length > 1 AndAlso p.EndsWith("/", StringComparison.Ordinal)
                 p = p.Substring(0, p.Length - 1)
             End While
             If String.IsNullOrEmpty(p) Then Return "/"
@@ -1992,7 +2002,7 @@ Public Class CLSFtp
     Public Function CombinaPercorsoRemoto(base_ As String, nome As String) As String
         Try
             Dim percorso As String = NormalizzaPercorsoRemoto(base_)
-            If percorso.EndsWith("/") Then Return NormalizzaPercorsoRemoto(percorso & nome)
+            If percorso.EndsWith("/", StringComparison.Ordinal) Then Return NormalizzaPercorsoRemoto(percorso & nome)
             Return NormalizzaPercorsoRemoto(percorso & "/" & nome)
         Catch ex As Exception
             ScriviLog("CLSFtp.CombinaPercorsoRemoto - Errore", ex)
@@ -2038,7 +2048,7 @@ Public Class CLSFtp
                                 .EDirectory = eCartella,
                                 .Dimensione = dimensione,
                                 .DataModifica = DataRemotaNormalizzata(item.LastWriteTime, minutiOffsetServer),
-                                .Nascosto = nome.StartsWith("."),
+                                .Nascosto = nome.StartsWith(".", StringComparison.Ordinal),
                                 .Permessi = If(permessiDisponibili, PermessiRwxDaAttributiSftp(item.Attributes), ""),
                                 .ECollegamento = eCollegamento,
                                 .Proprietario = item.Attributes.UserId.ToString(CultureInfo.InvariantCulture),
@@ -2078,7 +2088,7 @@ Public Class CLSFtp
                                 .EDirectory = eCartella,
                                 .Dimensione = dimensione,
                                 .DataModifica = DataRemotaNormalizzata(item.Modified, minutiOffsetServer),
-                                .Nascosto = nome.StartsWith("."),
+                                .Nascosto = nome.StartsWith(".", StringComparison.Ordinal),
                                 .Permessi = If(Not permessiDisponibili, "", If(Not String.IsNullOrEmpty(item.RawPermissions), item.RawPermissions, PermessiRwxDaChmod(item.Chmod))),
                                 .ECollegamento = eCollegamento,
                                 .DestinazioneCollegamento = If(item.LinkTarget, ""),
@@ -2106,7 +2116,7 @@ Public Class CLSFtp
     ''' </summary>
     Public Function ElencaFileECartelleRicorsivo(sessione As SessioneFtp, percorsoRemoto As String) As List(Of InfoElementoFtp)
         Try
-            Dim visitate As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim visitate As New HashSet(Of String)(StringComparer.Ordinal)
             Return ElencaFileECartelleRicorsivoInterno(sessione, percorsoRemoto, visitate, 0)
         Catch ex As Exception
             ScriviLog("CLSFtp.ElencaFileECartelleRicorsivo - Errore", ex)
@@ -2336,7 +2346,7 @@ Public Class CLSFtp
             If low.Contains("permission denied") OrElse low.Contains("not allowed") Then Return ""
             If low.Contains("command not found") OrElse low.Contains("is not recognized") Then Return ""
             If low.Contains("term is not recognized") OrElse low.Contains("commandnotfoundexception") Then Return ""
-            If low.Contains("non " & Chr(232) & " riconosciuto") OrElse low.Contains("non e' riconosciuto") Then Return ""
+            If low.Contains("non " & ChrW(232) & " riconosciuto") OrElse low.Contains("non e' riconosciuto") Then Return ""
             If low.Contains("cannot find the path") OrElse low.Contains("impossibile trovare il percorso") Then Return ""
             Return outp
         Catch ex As SshConnectionException
@@ -3086,7 +3096,6 @@ Public Class CLSFtp
         End Try
     End Sub
 
-
     ''' <summary>
     ''' Crea una cartella remota. Per SFTP crea ricorsivamente tutti i segmenti mancanti
     ''' del percorso (il protocollo SFTP non crea i genitori automaticamente).
@@ -3115,7 +3124,7 @@ Public Class CLSFtp
                         prefissoUnita = percorsoNorm.Substring(0, 3)
                         resto = percorsoNorm.Substring(3)
                     End If
-                    Dim assoluto As Boolean = percorsoNorm.StartsWith("/")
+                    Dim assoluto As Boolean = percorsoNorm.StartsWith("/", StringComparison.Ordinal)
                     Dim segmenti As String() = resto.TrimStart("/"c).Split({"/"c}, StringSplitOptions.RemoveEmptyEntries)
                     Dim corrente As String = prefissoUnita
                     For Each segmento As String In segmenti
@@ -3336,6 +3345,7 @@ Public Class CLSFtp
     Private Sub Diagnostica(messaggio As String)
         Try
             If Not RegistraDiagnostica Then Return
+            ScriviLog("[Diagnostica] " & messaggio)
         Catch ex As Exception
             ScriviLog("CLSFtp.Diagnostica - Errore", ex)
         End Try
@@ -3417,11 +3427,6 @@ Public Class CLSFtp
     End Sub
 
     ''' <summary>
-    ''' Crea e connette il client SFTP di una sessione. L'impronta dell'host viene registrata
-    ''' nella sessione stessa. In caso di fallimento della negoziazione degli algoritmi viene
-    ''' composto un messaggio dettagliato per capire da che parte sta il problema.
-    ''' </summary>
-    ''' <summary>
     ''' Riconosce dai messaggi di errore se la connessione e' fallita perche' le credenziali
     ''' non sono state accettate, invece che per un problema di rete o di configurazione.
     ''' Serve all'interfaccia per proporre il reinserimento della password.
@@ -3458,6 +3463,11 @@ Public Class CLSFtp
         End Try
     End Function
 
+    ''' <summary>
+    ''' Crea e connette il client SFTP di una sessione. L'impronta dell'host viene registrata
+    ''' nella sessione stessa. In caso di fallimento della negoziazione degli algoritmi viene
+    ''' composto un messaggio dettagliato per capire da che parte sta il problema.
+    ''' </summary>
     Private Function CreaClientSftp(server As InfoServerFtp, sessione As SessioneFtp, ByRef messaggioErrore As String, ByRef autenticazioneFallita As Boolean) As SftpClient
         Dim chiaveRifiutata As Boolean = False
         messaggioErrore = ""
@@ -3799,7 +3809,7 @@ Public Class CLSFtp
             If Not SessionePronta(sessione) Then Return risultato
             Dim limite As Integer = massimoRisultati
             If limite <= 0 Then limite = 500
-            Dim visitate As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            Dim visitate As New HashSet(Of String)(StringComparer.Ordinal)
             CercaRemotoInterno(sessione, NormalizzaPercorsoRemoto(percorsoRemoto), testoCercato, filtroEstensioni, limite, token, visitate, 0, risultato)
         Catch ex As Exception
             ScriviLog($"CLSFtp.CercaRemoto - Errore '{percorsoRemoto}'", ex)
@@ -3940,7 +3950,6 @@ Public Class CLSFtp
             Return False
         End Try
     End Function
-
 
     ''' <summary>
     ''' Copia i dati da un flusso all'altro rispettando annullamento e limite di velocita',
@@ -4696,14 +4705,14 @@ Public Class CLSFtp
                 CreaCartellaFtpRicorsiva(sessione, CombinaPercorsoRemoto(radiceRemota, relativo))
             Next
 
-            Dim file As FileInfo() = infoCartella.GetFiles("*", SearchOption.AllDirectories)
+            Dim fileLocali As FileInfo() = infoCartella.GetFiles("*", SearchOption.AllDirectories)
             Dim byteTotali As Long = 0
-            For Each elemento As FileInfo In file
+            For Each elemento As FileInfo In fileLocali
                 byteTotali += elemento.Length
             Next
 
             Dim byteCompletati As Long = 0
-            For Each elemento As FileInfo In file
+            For Each elemento As FileInfo In fileLocali
                 If token.IsCancellationRequested Then
                     standardError = "Operazione annullata."
                     Return False

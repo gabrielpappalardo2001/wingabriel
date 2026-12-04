@@ -158,12 +158,15 @@ Public Class CLSFile
     Private Const DRIVE_CDROM As UInteger = 5
     Private Const DRIVE_RAMDISK As UInteger = 6
 
+    ' Ogni monitor ha il proprio token: un thread vecchio che tarda a fermarsi non può essere "riacceso" dal successivo.
     Private _monitorThread As Thread
-    Private _stopMonitor As Boolean = False
-    Private _lastState As String = String.Empty
+    Private _monitorCts As CancellationTokenSource
+    Private ReadOnly _watcherLock As New Object()
+    Private Const INTERVALLO_MONITOR_WPD_MS As Integer = 1500
+    Private Const INTERVALLO_DISPOSITIVI_WPD_MS As Integer = 2000
 
     Private _wpdMonitorThread As Thread
-    Private _stopWpdMonitor As Boolean = False
+    Private _wpdMonitorCts As CancellationTokenSource
     Private _disposed As Boolean = False
     Private _knownDeviceIds As New List(Of String)()
 
@@ -423,6 +426,29 @@ Public Class CLSFile
             End Try
         Next
 
+        ' Le unità di rete configurate in Windows (collegamenti permanenti) che non risultano tra i dischi, per esempio perché
+        ' la lettera non è visibile a questo programma: si mostrano con il percorso di rete.
+        Try
+            Using chiaveRete As Microsoft.Win32.RegistryKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Network")
+                If chiaveRete IsNot Nothing Then
+                    For Each lettera As String In chiaveRete.GetSubKeyNames()
+                        Using sotto As Microsoft.Win32.RegistryKey = chiaveRete.OpenSubKey(lettera)
+                            Dim remoto As String = If(sotto Is Nothing, Nothing, TryCast(sotto.GetValue("RemotePath"), String))
+                            If String.IsNullOrWhiteSpace(remoto) Then Continue For
+                            Dim presente As Boolean = addedUncPaths.Contains(remoto) OrElse result.Any(Function(r) r.PercorsoCompleto.StartsWith(lettera & ":", StringComparison.OrdinalIgnoreCase))
+                            If presente Then Continue For
+                            Dim partiRete() As String = remoto.Split(New Char() {"\"c}, StringSplitOptions.RemoveEmptyEntries)
+                            Dim condivisione As String = If(partiRete.Length > 0, partiRete(partiRete.Length - 1), remoto)
+                            addedUncPaths.Add(remoto)
+                            result.Add(New FileItem With {.Nome = condivisione & " (" & lettera.ToUpperInvariant() & ":)", .PercorsoCompleto = remoto, .IsDirectory = True})
+                        End Using
+                    Next
+                End If
+            End Using
+        Catch ex As Exception
+            ScriviLogCompleto("CLSFile.OttieniDrives - Errore lettura unità di rete configurate", ex)
+        End Try
+
         Try
             Dim devices = MediaDevice.GetDevices().ToList()
             Dim wpdResults As New List(Of FileItem)()
@@ -466,7 +492,10 @@ Public Class CLSFile
                 ScriviLogCompleto("CLSFile.OttieniDrives - Errore attesa task WPD", exWait)
             End Try
 
-            result.AddRange(wpdResults)
+            ' Se l'attesa è scaduta alcuni task girano ancora: si copia sotto lock.
+            SyncLock wpdLock
+                result.AddRange(wpdResults.ToList())
+            End SyncLock
 
         Catch ex As Exception
             ScriviLogCompleto("CLSFile.OttieniDrives - Errore generale loop WPD", ex)
@@ -593,12 +622,12 @@ Public Class CLSFile
 
     Private Function EstraiPercorsoDropbox(json As String, sezione As String) As String
         Try
-            Dim pattern As String = """" & sezione & """\s*:\s*\{[^}]*?""path""\s*:\s*""((?:[^""\\]|\\.)*)"""
-            Dim m As Match = Regex.Match(json, pattern)
-            If m.Success Then
-                Return m.Groups(1).Value.Replace("\\", "\")
-            End If
-            Return ""
+            Dim radice As Newtonsoft.Json.Linq.JObject = Newtonsoft.Json.Linq.JObject.Parse(json)
+            Dim blocco As Newtonsoft.Json.Linq.JObject = TryCast(radice(sezione), Newtonsoft.Json.Linq.JObject)
+            If blocco Is Nothing Then Return ""
+            Dim percorso As Newtonsoft.Json.Linq.JToken = blocco("path")
+            If percorso Is Nothing Then Return ""
+            Return percorso.ToString()
         Catch ex As Exception
             ScriviLogCompleto("CLSFile.EstraiPercorsoDropbox - Errore", ex)
             Return ""
@@ -631,12 +660,23 @@ Public Class CLSFile
         End If
     End Function
 
+    ' FileInfo.Length solleva un'eccezione se il file è stato eliminato nel frattempo.
+    Private Shared Function LunghezzaSicura(percorso As String) As Long
+        Try
+            Return New FileInfo(percorso).Length
+        Catch
+            Return 0
+        End Try
+    End Function
+
     Private Function OttieniContenutoLocale(directory As String, filter As String, ordinamento As OrdineDiVisualizzazione, cancellationToken As CancellationToken) As List(Of FileItem)
         Dim result As New List(Of FileItem)
         Try
             cancellationToken.ThrowIfCancellationRequested()
 
-            Dim directories = System.IO.Directory.GetDirectories(directory).Select(Function(d) System.IO.Path.GetFileName(d)).ToList()
+            ' In verifica la cartella delle materie non si apre e non compare negli elenchi.
+            If WGDb.WGScuolaNucleo.PercorsoVietato(directory) Then Throw New UnauthorizedAccessException(WGDb.WGScuolaNucleo.TestoCartellaVietata)
+            Dim directories = System.IO.Directory.GetDirectories(directory).Where(Function(d) Not WGDb.WGScuolaNucleo.PercorsoVietato(d)).Select(Function(d) System.IO.Path.GetFileName(d)).ToList()
             Dim files = System.IO.Directory.GetFiles(directory).Select(Function(f) System.IO.Path.GetFileName(f)).ToList()
 
             cancellationToken.ThrowIfCancellationRequested()
@@ -653,10 +693,10 @@ Public Class CLSFile
                     files = files.OrderBy(Function(f) New FileInfo(System.IO.Path.Combine(directory, f)).CreationTime).ToList()
                 Case OrdineDiVisualizzazione.DimensioneCrescente
                     directories.Sort()
-                    files = files.OrderBy(Function(f) New FileInfo(System.IO.Path.Combine(directory, f)).Length).ToList()
+                    files = files.OrderBy(Function(f) LunghezzaSicura(System.IO.Path.Combine(directory, f))).ToList()
                 Case OrdineDiVisualizzazione.DimensioneDecrescente
                     directories.Sort()
-                    files = files.OrderByDescending(Function(f) New FileInfo(System.IO.Path.Combine(directory, f)).Length).ToList()
+                    files = files.OrderByDescending(Function(f) LunghezzaSicura(System.IO.Path.Combine(directory, f))).ToList()
             End Select
 
             cancellationToken.ThrowIfCancellationRequested()
@@ -668,7 +708,7 @@ Public Class CLSFile
 
             For Each item In files
                 cancellationToken.ThrowIfCancellationRequested()
-                Dim ext = System.IO.Path.GetExtension(item).ToLower()
+                Dim ext = System.IO.Path.GetExtension(item).ToLowerInvariant()
                 If Not String.IsNullOrEmpty(filter) Then
                     If Not EstensioneCorrispondeFiltro(ext, filter) Then Continue For
                 End If
@@ -710,39 +750,34 @@ Public Class CLSFile
 
             If device Is Nothing Then Return result
 
-            Dim isConnected As Boolean = False
-            Dim connectThread As New Thread(Sub()
-                                                Try
-                                                    device.Connect()
-                                                    isConnected = device.IsConnected
-                                                Catch
-                                                End Try
-                                            End Sub)
-            connectThread.IsBackground = True
-            connectThread.Start()
-
+            ' Connessione con attesa massima di 2 secondi, senza Thread.Abort (lascia COM in uno stato incerto).
+            Dim connessione As Task(Of Boolean) = Task.Run(Function()
+                                                              Try
+                                                                  device.Connect()
+                                                                  Return device.IsConnected
+                                                              Catch
+                                                                  Return False
+                                                              End Try
+                                                          End Function)
             Dim cronometro As System.Diagnostics.Stopwatch = System.Diagnostics.Stopwatch.StartNew()
-            While connectThread.IsAlive AndAlso cronometro.ElapsedMilliseconds < 2000
+            While Not connessione.IsCompleted AndAlso cronometro.ElapsedMilliseconds < 2000
                 If cancellationToken.IsCancellationRequested Then Exit While
                 Thread.Sleep(25)
             End While
 
-            If cancellationToken.IsCancellationRequested Then
-                Try
-                    connectThread.Abort()
-                Catch
-                End Try
+            If Not connessione.IsCompleted Then
+                ' Se la connessione finisce più tardi, il dispositivo va comunque rilasciato.
+                connessione.ContinueWith(Sub(t)
+                                             Try
+                                                 If device.IsConnected Then device.Disconnect()
+                                             Catch
+                                             End Try
+                                         End Sub)
                 cancellationToken.ThrowIfCancellationRequested()
-            End If
-
-            If Not isConnected Then
-                Try
-                    connectThread.Abort()
-                Catch
-                End Try
                 Return result
             End If
 
+            If Not connessione.Result Then Return result
             If Not device.IsConnected Then Return result
 
             Try
@@ -778,7 +813,7 @@ Public Class CLSFile
                 Next
                 For Each f In files
                     cancellationToken.ThrowIfCancellationRequested()
-                    Dim ext = System.IO.Path.GetExtension(f.Name).ToLower()
+                    Dim ext = System.IO.Path.GetExtension(f.Name).ToLowerInvariant()
                     If Not String.IsNullOrEmpty(filter) Then
                         If Not EstensioneCorrispondeFiltro(ext, filter) Then Continue For
                     End If
@@ -799,72 +834,83 @@ Public Class CLSFile
 
     Private _currentWatchedPath As String = String.Empty
 
-    Public Sub SetupFileSystemWatcher(path As String)
-        Try
-            If _monitorThread IsNot Nothing Then
-                _stopMonitor = True
-                _monitorThread.Join(500)
-                _monitorThread = Nothing
-            End If
+    Private Sub FermaMonitorContenuto()
+        Dim cts As CancellationTokenSource = _monitorCts
+        _monitorCts = Nothing
+        _monitorThread = Nothing
+        If cts IsNot Nothing Then
+            Try
+                cts.Cancel()
+            Catch
+            End Try
+        End If
+    End Sub
 
-            If IsWpdPath(path) Then
+    Public Sub SetupFileSystemWatcher(path As String)
+        SyncLock _watcherLock
+            Try
+                If _disposed Then Return
+                FermaMonitorContenuto()
+
+                If IsWpdPath(path) Then
+                    If _fsWatcher IsNot Nothing Then
+                        _fsWatcher.Dispose()
+                        _fsWatcher = Nothing
+                    End If
+                    _currentWatchedPath = path
+                    _monitorCts = New CancellationTokenSource()
+                    _monitorThread = New Thread(AddressOf MonitorContenutoWpdLoop)
+                    _monitorThread.IsBackground = True
+                    _monitorThread.Start(New Object() {path, _monitorCts.Token})
+                    Return
+                End If
+
+                If String.Equals(_currentWatchedPath, path, StringComparison.OrdinalIgnoreCase) AndAlso _fsWatcher IsNot Nothing Then
+                    Return
+                End If
+
                 If _fsWatcher IsNot Nothing Then
                     _fsWatcher.Dispose()
                     _fsWatcher = Nothing
                 End If
-                _currentWatchedPath = path
-                _stopMonitor = False
-                _lastState = String.Empty
-                _monitorThread = New Thread(AddressOf MonitorContenutoWpdLoop)
-                _monitorThread.IsBackground = True
-                _monitorThread.Start(path)
-                Return
-            End If
+                _currentWatchedPath = String.Empty
 
-            If String.Equals(_currentWatchedPath, path, StringComparison.OrdinalIgnoreCase) AndAlso _fsWatcher IsNot Nothing Then
-                Return
-            End If
+                If Not String.IsNullOrEmpty(path) AndAlso WGRete.EsisteDirectory(path) Then
+                    _currentWatchedPath = path
 
-            If _fsWatcher IsNot Nothing Then
-                _fsWatcher.Dispose()
-                _fsWatcher = Nothing
-            End If
+                    _fsWatcher = New FileSystemWatcher(path)
+                    _fsWatcher.NotifyFilter = NotifyFilters.FileName Or NotifyFilters.DirectoryName Or NotifyFilters.LastWrite Or NotifyFilters.Size Or NotifyFilters.Attributes Or NotifyFilters.Security
+                    _fsWatcher.IncludeSubdirectories = False
+                    _fsWatcher.InternalBufferSize = 32768
 
-            If Not String.IsNullOrEmpty(path) AndAlso WGRete.EsisteDirectory(path) Then
-                _currentWatchedPath = path
-
-                _fsWatcher = New FileSystemWatcher(path)
-                _fsWatcher.NotifyFilter = NotifyFilters.FileName Or NotifyFilters.DirectoryName Or NotifyFilters.LastWrite Or NotifyFilters.Size Or NotifyFilters.Attributes Or NotifyFilters.Security
-                _fsWatcher.IncludeSubdirectories = False
-                _fsWatcher.InternalBufferSize = 32768
-
-                AddHandler _fsWatcher.Created, Sub(s, e)
-                                                   RaiseEvent FileCreated(e.FullPath)
-                                                   RaiseEvent AggiornamentoCartella(e.FullPath)
-                                               End Sub
-                AddHandler _fsWatcher.Deleted, Sub(s, e)
-                                                   RaiseEvent FileDeleted(e.FullPath)
-                                                   RaiseEvent AggiornamentoCartella(e.FullPath)
-                                               End Sub
-                AddHandler _fsWatcher.Renamed, Sub(s, e)
-                                                   RaiseEvent FileRenamed(e.OldFullPath, e.FullPath)
-                                                   RaiseEvent AggiornamentoCartella(e.OldFullPath)
-                                                   RaiseEvent AggiornamentoCartella(e.FullPath)
-                                               End Sub
-                AddHandler _fsWatcher.Changed, Sub(s, e)
-                                                   RaiseEvent AggiornamentoCartella(e.FullPath)
-                                               End Sub
-                AddHandler _fsWatcher.Error, Sub(s, e)
-                                                 ScriviLogCompleto("CLSFile.SetupFileSystemWatcher - Errore Buffer", e.GetException())
-                                                 RicreaWatcherDopoErrore(path)
-                                             End Sub
-                _fsWatcher.EnableRaisingEvents = True
-            End If
-        Catch ex As UnauthorizedAccessException
-            ScriviLogCompleto("CLSFile.SetupFileSystemWatcher - Accesso negato", ex)
-        Catch ex As Exception
-            ScriviLogCompleto("CLSFile.SetupFileSystemWatcher - Errore generico", ex)
-        End Try
+                    AddHandler _fsWatcher.Created, Sub(s, e)
+                                                       RaiseEvent FileCreated(e.FullPath)
+                                                       RaiseEvent AggiornamentoCartella(e.FullPath)
+                                                   End Sub
+                    AddHandler _fsWatcher.Deleted, Sub(s, e)
+                                                       RaiseEvent FileDeleted(e.FullPath)
+                                                       RaiseEvent AggiornamentoCartella(e.FullPath)
+                                                   End Sub
+                    AddHandler _fsWatcher.Renamed, Sub(s, e)
+                                                       RaiseEvent FileRenamed(e.OldFullPath, e.FullPath)
+                                                       RaiseEvent AggiornamentoCartella(e.OldFullPath)
+                                                       RaiseEvent AggiornamentoCartella(e.FullPath)
+                                                   End Sub
+                    AddHandler _fsWatcher.Changed, Sub(s, e)
+                                                       RaiseEvent AggiornamentoCartella(e.FullPath)
+                                                   End Sub
+                    AddHandler _fsWatcher.Error, Sub(s, e)
+                                                     ScriviLogCompleto("CLSFile.SetupFileSystemWatcher - Errore Buffer", e.GetException())
+                                                     RicreaWatcherDopoErrore(path)
+                                                 End Sub
+                    _fsWatcher.EnableRaisingEvents = True
+                End If
+            Catch ex As UnauthorizedAccessException
+                ScriviLogCompleto("CLSFile.SetupFileSystemWatcher - Accesso negato", ex)
+            Catch ex As Exception
+                ScriviLogCompleto("CLSFile.SetupFileSystemWatcher - Errore generico", ex)
+            End Try
+        End SyncLock
     End Sub
 
     Private Sub RicreaWatcherDopoErrore(path As String)
@@ -873,8 +919,10 @@ Public Class CLSFile
                          Try
                              Thread.Sleep(1500)
                              If _disposed Then Return
-                             If Not String.Equals(_currentWatchedPath, path, StringComparison.OrdinalIgnoreCase) Then Return
-                             _currentWatchedPath = String.Empty
+                             SyncLock _watcherLock
+                                 If Not String.Equals(_currentWatchedPath, path, StringComparison.OrdinalIgnoreCase) Then Return
+                                 _currentWatchedPath = String.Empty
+                             End SyncLock
                              SetupFileSystemWatcher(path)
                          Catch exInterno As Exception
                              ScriviLogCompleto("CLSFile.RicreaWatcherDopoErrore - Errore interno", exInterno)
@@ -885,92 +933,76 @@ Public Class CLSFile
         End Try
     End Sub
 
-    Private Sub MonitorContenutoWpdLoop(objPath As Object)
-        Dim path As String = CStr(objPath)
+    Private Sub MonitorContenutoWpdLoop(parametri As Object)
+        Dim dati As Object() = DirectCast(parametri, Object())
+        Dim path As String = CStr(dati(0))
+        Dim token As CancellationToken = DirectCast(dati(1), CancellationToken)
+        Dim ultimoStato As String = String.Empty
+        Dim wpdDevice As MediaDevice = Nothing
+
         Try
-            If Environment.ProcessorCount > 1 Then
-                SetThreadAffinityMask(GetCurrentThread(), New IntPtr(1 << 1))
-            End If
-        Catch
-        End Try
-
-        Dim hTimer As IntPtr = IntPtr.Zero
-        Try
-            hTimer = CreateWaitableTimer(IntPtr.Zero, False, Nothing)
-            If hTimer = IntPtr.Zero Then
-                Return
-            End If
-
-            Dim dueTime As Long = -1000000
-            Dim wpdDevice As MediaDevice = Nothing
-
             Try
                 Dim parts = path.Split("|"c)
                 Dim deviceId = parts(1)
-                Dim devices = MediaDevice.GetDevices()
+                Dim devices = MediaDevice.GetDevices().ToList()
                 wpdDevice = devices.FirstOrDefault(Function(d) String.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
-                If wpdDevice IsNot Nothing Then
-                    wpdDevice.Connect()
-                End If
+                For Each altro In devices
+                    If altro IsNot wpdDevice Then altro.Dispose()
+                Next
+                If wpdDevice IsNot Nothing Then wpdDevice.Connect()
             Catch exWpd As Exception
                 ScriviLogCompleto($"MonitorContenutoWpdLoop - Errore connessione WPD {path}", exWpd)
             End Try
 
-            While Not _stopMonitor
-                If SetWaitableTimer(hTimer, dueTime, 0, IntPtr.Zero, IntPtr.Zero, False) Then
-                    WaitForSingleObject(hTimer, -1)
-                Else
-                    Thread.Sleep(100)
-                End If
+            If wpdDevice Is Nothing Then Return
 
-                If _stopMonitor Then Exit While
-
+            ' Attesa interrompibile (e senza affinità di CPU forzata): la fine arriva subito dal token.
+            While Not token.WaitHandle.WaitOne(INTERVALLO_MONITOR_WPD_MS)
                 Try
                     Dim currentState As String = ""
 
-                    If wpdDevice IsNot Nothing Then
-                        If Not wpdDevice.IsConnected Then
-                            Try
-                                wpdDevice.Connect()
-                            Catch
-                            End Try
-                        End If
-
-                        If wpdDevice.IsConnected Then
-                            Dim parts = path.Split("|"c)
-                            Dim objectId = If(parts.Length > 2, parts(2), "\")
-                            Dim itemsList As New List(Of String)()
-                            Try
-                                Dim info = wpdDevice.GetDirectoryInfo(objectId)
-                                If info IsNot Nothing Then
-                                    Dim files = info.EnumerateFiles()
-                                    For Each f In files
-                                        itemsList.Add($"{f.Name}|{f.Length}|{f.LastWriteTime}")
-                                    Next
-                                    Dim dirs = info.EnumerateDirectories()
-                                    For Each d In dirs
-                                        itemsList.Add($"{d.Name}|DIR|{d.LastWriteTime}")
-                                    Next
-                                End If
-                                itemsList.Sort()
-                                Dim sb As New StringBuilder()
-                                sb.Append(itemsList.Count.ToString() & "||")
-                                For Each item In itemsList
-                                    sb.Append(item & "||")
-                                Next
-                                currentState = sb.ToString()
-                            Catch exRead As Exception
-                                ScriviLogCompleto($"MonitorContenutoWpdLoop - Errore lettura WPD", exRead)
-                                currentState = "ERROR"
-                            End Try
-                        Else
-                            currentState = "DISCONNECTED"
-                        End If
+                    If Not wpdDevice.IsConnected Then
+                        Try
+                            wpdDevice.Connect()
+                        Catch
+                        End Try
                     End If
 
-                    If Not String.IsNullOrEmpty(currentState) AndAlso currentState <> "ERROR" AndAlso currentState <> _lastState Then
-                        Dim itemsOld = EstraiNomiDaStato(_lastState)
-                        Dim itemsNew = EstraiNomiDaStato(currentState)
+                    If wpdDevice.IsConnected Then
+                        Dim parts = path.Split("|"c)
+                        Dim objectId = If(parts.Length > 2, parts(2), "\")
+                        Dim itemsList As New List(Of String)()
+                        Try
+                            Dim info = wpdDevice.GetDirectoryInfo(objectId)
+                            If info IsNot Nothing Then
+                                For Each f In info.EnumerateFiles()
+                                    itemsList.Add($"{f.Name}|{f.Length}|{f.LastWriteTime}")
+                                Next
+                                For Each d In info.EnumerateDirectories()
+                                    itemsList.Add($"{d.Name}|DIR|{d.LastWriteTime}")
+                                Next
+                            End If
+                            itemsList.Sort(StringComparer.Ordinal)
+                            Dim sb As New StringBuilder()
+                            sb.Append(itemsList.Count.ToString() & "||")
+                            For Each item In itemsList
+                                sb.Append(item & "||")
+                            Next
+                            currentState = sb.ToString()
+                        Catch exRead As Exception
+                            ScriviLogCompleto($"MonitorContenutoWpdLoop - Errore lettura WPD", exRead)
+                            currentState = "ERROR"
+                        End Try
+                    Else
+                        currentState = "DISCONNECTED"
+                    End If
+
+                    If token.IsCancellationRequested Then Exit While
+
+                    If Not String.IsNullOrEmpty(currentState) AndAlso currentState <> "ERROR" AndAlso currentState <> ultimoStato Then
+                        ' HashSet: con cartelle grandi List.Contains renderebbe il confronto quadratico a ogni controllo.
+                        Dim itemsOld As New HashSet(Of String)(EstraiNomiDaStato(ultimoStato))
+                        Dim itemsNew As New HashSet(Of String)(EstraiNomiDaStato(currentState))
 
                         For Each oldItem In itemsOld
                             If Not itemsNew.Contains(oldItem) Then
@@ -986,7 +1018,7 @@ Public Class CLSFile
                             End If
                         Next
 
-                        _lastState = currentState
+                        ultimoStato = currentState
                     End If
 
                 Catch exLoop As Exception
@@ -994,14 +1026,16 @@ Public Class CLSFile
                 End Try
             End While
 
-            If wpdDevice IsNot Nothing AndAlso wpdDevice.IsConnected Then
-                wpdDevice.Disconnect()
-            End If
-
         Catch ex As Exception
             ScriviLogCompleto("CLSFile.MonitorContenutoWpdLoop - Errore fatale thread", ex)
         Finally
-            If hTimer <> IntPtr.Zero Then CloseHandle(hTimer)
+            Try
+                If wpdDevice IsNot Nothing Then
+                    If wpdDevice.IsConnected Then wpdDevice.Disconnect()
+                    wpdDevice.Dispose()
+                End If
+            Catch
+            End Try
         End Try
     End Sub
 
@@ -1030,15 +1064,15 @@ Public Class CLSFile
                                                      End Sub
 
             If _wpdMonitorThread Is Nothing Then
-                _stopWpdMonitor = False
+                _wpdMonitorCts = New CancellationTokenSource()
                 Try
-                    _knownDeviceIds = MediaDevice.GetDevices().Select(Function(d) d.DeviceId).ToList()
+                    _knownDeviceIds = ElencaIdDispositiviWpd()
                 Catch
                     _knownDeviceIds = New List(Of String)()
                 End Try
                 _wpdMonitorThread = New Thread(AddressOf MonitorWPDLoop)
                 _wpdMonitorThread.IsBackground = True
-                _wpdMonitorThread.Start()
+                _wpdMonitorThread.Start(_wpdMonitorCts.Token)
             End If
 
         Catch ex As Exception
@@ -1046,33 +1080,27 @@ Public Class CLSFile
         End Try
     End Sub
 
-    Private Sub MonitorWPDLoop()
+    ' Gli oggetti MediaDevice vanno rilasciati: elencarli ogni pochi secondi senza Dispose accumula risorse COM.
+    Private Shared Function ElencaIdDispositiviWpd() As List(Of String)
+        Dim devices = MediaDevice.GetDevices().ToList()
         Try
-            If Environment.ProcessorCount > 1 Then
-                SetThreadAffinityMask(GetCurrentThread(), New IntPtr(1 << 1))
-            End If
-        Catch
-        End Try
-
-        Dim hTimer As IntPtr = IntPtr.Zero
-        Try
-            hTimer = CreateWaitableTimer(IntPtr.Zero, False, Nothing)
-            If hTimer = IntPtr.Zero Then Return
-
-            Dim dueTime As Long = -1000000
-
-            While Not _stopWpdMonitor
-                If SetWaitableTimer(hTimer, dueTime, 0, IntPtr.Zero, IntPtr.Zero, False) Then
-                    WaitForSingleObject(hTimer, -1)
-                Else
-                    Thread.Sleep(100)
-                End If
-
-                If _stopWpdMonitor Then Exit While
-
+            Return devices.Select(Function(d) d.DeviceId).ToList()
+        Finally
+            For Each d In devices
                 Try
-                    Dim currentDevices = MediaDevice.GetDevices().ToList()
-                    Dim currentIds = currentDevices.Select(Function(d) d.DeviceId).ToList()
+                    d.Dispose()
+                Catch
+                End Try
+            Next
+        End Try
+    End Function
+
+    Private Sub MonitorWPDLoop(tokenObj As Object)
+        Dim token As CancellationToken = DirectCast(tokenObj, CancellationToken)
+        Try
+            While Not token.WaitHandle.WaitOne(INTERVALLO_DISPOSITIVI_WPD_MS)
+                Try
+                    Dim currentIds As List(Of String) = ElencaIdDispositiviWpd()
 
                     Dim added = currentIds.Except(_knownDeviceIds).ToList()
                     Dim removed = _knownDeviceIds.Except(currentIds).ToList()
@@ -1088,19 +1116,18 @@ Public Class CLSFile
                             RaiseEvent DriveRemoved(WPD_PREFIX & oldId & "|\")
                         Next
                     End If
-                Catch
+                Catch ex As Exception
+                    ScriviLogCompleto("CLSFile.MonitorWPDLoop - Errore controllo dispositivi", ex)
                 End Try
             End While
         Catch ex As Exception
             ScriviLogCompleto("CLSFile.MonitorWPDLoop", ex)
-        Finally
-            If hTimer <> IntPtr.Zero Then CloseHandle(hTimer)
         End Try
     End Sub
 
     Public Function RimuoviDevice(unit As String) As Boolean
         Try
-            If Not Regex.IsMatch(unit, "^[a-zA-Z]:\\$") Then Return False
+            If Not Regex.IsMatch(unit, "^[a-zA-Z]:\\\z") Then Return False
 
             If Not IsUserAdministrator() Then
                 Return False
@@ -1117,12 +1144,14 @@ Public Class CLSFile
                             Using volumeCorrente As ManagementObject = volume
                                 Try
                                     Dim parametriIngresso As ManagementBaseObject = volumeCorrente.GetMethodParameters("Dismount")
-                                    parametriIngresso("Force") = True
+                                    ' Senza forzatura: se ci sono file aperti il volume non si smonta, invece di rischiare di corromperli.
+                                    parametriIngresso("Force") = False
                                     parametriIngresso("Permanent") = False
                                     Dim parametriUscita As ManagementBaseObject = volumeCorrente.InvokeMethod("Dismount", parametriIngresso, Nothing)
                                     Dim codiceRitorno As UInteger = Convert.ToUInt32(parametriUscita("ReturnValue"))
                                     smontaggioRiuscito = (codiceRitorno = 0)
                                     If Not smontaggioRiuscito Then
+                                        ScriviLogCompleto("CLSFile.RimuoviDevice - Dismount non riuscito, codice " & codiceRitorno.ToString(), Nothing)
                                     End If
                                 Catch exInvoke As ManagementException
                                     ScriviLogCompleto("CLSFile.RimuoviDevice - Errore invocazione Dismount", exInvoke)
@@ -1280,9 +1309,9 @@ Public Class CLSFile
                 Dim parts = path.Split("|"c)
                 If parts.Length < 2 Then Return False
                 Dim deviceId = parts(1)
-                Dim devices = MediaDevice.GetDevices()
-                Dim device = devices.FirstOrDefault(Function(d) String.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
-                Return device IsNot Nothing AndAlso device.IsConnected
+                ' Un'istanza nuova di MediaDevice non ha mai chiamato Connect(): IsConnected sarebbe sempre falso.
+                ' Qui interessa se il dispositivo è collegato al computer, cioè se compare nell'elenco.
+                Return ElencaIdDispositiviWpd().Any(Function(id) String.Equals(id, deviceId, StringComparison.OrdinalIgnoreCase))
             Else
                 Dim root = System.IO.Path.GetPathRoot(path)
                 If String.IsNullOrEmpty(root) Then Return False
@@ -1298,76 +1327,99 @@ Public Class CLSFile
     Public Function GetWpdDetails(path As String) As Dictionary(Of String, String)
         Dim dict As New Dictionary(Of String, String)
         Dim deviceId As String = ""
+        Dim device As MediaDevice = Nothing
         Try
             Dim parts = path.Split("|"c)
             deviceId = parts(1)
-            Dim objectId = If(parts.Length > 2, parts(2), "\")
-            Dim devices = MediaDevice.GetDevices()
-            Dim device = devices.FirstOrDefault(Function(d) String.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+            Dim objectId = If(parts.Length > 2, String.Join("|", parts.Skip(2)), "\")
+            Dim devices = MediaDevice.GetDevices().ToList()
+            device = devices.FirstOrDefault(Function(d) String.Equals(d.DeviceId, deviceId, StringComparison.OrdinalIgnoreCase))
+            For Each altro In devices
+                If altro IsNot device Then altro.Dispose()
+            Next
             If device IsNot Nothing Then
-                Dim isConnected As Boolean = False
-                Dim connectThread As New Thread(Sub()
-                                                    Try
-                                                        device.Connect()
-                                                        isConnected = device.IsConnected
-                                                    Catch
-                                                    End Try
-                                                End Sub)
-                connectThread.IsBackground = True
-                connectThread.Start()
-                connectThread.Join(2000)
-
-                If Not isConnected Then
-                    dict.Add("Name", "Connection Timeout")
-                    dict.Add("Size", "0")
-                    dict.Add("Type", "Error")
+                Dim dispositivo As MediaDevice = device
+                Dim connessione As Task(Of Boolean) = Task.Run(Function()
+                                                                  Try
+                                                                      dispositivo.Connect()
+                                                                      Return dispositivo.IsConnected
+                                                                  Catch
+                                                                      Return False
+                                                                  End Try
+                                                              End Function)
+                If Not connessione.Wait(2000) OrElse Not connessione.Result Then
+                    If Not connessione.IsCompleted Then
+                        ' La connessione può concludersi più tardi: il dispositivo va rilasciato comunque.
+                        connessione.ContinueWith(Sub(t)
+                                                     Try
+                                                         If dispositivo.IsConnected Then dispositivo.Disconnect()
+                                                         dispositivo.Dispose()
+                                                     Catch
+                                                     End Try
+                                                 End Sub)
+                        device = Nothing
+                    End If
+                    dict("Name") = "Connection Timeout"
+                    dict("Size") = "0"
+                    dict("Type") = "Error"
                     Return dict
                 End If
 
                 Try
                     If parts.Length <= 2 OrElse objectId = "\" Then
-                        dict.Add("Name", device.FriendlyName)
-                        dict.Add("Manufacturer", device.Manufacturer)
-                        dict.Add("Model", device.Model)
-                        Try : dict.Add("SerialNumber", device.SerialNumber) : Catch : End Try
-                        Try : dict.Add("FirmwareVersion", device.FirmwareVersion) : Catch : End Try
-                        Try : dict.Add("PowerLevel", device.PowerLevel.ToString()) : Catch : End Try
+                        dict("Name") = device.FriendlyName
+                        dict("Manufacturer") = device.Manufacturer
+                        dict("Model") = device.Model
+                        Try : dict("SerialNumber") = device.SerialNumber : Catch : End Try
+                        Try : dict("FirmwareVersion") = device.FirmwareVersion : Catch : End Try
+                        Try : dict("PowerLevel") = device.PowerLevel.ToString() : Catch : End Try
                     Else
                         If IsWpdDirectory(path) Then
                             Dim info = device.GetDirectoryInfo(objectId)
                             If info IsNot Nothing Then
-                                dict.Add("Name", info.Name)
-                                dict.Add("Type", "Cartella")
-                                Try : dict.Add("CreationTime", info.CreationTime.ToString()) : Catch : End Try
-                                Try : dict.Add("LastWriteTime", info.LastWriteTime.ToString()) : Catch : End Try
+                                dict("Name") = info.Name
+                                dict("Type") = "Cartella"
+                                Try : dict("CreationTime") = info.CreationTime.ToString() : Catch : End Try
+                                Try : dict("LastWriteTime") = info.LastWriteTime.ToString() : Catch : End Try
                             Else
-                                dict.Add("Name", objectId)
-                                dict.Add("Type", "Cartella")
+                                dict("Name") = objectId
+                                dict("Type") = "Cartella"
                             End If
                         Else
                             Dim info = device.GetFileInfo(objectId)
                             If info IsNot Nothing Then
-                                dict.Add("Name", info.Name)
-                                dict.Add("Size", (info.Length / 1024).ToString("N0") & " KB")
-                                dict.Add("Type", "File")
-                                Try : dict.Add("CreationTime", info.CreationTime.ToString()) : Catch : End Try
-                                Try : dict.Add("LastWriteTime", info.LastWriteTime.ToString()) : Catch : End Try
+                                dict("Name") = info.Name
+                                dict("Size") = (info.Length / 1024).ToString("N0") & " KB"
+                                dict("Type") = "File"
+                                Try : dict("CreationTime") = info.CreationTime.ToString() : Catch : End Try
+                                Try : dict("LastWriteTime") = info.LastWriteTime.ToString() : Catch : End Try
                             Else
-                                dict.Add("Name", objectId)
-                                dict.Add("Size", "N/A")
-                                dict.Add("Type", "Unknown")
+                                dict("Name") = objectId
+                                dict("Size") = "N/A"
+                                dict("Type") = "Unknown"
                             End If
                         End If
                     End If
                 Finally
-                    device.Disconnect()
+                    Try
+                        If device.IsConnected Then device.Disconnect()
+                    Catch
+                    End Try
                 End Try
             End If
         Catch ex As Exception
             ScriviLogCompleto("CLSFile.GetWpdDetails - Errore", ex)
-            dict.Add("Name", "Unknown")
-            dict.Add("Size", "0")
-            dict.Add("Type", "Unknown")
+            ' Con le assegnazioni per chiave non ci sono eccezioni da chiavi già presenti.
+            dict("Name") = "Unknown"
+            dict("Size") = "0"
+            dict("Type") = "Unknown"
+        Finally
+            If device IsNot Nothing Then
+                Try
+                    device.Dispose()
+                Catch
+                End Try
+            End If
         End Try
         Return dict
     End Function
@@ -1417,25 +1469,57 @@ Public Class CLSFile
         End Try
     End Function
 
+    ' Elenca i file di una cartella e delle sue sottocartelle senza fermarsi alla prima cartella inaccessibile
+    ' (Directory.GetFiles con AllDirectories si interrompe del tutto) e senza seguire giunzioni.
+    Private Shared Function ElencaFileSicuro(radice As String, cancellationToken As CancellationToken) As List(Of String)
+        Dim risultato As New List(Of String)()
+        Dim daVisitare As New Stack(Of String)()
+        daVisitare.Push(radice)
+        While daVisitare.Count > 0
+            cancellationToken.ThrowIfCancellationRequested()
+            Dim cartella As String = daVisitare.Pop()
+            Try
+                risultato.AddRange(System.IO.Directory.GetFiles(cartella))
+            Catch
+            End Try
+            Try
+                For Each sotto As String In System.IO.Directory.GetDirectories(cartella)
+                    Try
+                        If (File.GetAttributes(sotto) And FileAttributes.ReparsePoint) <> FileAttributes.ReparsePoint Then daVisitare.Push(sotto)
+                    Catch
+                    End Try
+                Next
+            Catch
+            End Try
+        End While
+        Return risultato
+    End Function
+
     Public Async Function CriptaPercorsoAsync(percorso As String, Optional cancellationToken As CancellationToken = Nothing) As Task
         Await Task.Run(Sub()
                            Try
                                cancellationToken.ThrowIfCancellationRequested()
                                If System.IO.Directory.Exists(percorso) Then
-                                   Dim info As New DirectoryInfo(percorso)
+                                   ' Impostare FileAttributes.Encrypted non cifra davvero la cartella: serve l'API dedicata.
                                    Try
-                                       info.Attributes = info.Attributes Or FileAttributes.Encrypted
+                                       File.Encrypt(percorso)
                                    Catch ex As Exception
-                                       ScriviLogCompleto("CriptaPercorsoAsync - Errore attributi directory", ex)
+                                       ScriviLogCompleto("CriptaPercorsoAsync - Errore cartella", ex)
                                    End Try
-                                   For Each f In System.IO.Directory.GetFiles(percorso, "*.*", SearchOption.AllDirectories)
+                                   Dim totale As Integer = 0
+                                   Dim falliti As Integer = 0
+                                   For Each f In ElencaFileSicuro(percorso, cancellationToken)
                                        cancellationToken.ThrowIfCancellationRequested()
+                                       totale += 1
                                        Try
                                            File.Encrypt(f)
                                        Catch exFile As Exception
+                                           falliti += 1
                                            ScriviLogCompleto($"CriptaPercorsoAsync - Errore file {f}", exFile)
                                        End Try
                                    Next
+                                   ' Prima i fallimenti erano solo nel log e l'utente leggeva "operazione riuscita".
+                                   If falliti > 0 Then Throw New IOException($"{falliti} file su {totale} non sono stati elaborati (consulta il log).")
                                ElseIf System.IO.File.Exists(percorso) Then
                                    File.Encrypt(percorso)
                                End If
@@ -1460,20 +1544,26 @@ Public Class CLSFile
                            Try
                                cancellationToken.ThrowIfCancellationRequested()
                                If System.IO.Directory.Exists(percorso) Then
-                                   Dim info As New DirectoryInfo(percorso)
+                                   ' Impostare FileAttributes.Encrypted non cifra davvero la cartella: serve l'API dedicata.
                                    Try
-                                       info.Attributes = info.Attributes And Not FileAttributes.Encrypted
+                                       File.Decrypt(percorso)
                                    Catch ex As Exception
-                                       ScriviLogCompleto("DecriptaPercorsoAsync - Errore attributi directory", ex)
+                                       ScriviLogCompleto("DecriptaPercorsoAsync - Errore cartella", ex)
                                    End Try
-                                   For Each f In System.IO.Directory.GetFiles(percorso, "*.*", SearchOption.AllDirectories)
+                                   Dim totale As Integer = 0
+                                   Dim falliti As Integer = 0
+                                   For Each f In ElencaFileSicuro(percorso, cancellationToken)
                                        cancellationToken.ThrowIfCancellationRequested()
+                                       totale += 1
                                        Try
                                            File.Decrypt(f)
                                        Catch exFile As Exception
+                                           falliti += 1
                                            ScriviLogCompleto($"DecriptaPercorsoAsync - Errore file {f}", exFile)
                                        End Try
                                    Next
+                                   ' Prima i fallimenti erano solo nel log e l'utente leggeva "operazione riuscita".
+                                   If falliti > 0 Then Throw New IOException($"{falliti} file su {totale} non sono stati elaborati (consulta il log).")
                                ElseIf System.IO.File.Exists(percorso) Then
                                    File.Decrypt(percorso)
                                End If
@@ -1514,6 +1604,28 @@ Public Class CLSFile
         End Try
     End Function
 
+    ''' <summary>Cerca i duplicati senza eliminare nulla. Nothing se la ricerca non è riuscita.</summary>
+    Public Function TrovaDuplicati() As WGPuliziaPC.AnalisiDuplicati
+        Try
+            Dim pulitore As New WGPuliziaPC()
+            Return pulitore.TrovaDuplicati()
+        Catch ex As Exception
+            ScriviLogCompleto("CLSFile.TrovaDuplicati - Errore", ex)
+            Return Nothing
+        End Try
+    End Function
+
+    ''' <summary>Sposta nel Cestino i duplicati di un'analisi già confermata dall'utente, ricontrollandoli prima uno per uno.</summary>
+    Public Function EliminaDuplicatiConfermati(analisi As WGPuliziaPC.AnalisiDuplicati) As WGPuliziaPC.RisultatoPulizia
+        Try
+            Dim pulitore As New WGPuliziaPC()
+            Return pulitore.EliminaDuplicatiConfermati(analisi)
+        Catch ex As Exception
+            ScriviLogCompleto("CLSFile.EliminaDuplicatiConfermati - Errore", ex)
+            Return Nothing
+        End Try
+    End Function
+
     Public Function FiltraFilePerClipboard(elementi As List(Of String)) As System.Collections.Specialized.StringCollection
         Try
             Dim fileDropList As New System.Collections.Specialized.StringCollection()
@@ -1534,17 +1646,21 @@ Public Class CLSFile
             If _disposed Then Return
             _disposed = True
 
-            _stopMonitor = True
-            If _monitorThread IsNot Nothing AndAlso _monitorThread.IsAlive Then
-                _monitorThread.Join(1000)
-            End If
-            _monitorThread = Nothing
+            SyncLock _watcherLock
+                FermaMonitorContenuto()
+            End SyncLock
 
-            _stopWpdMonitor = True
-            If _wpdMonitorThread IsNot Nothing AndAlso _wpdMonitorThread.IsAlive Then
-                _wpdMonitorThread.Join(1000)
-            End If
+            Dim wpdCts As CancellationTokenSource = _wpdMonitorCts
+            Dim wpdThread As Thread = _wpdMonitorThread
+            _wpdMonitorCts = Nothing
             _wpdMonitorThread = Nothing
+            If wpdCts IsNot Nothing Then
+                Try
+                    wpdCts.Cancel()
+                Catch
+                End Try
+            End If
+            If wpdThread IsNot Nothing AndAlso wpdThread.IsAlive Then wpdThread.Join(1000)
 
             If _fsWatcher IsNot Nothing Then
                 Try
@@ -1640,7 +1756,7 @@ Public Class CLSFile
         End Function
 
         Public Sub Dispose() Implements IDisposable.Dispose
-            DestroyHandle()
+            If Handle <> IntPtr.Zero Then DestroyHandle()
         End Sub
     End Class
 

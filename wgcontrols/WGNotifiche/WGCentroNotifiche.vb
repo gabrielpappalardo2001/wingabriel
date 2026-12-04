@@ -1,4 +1,4 @@
-' ============================================================================================
+﻿' ============================================================================================
 ' WGCentroNotifiche - raccolta unica delle notifiche di WinGabriel
 ' ============================================================================================
 '
@@ -744,7 +744,11 @@ Public NotInheritable Class WGCentroNotifiche
                                                  sintesivocale.GetInstance().LeggiTesto("Notifica eliminata")
                                                  MostraCentro(posizione)
                                              End Sub)
-            AddHandler lista.escPremuto, Sub(s As Object, e As EventArgs) lista.abbandona()
+            AddHandler lista.escPremuto, Sub(s As Object, e As EventArgs)
+                                             ' Quell'Esc non deve arrivare anche al documento che sta sotto e chiuderlo.
+                                             WGContenitore.SegnaChiusuraSovrapposizione()
+                                             lista.abbandona()
+                                         End Sub
             lista.avvia()
             If indice > 0 AndAlso elenco.Count > 0 Then lista.selezionaElemento(Math.Min(indice, elenco.Count - 1))
         Catch ex As Exception

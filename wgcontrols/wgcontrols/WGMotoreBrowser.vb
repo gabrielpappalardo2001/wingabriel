@@ -6,7 +6,6 @@ Imports System.Threading
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
 Imports Microsoft.Web.WebView2.Core
-Imports WGBrowserManager
 Imports wgcontrols
 
 ' Gestione del motore di rendering WebView2, dei processi isolati, dei dati utente e della diagnostica per l'ambiente web.
@@ -274,7 +273,10 @@ Public NotInheritable Class WGMotoreBrowser
     Private Shared Function ArgomentiMotore() As String
         Dim argomenti As New List(Of String)()
         Try
-            If _senzaArgomenti Then Return ""
+            ' In modalità scuola, verifica e stretta internet è chiuso anche per il browser integrato.
+            If _senzaArgomenti Then Return WGScuolaRete.ArgomentoBrowser()
+            Dim chiusuraRete As String = WGScuolaRete.ArgomentoBrowser()
+            If chiusuraRete <> "" Then argomenti.Add(chiusuraRete)
             argomenti.Add("--disable-features=BackForwardCache")
             argomenti.Add("--autoplay-policy=no-user-gesture-required")
             argomenti.Add("--disable-renderer-accessibility")

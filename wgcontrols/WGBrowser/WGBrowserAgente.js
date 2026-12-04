@@ -1570,19 +1570,132 @@
         return true;
     };
 
-    A.preparaTab = function (id) {
-        return A.preparaTabElemento(elementoDaId(id));
+    A.preparaTab = function (id, indietro) {
+        return A.preparaTabElemento(elementoDaId(id), indietro);
     };
 
-    A.preparaTabElemento = function (el) {
+    // Gli elementi che il tasto Tab raggiunge, nell'ordine in cui li incontra la pagina, attraversando anche i frame dello stesso sito, gli
+    // shadow DOM aperti e le fessure (slot). Insieme alla lista si restituisce il punto in cui sta el, per sapere cosa viene prima e cosa dopo.
+    function elementiConTabPiatti(radice, el) {
+        var lista = [], marcatore = -1, positivo = false, conteggio = 0;
+
+        function candidatoVisibile(e) {
+            try {
+                if (e.checkVisibility) return e.checkVisibility({ checkVisibilityCSS: true });
+            } catch (x) { }
+            try {
+                if (!e.getClientRects || e.getClientRects().length === 0) return false;
+                var d = e.ownerDocument.defaultView;
+                var s = d && d.getComputedStyle(e);
+                return !(s && s.visibility === 'hidden');
+            } catch (x) { return true; }
+        }
+
+        function tabbabile(e) {
+            var t = -1;
+            try { t = e.tabIndex; } catch (x) { return false; }
+            if (typeof t !== 'number' || t < 0) return false;
+            try { if (e.matches && e.matches(':disabled')) return false; } catch (x) { }
+            if (e.localName === 'input') {
+                var tipo = (e.type || '').toLowerCase();
+                if (tipo === 'hidden') return false;
+                if (tipo === 'radio' && !e.checked && e.name) {
+                    try {
+                        var ambito = e.form || e.getRootNode();
+                        var gruppo = ambito.querySelectorAll('input[type="radio"]');
+                        for (var i = 0; i < gruppo.length; i++) {
+                            if (gruppo[i].name === e.name && gruppo[i].checked && (gruppo[i].form || null) === (e.form || null)) return false;
+                        }
+                    } catch (x) { }
+                }
+            }
+            if (t > 0) positivo = true;
+            return true;
+        }
+
+        function nascostoDelTutto(e) {
+            try {
+                var d = e.ownerDocument.defaultView;
+                var s = d && d.getComputedStyle(e);
+                return !!(s && s.display === 'none');
+            } catch (x) { return false; }
+        }
+
+        function visita(n, profondita) {
+            if (!n || n.nodeType !== 1 || conteggio > 30000 || profondita > 80) return;
+            conteggio++;
+            if (n === el) marcatore = lista.length;
+            try { if (n.inert || (n.hasAttribute && n.hasAttribute('inert'))) return; } catch (x) { }
+            if (nascostoDelTutto(n)) return;
+            var nome = n.localName;
+            if (nome === 'iframe' || nome === 'frame') {
+                var cd = null;
+                try { cd = n.contentDocument; } catch (x) { cd = null; }
+                if (cd && cd.documentElement) {
+                    visita(cd.documentElement, profondita + 1);
+                } else if (tabbabile(n) && candidatoVisibile(n)) {
+                    lista.push(n); // frame di un altro sito: non si può entrare, ci pensa il Tab nativo
+                }
+                return;
+            }
+            if (tabbabile(n) && candidatoVisibile(n)) lista.push(n);
+            var figli;
+            if (n.shadowRoot) {
+                figli = n.shadowRoot.children;
+            } else if (nome === 'slot') {
+                var assegnati = [];
+                try { assegnati = n.assignedElements({ flatten: true }); } catch (x) { assegnati = []; }
+                figli = assegnati.length ? assegnati : n.children;
+            } else {
+                figli = n.children;
+            }
+            for (var i = 0; i < figli.length; i++) visita(figli[i], profondita + 1);
+        }
+
+        visita(radice.documentElement || radice, 0);
+        return { lista: lista, marcatore: marcatore, positivo: positivo };
+    }
+
+    // La radice da cui partire: il documento più esterno raggiungibile, così il Tab può uscire da un frame e continuare dopo di esso.
+    function documentoPiuEsterno(doc) {
+        var d = doc || document;
+        try {
+            var giri = 0;
+            while (d.defaultView && d.defaultView.frameElement && giri < 10) {
+                giri++;
+                d = d.defaultView.frameElement.ownerDocument;
+            }
+        } catch (x) { }
+        return d;
+    }
+
+    // Quando il cursore è su qualcosa che non riceve il focus (un'etichetta, un titolo, del testo prima di un campo) il Tab nativo
+    // parte da un punto incerto e salta il campo o va oltre. Si porta il focus direttamente sul primo elemento che segue (o,
+    // con Maiusc, sull'ultimo che precede): in quel caso non serve mandare il tasto. Restituisce vero se il focus è stato spostato.
+    function focusAlProssimoConTab(el, indietro) {
+        try {
+            var r = elementiConTabPiatti(documentoPiuEsterno(el.ownerDocument || document), el);
+            // con tabindex positivi l'ordine della pagina è un altro: si lascia fare al Tab nativo
+            if (r.positivo || r.marcatore < 0) return false;
+            var scelto = indietro ? r.lista[r.marcatore - 1] : r.lista[r.marcatore];
+            if (!scelto) return false;
+            scelto.focus();
+            var nome = scelto.localName;
+            return !(nome === 'iframe' || nome === 'frame');
+        } catch (e) { }
+        return false;
+    }
+
+    A.preparaTabElemento = function (el, indietro) {
         if (!el) return false;
         try {
             var attivo = elementoAttivo();
             if (attivo && attivo !== el && !el.contains(attivo) && !attivo.contains(el)) attivo.blur();
             if (focalizzabile(el) && attivo !== el) {
                 el.focus({ preventScroll: true });
-                return true;
+                return false;
             }
+            if (!focalizzabile(el) && focusAlProssimoConTab(el, !!indietro)) return true;
             var doc = el.ownerDocument || document;
             var sel = doc.getSelection();
             if (sel) {
@@ -1593,7 +1706,7 @@
                 sel.addRange(r);
             }
         } catch (e) { }
-        return true;
+        return false;
     };
 
     A.sporco = function () {

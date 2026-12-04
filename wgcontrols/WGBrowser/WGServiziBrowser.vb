@@ -910,14 +910,11 @@ Public NotInheritable Class WGAccessiSiti
         End Try
     End Function
 
-    Private Shared Async Function LeggiCookieAsync(browser As WGBrowser) As Task(Of JArray)
+    Private Shared Async Function LeggiCookieAsync() As Task(Of JArray)
         Try
-            If browser Is Nothing Then Return Nothing
-            Dim core As CoreWebView2 = browser.CoreNormale()
-            If core Is Nothing Then Return Nothing
-            Dim gestore As CoreWebView2CookieManager = core.CookieManager
-            If gestore Is Nothing Then Return Nothing
-            Dim cookies As List(Of CoreWebView2Cookie) = Await gestore.GetCookiesAsync("")
+            ' Dal profilo del browser, tramite la pagina nascosta: nessuna finestra deve essere aperta.
+            Dim cookies As List(Of CoreWebView2Cookie) = Await WGPagineNascoste.LeggiCookieAsync()
+            If cookies Is Nothing Then Return Nothing
             Dim elenco As New JArray()
             If cookies Is Nothing Then Return elenco
             Dim adesso As DateTime = DateTime.Now
@@ -964,32 +961,44 @@ Public NotInheritable Class WGAccessiSiti
         Dim acquisito As Boolean = False
         Try
             acquisito = Interlocked.Exchange(_inCorso, 1) = 0
-            If Not acquisito Then Return False
+            If Not acquisito Then
+                ' Un altro salvataggio (o un ripristino da un'altra finestra) è in corso: questo si rifà appena ha finito.
+                RichiediSalvataggio()
+                Return False
+            End If
             Dim percorso As String = PercorsoFile()
             If percorso = "" Then Return False
-            Dim sorgente As WGBrowser = If(browser, WGBrowser.IstanzaAperta)
-            If sorgente Is Nothing Then Return False
-            Dim elenco As JArray = Await sorgente.EseguiSuInterfacciaAsync(Function() LeggiCookieAsync(sorgente))
+            Dim elenco As JArray = Await LeggiCookieAsync()
             If elenco Is Nothing Then Return False
             Dim testo As String = elenco.ToString(Newtonsoft.Json.Formatting.None)
             Dim improntaTesto As String = Impronta(testo)
             If improntaTesto <> "" AndAlso String.Equals(improntaTesto, _ultimaImpronta, StringComparison.OrdinalIgnoreCase) AndAlso File.Exists(percorso) Then Return True
-            Dim scritto As Boolean = Await Task.Run(Function()
-                                                        Try
-                                                            Dim contenuto As String = WGProtezioneDati.Proteggi(testo)
-                                                            If contenuto = "" Then Return False
-                                                            Dim temporaneo As String = percorso & ".nuovo"
-                                                            File.WriteAllText(temporaneo, contenuto, New UTF8Encoding(False))
-                                                            If File.Exists(percorso) Then File.Delete(percorso)
+            Dim esitoScrittura As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
+            ' Thread in primo piano: se il programma si chiude mentre scrive, il sistema aspetta la fine della scrittura.
+            Dim filoScrittura As New Thread(Sub()
+                                                Dim riuscito As Boolean = False
+                                                Try
+                                                    Dim contenuto As String = WGProtezioneDati.Proteggi(testo)
+                                                    If contenuto <> "" Then
+                                                        Dim temporaneo As String = percorso & ".nuovo"
+                                                        File.WriteAllText(temporaneo, contenuto, New UTF8Encoding(False))
+                                                        If File.Exists(percorso) Then
+                                                            File.Replace(temporaneo, percorso, Nothing)
+                                                        Else
                                                             File.Move(temporaneo, percorso)
-                                                            ScriviSegno(Impronta(contenuto))
-                                                            Return True
-                                                        Catch exScrittura As Exception
-                                                            Dim registroScrittura As New Logger()
-                                                            registroScrittura.ScriviLog("WGAccessiSiti.SalvaAsync scrittura: " & exScrittura.Message)
-                                                            Return False
-                                                        End Try
-                                                    End Function)
+                                                        End If
+                                                        ScriviSegno(Impronta(contenuto))
+                                                        riuscito = True
+                                                    End If
+                                                Catch exScrittura As Exception
+                                                    Dim registroScrittura As New Logger()
+                                                    registroScrittura.ScriviLog("WGAccessiSiti.SalvaAsync scrittura: " & exScrittura.Message)
+                                                End Try
+                                                esitoScrittura.TrySetResult(riuscito)
+                                            End Sub)
+            filoScrittura.IsBackground = False
+            filoScrittura.Start()
+            Dim scritto As Boolean = Await esitoScrittura.Task
             If scritto AndAlso improntaTesto <> "" Then _ultimaImpronta = improntaTesto
             Return scritto
         Catch ex As Exception

@@ -226,7 +226,6 @@
     <Compile Include="InstallatoreLettore.vb" />
     <Compile Include="LettoreEsterno.vb" />
     <Compile Include="Notizie\ArticoloNotiziaWinGabriel.vb" />
-    <Compile Include="RilevatoreLettoreSchermo.vb" />
     <Compile Include="ServerVoceLettore.vb" />
     <Compile Include="ServiziAvvio.vb" />
     <Compile Include="WGImprontaSha256.vb" />

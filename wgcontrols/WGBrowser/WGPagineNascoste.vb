@@ -150,6 +150,29 @@ Public NotInheritable Class WGPagineNascoste
         Return SulThreadInterfaccia(Function() UsaPaginaAsync(Of String)(Function(pagina As Pagina) EseguiNellaPaginaAsync(pagina, indirizzo, script)))
     End Function
 
+    ''' <summary>
+    ''' Legge tutti i cookie del profilo normale (non privato) dalla pagina nascosta: non serve nessuna finestra del browser aperta.
+    ''' Restituisce Nothing se il motore non risponde.
+    ''' </summary>
+    Friend Shared Function LeggiCookieAsync() As Task(Of List(Of CoreWebView2Cookie))
+        Return SulThreadInterfaccia(Function() LeggiCookieSenzaTurnoAsync())
+    End Function
+
+    ' I cookie sono del profilo e non della pagina: si leggono anche mentre la pagina esegue uno script,
+    ' senza aspettare il suo turno. Solo se la pagina non c'è ancora o è guasta si passa dal turno normale.
+    Private Shared Async Function LeggiCookieSenzaTurnoAsync() As Task(Of List(Of CoreWebView2Cookie))
+        Try
+            Dim viva As Pagina = _pagina
+            If viva IsNot Nothing AndAlso Not viva.Guasta AndAlso viva.Controller IsNot Nothing AndAlso ReferenceEquals(viva.Ambiente, WGMotoreBrowser.Ambiente) Then
+                Dim cookies As List(Of CoreWebView2Cookie) = Await viva.Controller.CoreWebView2.CookieManager.GetCookiesAsync("")
+                If cookies IsNot Nothing Then Return cookies
+            End If
+        Catch ex As Exception
+            ' Niente nel log: si passa alla prossima via, e se anche quella fallisce lo scrive già lei.
+        End Try
+        Return Await UsaPaginaAsync(Of List(Of CoreWebView2Cookie))(Function(pagina As Pagina) pagina.Controller.CoreWebView2.CookieManager.GetCookiesAsync(""))
+    End Function
+
     Private Shared Async Function EseguiNellaPaginaAsync(pagina As Pagina, indirizzo As String, script As String) As Task(Of String)
         Dim core As CoreWebView2 = pagina.Controller.CoreWebView2
         Dim risultato As String = Nothing
@@ -169,7 +192,7 @@ Public NotInheritable Class WGPagineNascoste
         ' La stessa identità che il browser usa per quel sito, così per il sito è la stessa sessione di sempre.
         Dim identita As JObject = WGIdentitaBrowser.ParametriOverride(WGIdentitaBrowser.IdentitaPerIndirizzo(indirizzo))
         Await core.CallDevToolsProtocolMethodAsync("Emulation.setUserAgentOverride", identita.ToString(Formatting.None))
-        Dim caricata As New TaskCompletionSource(Of Boolean)()
+        Dim caricata As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
         Dim alCaricamento As EventHandler(Of CoreWebView2NavigationCompletedEventArgs) = Sub(s As Object, e As CoreWebView2NavigationCompletedEventArgs) caricata.TrySetResult(e.IsSuccess)
         AddHandler core.NavigationCompleted, alCaricamento
         Try
@@ -223,7 +246,7 @@ Public NotInheritable Class WGPagineNascoste
     ' vuota non può scambiarsi con quello della pagina dopo.
     Private Shared Async Function TornaVuotaAsync(core As CoreWebView2) As Task
         Try
-            Dim vuota As New TaskCompletionSource(Of Boolean)()
+            Dim vuota As New TaskCompletionSource(Of Boolean)(TaskCreationOptions.RunContinuationsAsynchronously)
             Dim alCaricamento As EventHandler(Of CoreWebView2NavigationCompletedEventArgs) = Sub(s As Object, e As CoreWebView2NavigationCompletedEventArgs) vuota.TrySetResult(True)
             AddHandler core.NavigationCompleted, alCaricamento
             Try

@@ -196,6 +196,16 @@ Public NotInheritable Class SottofondoAudio
         Terminato = False
     End Sub
 
+    ''' <summary>Porta la lettura a un punto della traccia (da usare prima di cominciare a leggere).</summary>
+    Public Sub Sposta(secondi As Double)
+        Try
+            If _lettore Is Nothing Then Return
+            Dim durata As Double = _lettore.TotalTime.TotalSeconds
+            _lettore.CurrentTime = TimeSpan.FromSeconds(Math.Max(0.0, Math.Min(secondi, Math.Max(0.0, durata - 0.1))))
+        Catch
+        End Try
+    End Sub
+
     ''' <summary>Riporta la traccia all'inizio.</summary>
     Public Sub Riavvia()
         CreaCatena()
@@ -467,7 +477,6 @@ Public NotInheritable Class MotoreSintesi
     Private _uscita As WaveOutEvent
     Private _uscitaVeloce As UscitaBassaLatenza
     Private _prioritaImpostata As Boolean
-    Private _scartati As Boolean
 
     ''' <summary>Volume dello strumento, da 0 a 1.</summary>
     Public VolumeStrumento As Single = 0.8F
@@ -576,12 +585,6 @@ Public NotInheritable Class MotoreSintesi
         End Get
     End Property
 
-    Public ReadOnly Property SottofondoCaricato As Boolean
-        Get
-            Return _sottofondo IsNot Nothing
-        End Get
-    End Property
-
     Public ReadOnly Property SottofondoInRiproduzione As Boolean
         Get
             Return _sottofondoInRiproduzione
@@ -641,7 +644,6 @@ Public NotInheritable Class MotoreSintesi
     Public Sub FermaRegistrazione()
         Accoda(New EventoMotore With {.Tipo = TipoEvento.Registratore, .Oggetto = Nothing, .Attivo = False})
     End Sub
-
 
     ' ---- rendering (thread audio) --------------------------------------------------------------------
 

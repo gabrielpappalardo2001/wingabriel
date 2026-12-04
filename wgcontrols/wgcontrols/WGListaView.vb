@@ -58,10 +58,6 @@ Public Class WGListaView
     End Structure
 
     <DllImport("user32.dll", SetLastError:=True)>
-    Private Shared Function IsWindowEnabled(ByVal hWnd As IntPtr) As Boolean
-    End Function
-
-    <DllImport("user32.dll", SetLastError:=True)>
     Private Shared Function EnableWindow(ByVal hWnd As IntPtr, ByVal bEnable As Boolean) As Boolean
     End Function
 
@@ -74,15 +70,7 @@ Public Class WGListaView
     End Function
 
     <DllImport("user32.dll", SetLastError:=True)>
-    Private Shared Function MapWindowPoints(ByVal hWndFrom As IntPtr, ByVal hWndTo As IntPtr, ByRef lpPoints As RECT, ByVal cPoints As UInteger) As Integer
-    End Function
-
-    <DllImport("user32.dll", SetLastError:=True)>
     Private Shared Function GetParent(ByVal hWnd As IntPtr) As IntPtr
-    End Function
-
-    <DllImport("user32.dll", SetLastError:=True)>
-    Private Shared Function UpdateWindow(ByVal hWnd As IntPtr) As Boolean
     End Function
 
     <DllImport("user32.dll")>
@@ -286,12 +274,6 @@ Public Class WGListaView
     Private Const HALFTONE As Integer = 4
     Private Const LOGPIXELSY As Integer = 90
     Private Const SM_CYSCREEN As Integer = 1
-    Private Const SW_HIDE As Integer = 0
-    Private Const SW_SHOW As Integer = 5
-    Private Const SWP_NOSIZE As UInteger = &H1
-    Private Const SWP_NOMOVE As UInteger = &H2
-    Private Const SWP_NOZORDER As UInteger = &H4
-    Private Const GA_ROOT As UInteger = 2
     Private Const DT_CENTER As UInteger = &H1
     Private Const DT_SINGLELINE As UInteger = &H20
     Private Const DT_VCENTER As UInteger = &H4
@@ -734,7 +716,6 @@ Public Class WGListaView
     Private _titleBackColor2 As Integer = &H101010
     Private _titleForeColor As Integer = &HFFFFFF
     Private _highContrast As Boolean = False
-    Private _borderThickness As Integer = 2
 
     Private _titolo As String = ""
     Private _titoloHeight As Integer = 50
@@ -787,8 +768,6 @@ Public Class WGListaView
     Private _firmaUltimoAnnuncio As String = ""
     Private _tickUltimaFirmaAnnuncio As Long = 0
     Private _tickUltimoKillFocus As Long = 0
-
-    Private ReadOnly _processoInCorsoLock As New Object()
 
     Private _lastConfigHash As String = ""
 
@@ -1434,10 +1413,6 @@ Public Class WGListaView
             Return ""
         End Try
     End Function
-
-
-
-
 
     Protected Overrides Sub OnVisibleChanged(e As EventArgs)
         Try
@@ -2465,7 +2440,6 @@ Public Class WGListaView
                 End If
                 Return False
             End If
-
 
             If _ctrlPremuto Then
                 Select Case tasto

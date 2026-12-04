@@ -45,6 +45,7 @@ Public NotInheritable Class ReleHttp
         Try
             ServicePointManager.SecurityProtocol = CType(3072, SecurityProtocolType)
             Dim richiesta As HttpWebRequest = CType(WebRequest.Create(_url & If(_url.Contains("?"), "&", "?") & "a=" & azione), HttpWebRequest)
+            richiesta.ServicePoint.ConnectionLimit = Math.Max(richiesta.ServicePoint.ConnectionLimit, 24)
             richiesta.Method = "POST"
             richiesta.UserAgent = "WinGabriel/1.0"
             richiesta.Accept = "application/json"

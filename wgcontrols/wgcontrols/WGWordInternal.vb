@@ -92,6 +92,7 @@ Partial Public Class WGWord
 
     Friend Sub UpdateCaretAndNotify(Optional textChanged As Boolean = False)
         Try
+            If textChanged Then Interlocked.Increment(_collabVersione)
             Dim para As DocParagraph = GetCurrentParagraph()
 
             InvalidateRect(Me.Handle, IntPtr.Zero, False)
@@ -967,6 +968,12 @@ Partial Public Class WGWord
                         Dim offsetLocale As Integer = posizioneTrovata.Item2
                         If run.Text Is Nothing Then run.Text = ""
                         offsetLocale = System.Math.Max(0, System.Math.Min(offsetLocale, run.Text.Length))
+                        ' Matematica: con la modalità accesa il testo nuovo è formula; dentro una formula si resta nella formula.
+                        If Not c.Equals(ControlChars.Lf) Then
+                            run = RunPerDigitare(para, run, offsetLocale)
+                            If run.Text Is Nothing Then run.Text = ""
+                            offsetLocale = System.Math.Max(0, System.Math.Min(offsetLocale, run.Text.Length))
+                        End If
                         run.Text = run.Text.Insert(offsetLocale, c.ToString())
                         _caretCharIndex += 1
                     Else
@@ -1079,6 +1086,7 @@ Partial Public Class WGWord
 
     Friend Sub SaveUndoState()
         Try
+            CollabSegnaModifica()
             If _redoStack IsNot Nothing Then _redoStack.Clear()
             Dim state As New UndoState()
             state.Elements = New List(Of DocElement)
@@ -1116,6 +1124,7 @@ Partial Public Class WGWord
     Friend Sub Undo()
         Try
             If SolaLettura Then Return
+            CollabSegnaModifica()
             If _undoStack IsNot Nothing AndAlso _undoStack.Count > 0 Then
                 Dim state As UndoState = _undoStack.Pop()
                 Dim currentState As New UndoState()
@@ -1165,6 +1174,7 @@ Partial Public Class WGWord
     Friend Sub Redo()
         Try
             If SolaLettura Then Return
+            CollabSegnaModifica()
             If _redoStack IsNot Nothing AndAlso _redoStack.Count > 0 Then
                 Dim state As UndoState = _redoStack.Pop()
                 Dim currentState As New UndoState()
@@ -1906,7 +1916,7 @@ Partial Public Class WGWord
                     UpdateCaretAndNotify(False)
                     SetFocus(Me.Handle)
                 End If
-                If _gestoreMovimento IsNot Nothing Then _gestoreMovimento.LeggiTesto(_docTitle & " aperto")
+                If _gestoreMovimento IsNot Nothing AndAlso Not ConsumaAnnuncioAperturaGiaDato() Then _gestoreMovimento.LeggiTesto(_docTitle & " aperto")
             End If
         Catch ex As Exception
             logger.ScriviLog("ApplicaNuovoDocumento Error: " & ex.Message & Environment.NewLine & ex.StackTrace)
@@ -1969,7 +1979,7 @@ Partial Public Class WGWord
                     SetFocus(Me.Handle)
                 End If
 
-                If _gestoreMovimento IsNot Nothing Then _gestoreMovimento.LeggiTesto(_docTitle & " aperto")
+                If _gestoreMovimento IsNot Nothing AndAlso Not ConsumaAnnuncioAperturaGiaDato() Then _gestoreMovimento.LeggiTesto(_docTitle & " aperto")
 
                 UpdateCaretAndNotify(False)
             End If

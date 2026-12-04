@@ -171,7 +171,6 @@ public event vocestoppata as EventHandler
     Private masterCts As New CancellationTokenSource()
 
     Private ReadOnly tcpWriteLock As New Object()
-    Private ReadOnly tcpReadLock As New Object()
 
     Private nvdaWriter As StreamWriter
     Public NvdaVoci As New ConcurrentDictionary(Of String, String)()
@@ -1189,6 +1188,38 @@ public event vocestoppata as EventHandler
         End Try
     End Sub
 
+    ''' <summary>Vero se la voce si può sentire: è accesa (non "Nessun lettore") e il suo volume non è a zero.</summary>
+    Public ReadOnly Property VoceUdibile As Boolean
+        Get
+            Try
+                If modalitaCorrente = "Nessun lettore" Then Return False
+                ' Si chiama a ogni inizio di parlato, sul thread dell'interfaccia: il valore si ricorda per qualche secondo e il volume di
+                ' NVDA si legge senza il blocco che usano gli altri thread, così non si può restare fermi ad aspettarlo.
+                If (DateTime.UtcNow - _istanteVoceUdibile).TotalSeconds < 3 AndAlso _modalitaVoceUdibile = modalitaCorrente Then Return _voceUdibile
+                Dim volume As Integer = -1
+                If modalitaCorrente = "SAPI" Then
+                    Dim letto As Integer
+                    volume = If(Integer.TryParse(New WGConfig().LeggiValore("SapiVolume"), letto), letto, 80)
+                Else
+                    Dim testo As String = _ultimoNvdaVolumeApplicato
+                    Dim letto As Integer
+                    If Not String.IsNullOrEmpty(testo) AndAlso Integer.TryParse(testo, letto) Then volume = letto
+                End If
+                _voceUdibile = volume <> 0
+                _modalitaVoceUdibile = modalitaCorrente
+                _istanteVoceUdibile = DateTime.UtcNow
+                Return _voceUdibile
+            Catch ex As Exception
+                log.ScriviLog("VoceUdibile: " & ex.Message)
+                Return True
+            End Try
+        End Get
+    End Property
+
+    Private _voceUdibile As Boolean = True
+    Private _modalitaVoceUdibile As String = ""
+    Private _istanteVoceUdibile As DateTime = DateTime.MinValue
+
     ''' <summary>Vero se la voce e' spenta (modalita' "Nessun lettore").</summary>
     Public ReadOnly Property VoceSpenta As Boolean
         Get
@@ -1275,7 +1306,6 @@ public event vocestoppata as EventHandler
             End Try
         End Try
     End Sub
-
 
     Private Sub DispatchOnProgressoMp3(idLavoro As String, percentuale As Integer)
         Try
@@ -1386,7 +1416,6 @@ public event vocestoppata as EventHandler
             Return False
         End Try
     End Function
-
 
     Public Sub AnteprimaVoceMp3(voce As String, velocita As Integer, volume As Integer, testo As String)
         Try
@@ -3379,7 +3408,6 @@ public event vocestoppata as EventHandler
             ScriviValoreConfigSeAssente(cfg, "SapiVolume", SapiVolumePredefinito)
             ScriviValoreConfigSeAssente(cfg, "SapiVoice", SapiVocePredefinita)
 
-
             modalita = ModalitaLetturaPredefinita
         Catch ex As Exception
             log.ScriviLog("AssicuraConfigurazionePredefinita: " & ex.Message)
@@ -4504,103 +4532,117 @@ public event vocestoppata as EventHandler
                 FermaVoce()
             End If
 
-            DispatchOnInizioLettura(testo, origine)
-            ImpostaParlato()
-
             If usaSapi Then
-                If sapiInizializzato = False Then
+                ' Canale assente o ancora in avvio: il testo si conserva e si dirà appena la voce c'è.
+                ' Non si accende StaParlando. Se lo si accendesse senza audio, chi aspetta la fine
+                ' (la partita) resterebbe fermo e in silenzio anche senza errori.
+                If Not sapiInizializzato OrElse Not CanaleSapiScrivibile() Then
                     MemorizzaTestoInAttesa(testo, priorita, tracciaParole, escludiPunteggiatura)
-                    Task.Run(Sub()
-                                 Try
-                                     InizializzaSapi()
-                                 Catch ex As Exception
-                                     log.ScriviLog("LeggiTesto (InizializzaSapi Task): " & ex.Message)
-                                 End Try
-                             End Sub)
+                    If Not sapiInizializzato Then
+                        Task.Run(Sub()
+                                     Try
+                                         InizializzaSapi()
+                                     Catch ex As Exception
+                                         log.ScriviLog("LeggiTesto (InizializzaSapi Task): " & ex.Message)
+                                     End Try
+                                 End Sub)
+                    End If
                     Return
                 End If
-                If CanaleSapiScrivibile() Then
-                    If _espeakAttivo AndAlso _motoreEspeak IsNot Nothing Then
+                DispatchOnInizioLettura(testo, origine)
+                ImpostaParlato()
+                If _espeakAttivo AndAlso _motoreEspeak IsNot Nothing Then
+                    Try
                         ParlaSubitoEspeak(testoProcessato, tracciaParole)
-                        Return
-                    End If
-                    If VoceCodeFactory() Then testoProcessato = SeparaParoleComposte(testoProcessato)
-                    Dim myMsgId As Integer = Interlocked.Increment(currentSapiTestoId)
+                    Catch ex As Exception
+                        log.ScriviLog("LeggiTesto (eSpeak): " & ex.Message)
+                        AzzeraParlato()
+                    End Try
+                    Return
+                End If
+                If VoceCodeFactory() Then testoProcessato = SeparaParoleComposte(testoProcessato)
+                Dim myMsgId As Integer = Interlocked.Increment(currentSapiTestoId)
 
-                    SyncLock sapiSyncLock
-                        sapiDoneMsgId = -1
-                    End SyncLock
+                SyncLock sapiSyncLock
+                    sapiDoneMsgId = -1
+                End SyncLock
 
-                    Task.Run(Sub()
-                                 Try
-                                     Dim maxLen As Integer = 1000
-                                     Dim chunks As New List(Of String)()
-                                     Dim offsets As New List(Of Integer)()
-                                     Dim startIdx As Integer = 0
+                Task.Run(Sub()
+                             Try
+                                 Dim maxLen As Integer = 1000
+                                 Dim chunks As New List(Of String)()
+                                 Dim offsets As New List(Of Integer)()
+                                 Dim startIdx As Integer = 0
 
-                                     While startIdx < testoProcessato.Length
-                                         Dim len As Integer = Math.Min(maxLen, testoProcessato.Length - startIdx)
+                                 While startIdx < testoProcessato.Length
+                                     Dim len As Integer = Math.Min(maxLen, testoProcessato.Length - startIdx)
 
-                                         If startIdx + len < testoProcessato.Length Then
-                                             Dim lastPunct As Integer = testoProcessato.LastIndexOfAny(New Char() {" "c, "."c, ","c, ";"c, ":"c, "?"c, "!"c, ControlChars.Lf, ControlChars.Cr}, startIdx + len - 1, len)
-                                             If lastPunct > startIdx Then
-                                                 len = lastPunct - startIdx + 1
-                                             End If
-                                         End If
-
-                                         offsets.Add(startIdx)
-                                         chunks.Add(testoProcessato.Substring(startIdx, len))
-                                         startIdx += len
-                                     End While
-
-                                     For i As Integer = 0 To chunks.Count - 1
-                                         If currentSapiTestoId <> myMsgId Then Exit For
-                                         If masterCts.IsCancellationRequested Then Exit For
-                                         If Not sapiInizializzato Then Exit For
-
-                                         Dim isLast As Integer = If(i = chunks.Count - 1, 1, 0)
-                                         Dim testoChunkSicuro As String = chunks(i).Replace(ControlChars.Cr, " "c).Replace(ControlChars.Lf, " "c)
-                                         InviaComandoSapiInCoda("SPEAK|" & myMsgId.ToString() & "|" & i.ToString() & "|" & isLast.ToString() & "|" & offsets(i).ToString() & "|" & testoChunkSicuro)
-                                     Next
-
-                                     If currentSapiTestoId = myMsgId AndAlso sapiInizializzato Then
-                                         Dim budgetMs As Integer = CInt(Math.Min(1800000L, 20000L + CLng(testoProcessato.Length) * 200L))
-                                         Dim arrivato As Boolean = AspettaDoneOAlive(myMsgId, budgetMs)
-                                         If arrivato Then
-                                             If currentSapiTestoId = myMsgId Then
-                                                 AzzeraParlato()
-                                                 DispatchOnFineLettura()
-                                             End If
-                                         ElseIf currentSapiTestoId = myMsgId AndAlso Not masterCts.IsCancellationRequested Then
-                                             ' Nessun failover su NVDA: si usa sempre e solo il server SAPI.
-                                             ' AspettaDoneOAlive ha gia' verificato attivamente il server con
-                                             ' un PING diretto prima di arrivare qui, quindi a questo punto e'
-                                             ' davvero non responsivo: lo riavviamo (resta SAPI a tutti gli
-                                             ' effetti) e chiudiamo comunque questo messaggio, cosi' l'app non
-                                             ' resta in attesa indefinita di un DONE che non arrivera' piu'.
-                                             AzzeraParlato()
-                                             DispatchOnFineLettura()
-                                             sapiInizializzato = False
-                                             Task.Run(Sub()
-                                                          Try
-                                                              InizializzaSapiInterno()
-                                                          Catch ex As Exception
-                                                              log.ScriviLog("LeggiTesto (Riavvio SAPI): " & ex.Message)
-                                                          End Try
-                                                      End Sub)
+                                     If startIdx + len < testoProcessato.Length Then
+                                         Dim lastPunct As Integer = testoProcessato.LastIndexOfAny(New Char() {" "c, "."c, ","c, ";"c, ":"c, "?"c, "!"c, ControlChars.Lf, ControlChars.Cr}, startIdx + len - 1, len)
+                                         If lastPunct > startIdx Then
+                                             len = lastPunct - startIdx + 1
                                          End If
                                      End If
-                                 Catch ex As Exception
-                                     log.ScriviLog("LeggiTesto (SAPI Task): " & ex.Message)
-                                 End Try
-                             End Sub, masterCts.Token)
-                End If
+
+                                     offsets.Add(startIdx)
+                                     chunks.Add(testoProcessato.Substring(startIdx, len))
+                                     startIdx += len
+                                 End While
+
+                                 For i As Integer = 0 To chunks.Count - 1
+                                     If currentSapiTestoId <> myMsgId Then Exit For
+                                     If masterCts.IsCancellationRequested Then Exit For
+                                     If Not sapiInizializzato Then Exit For
+
+                                     Dim isLast As Integer = If(i = chunks.Count - 1, 1, 0)
+                                     Dim testoChunkSicuro As String = chunks(i).Replace(ControlChars.Cr, " "c).Replace(ControlChars.Lf, " "c)
+                                     InviaComandoSapiInCoda("SPEAK|" & myMsgId.ToString() & "|" & i.ToString() & "|" & isLast.ToString() & "|" & offsets(i).ToString() & "|" & testoChunkSicuro)
+                                 Next
+
+                                 If currentSapiTestoId = myMsgId AndAlso sapiInizializzato Then
+                                     Dim budgetMs As Integer = CInt(Math.Min(1800000L, 20000L + CLng(testoProcessato.Length) * 200L))
+                                     Dim arrivato As Boolean = AspettaDoneOAlive(myMsgId, budgetMs)
+                                     If arrivato Then
+                                         If currentSapiTestoId = myMsgId Then
+                                             AzzeraParlato()
+                                             DispatchOnFineLettura()
+                                         End If
+                                     ElseIf currentSapiTestoId = myMsgId AndAlso Not masterCts.IsCancellationRequested Then
+                                         ' Nessun failover su NVDA: si usa sempre e solo il server SAPI.
+                                         ' AspettaDoneOAlive ha gia' verificato attivamente il server con
+                                         ' un PING diretto prima di arrivare qui, quindi a questo punto e'
+                                         ' davvero non responsivo: lo riavviamo (resta SAPI a tutti gli
+                                         ' effetti) e chiudiamo comunque questo messaggio, cosi' l'app non
+                                         ' resta in attesa indefinita di un DONE che non arrivera' piu'.
+                                         AzzeraParlato()
+                                         DispatchOnFineLettura()
+                                         sapiInizializzato = False
+                                         Task.Run(Sub()
+                                                      Try
+                                                          InizializzaSapiInterno()
+                                                      Catch ex As Exception
+                                                          log.ScriviLog("LeggiTesto (Riavvio SAPI): " & ex.Message)
+                                                      End Try
+                                                  End Sub)
+                                     End If
+                                 ElseIf currentSapiTestoId = myMsgId Then
+                                     ' Il canale è caduto prima del DONE: si chiude il parlato, la partita non resta in attesa.
+                                     AzzeraParlato()
+                                 End If
+                             Catch ex As Exception
+                                 log.ScriviLog("LeggiTesto (SAPI Task): " & ex.Message)
+                                 If currentSapiTestoId = myMsgId Then AzzeraParlato()
+                             End Try
+                         End Sub, masterCts.Token)
                 Return
             End If
 
             Dim testoUnico As String = testoProcessato.Replace(vbCr, " ").Replace(vbLf, " ").Trim()
 
             If String.IsNullOrEmpty(testoUnico) Then Return
+
+            DispatchOnInizioLettura(testo, origine)
+            ImpostaParlato()
 
             ' L'invio viene eseguito su un thread separato: la scrittura sulla pipe verso NVDA
             ' e' un'operazione di I/O sincrona e senza timeout. Se venisse eseguita sul thread
@@ -4611,6 +4653,7 @@ public event vocestoppata as EventHandler
                              InviaComandoNvda("SPEAK_NOW:" & testoUnico)
                          Catch ex As Exception
                              log.ScriviLog("LeggiTesto (NVDA): " & ex.Message)
+                             AzzeraParlato()
                          End Try
                      End Sub)
         Catch ex As Exception

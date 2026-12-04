@@ -1,4 +1,4 @@
-Imports System.IO
+﻿Imports System.IO
 Imports System.Net
 Imports System.Security.Policy
 Imports System.Runtime.InteropServices
@@ -94,14 +94,17 @@ Public Class menuiniziale
             prova = Await WGAccoglienza.ChiediSeServeAsync()
             If profiloNuovo Then Await ConfigurazioneGuidata.EseguiAsync()
             Dim nuove As Integer = 0
-            If preavvisi IsNot Nothing AndAlso preavvisi.NotizieDaControllareOggi() Then
+            ' Il controllo si fa sempre in sottofondo, senza finestra di attesa e senza dire niente: si vede solo la domanda, se ci sono
+            ' notizie. In modalità scuola, con internet chiuso, non si fa proprio.
+            Dim inScuola As Boolean = WGDb.WGScuolaNucleo.Attiva
+            If preavvisi IsNot Nothing AndAlso (Not inScuola OrElse WGDb.WGScuolaNucleo.InternetConsentito) AndAlso preavvisi.NotizieDaControllareOggi() Then
                 ' Al massimo dieci secondi: senza rete si va avanti.
                 Dim lettura As Task(Of Integer) = Task.Run(Function() preavvisi.NotizieDaProporreAllAvvio())
-                nuove = Await WGProcessoInCorso.EseguiAsync("Controllo delle notizie di WinGabriel",
-                                                            Async Function()
-                                                                Dim prima As Task = Await Task.WhenAny(lettura, Task.Delay(10000))
-                                                                Return If(prima Is lettura, lettura.Result, 0)
-                                                            End Function)
+                Dim attendi As Func(Of Task(Of Integer)) = Async Function()
+                                                               Dim prima As Task = Await Task.WhenAny(lettura, Task.Delay(10000))
+                                                               Return If(prima Is lettura, lettura.Result, 0)
+                                                           End Function
+                nuove = Await attendi()
             End If
             If nuove > 0 Then
                 leggiNotizie = Await WGDomanda.ChiediAsync(If(nuove = 1, "C'è una nuova notizia da WinGabriel non ancora letta. Vuoi leggerla adesso?",
@@ -145,6 +148,7 @@ Public Class menuiniziale
     Public Sub avvia(Optional finestraapparsa As Boolean = False)
         Try
             uscitaInCorso = False
+            RilevatoreLettoreSchermo.PercorsoLettoreWinGabriel = Function() LettoreEsterno.PercorsoEseguibile()
             ' Il manuale (WGGuida): Control F1, la voce Manuale e l'F1 di scrivania e home.
             WGContenitore.ApriManualeAzione = Sub() Global.WGGuida.WGManuale.Mostra()
             WGContenitore.ApriCapitoloManuale = Sub(chiave As String) Global.WGGuida.WGManuale.MostraCapitolo(chiave)
@@ -153,36 +157,54 @@ Public Class menuiniziale
             ' Il browser legge in una scheda nascosta le pagine che servono ad altre parti (YouTube con l'account).
             WGPaginaNascosta.Esegui = Function(indirizzo As String, script As String) Global.WGBrowser.WGPagineNascoste.EseguiAsync(indirizzo, script)
             WGPaginaNascosta.HaCookie = Function(indirizzo As String, nomi As String()) Global.WGBrowser.WGPagineNascoste.HaCookieAsync(indirizzo, nomi)
+            ' Il tempo reale dei documenti Word su Nextcloud usa un editor vero aperto in una scheda nascosta del browser.
+            WGEditorNascosto.Apri = Function(configurazione As String) Global.WGBrowser.WGEditorNascostoHost.ApriAsync(configurazione)
+            WGEditorNascosto.Esegui = Function(script As String) Global.WGBrowser.WGEditorNascostoHost.EseguiAsync(script)
+            WGEditorNascosto.Chiudi = Function() Global.WGBrowser.WGEditorNascostoHost.ChiudiAsync()
 
             menu = New WGMenu()
             AddHandler menu.abbandonato, AddressOf VerificaUscita
 
-            menu.aggiungi("Editor", AddressOf testi)
-            menu.aggiungi("Gestione file", AddressOf gestionefile)
-            menu.aggiungi("Multimedia", AddressOf multimedia)
-            menu.aggiungi("Organizer", AddressOf organizer)
-            menu.aggiungi("Mail", AddressOf Mail)
-            menu.aggiungi("Telefono", AddressOf telefono)
-            menu.aggiungi("Web", AddressOf web)
-            menu.aggiungi("Giochi", AddressOf giochi)
-            menu.aggiungi("Chat", AddressOf chat)
-            menu.aggiungi("Traduttore", AddressOf traduttore)
-            menu.aggiungi("Salute", AddressOf salute)
-            menu.aggiungi("Altre funzioni", AddressOf altrefunzioni)
-            menu.aggiungi("Intelligenza artificiale", AddressOf intelligenzaArtificiale)
-            menu.aggiungi("Centro di controllo", Sub() WGCentroDiControllo.GetInstance().VisualizzaControllo())
-            menu.aggiungi("Aggiornamento", AddressOf MostraMenuAggiornamento)
-            menu.aggiungi("Impostazioni", AddressOf impostazioni.MostraMenuPrincipale)
-            menu.aggiungi("Aiuto", AddressOf menuAiuto)
-            menu.aggiungi("Esci", AddressOf VerificaUscita)
+            If WGDb.WGScuolaNucleo.Ristretta Then
+                ' Verifica (o stretta): editor, gestione file, calcolatrice e impostazioni, più la voce dell'insegnante.
+                menu.aggiungi("Editor", AddressOf testi)
+                menu.aggiungi("Gestione file", AddressOf gestionefile)
+                menu.aggiungi("Calcolatrice", AddressOf calcolatrice)
+                menu.aggiungi("Impostazioni", AddressOf impostazioni.MostraMenuPrincipale)
+                menu.aggiungi("Esci", AddressOf VerificaUscita)
+            Else
+                ' Un solo elenco per la modalità normale e per la scuola: in scuola compaiono le voci scelte dall'insegnante (o le
+                ' predefinite), e l'elenco delle voci da scegliere si ricava da qui.
+                Dim voci As List(Of VocePrincipale) = VociPrincipali()
+                Dim inScuola As Boolean = WGDb.WGScuolaNucleo.Attiva
+                Dim scegliibili As New List(Of KeyValuePair(Of String, Boolean))()
+                For Each v As VocePrincipale In voci
+                    If v.Scuola = PresenzaInScuola.Scelta Then scegliibili.Add(New KeyValuePair(Of String, Boolean)(v.Nome, v.PredefinitaInScuola))
+                Next
+                VociScegliibiliScuola = scegliibili
+                For Each v As VocePrincipale In voci
+                    If inScuola Then
+                        If v.Scuola = PresenzaInScuola.Mai Then Continue For
+                        If v.Scuola = PresenzaInScuola.Scelta AndAlso Not WGDb.WGScuolaNucleo.VoceMenuConsentita(v.Nome, v.PredefinitaInScuola) Then Continue For
+                        If v.Disponibile IsNot Nothing AndAlso Not v.Disponibile() Then Continue For
+                    ElseIf Not v.InNormale Then
+                        Continue For
+                    ElseIf v.Nome = "Scuola" AndAlso Not ComponenteScuola.Installato Then
+                        Continue For
+                    End If
+                    menu.aggiungi(v.Nome, v.Azione)
+                Next
+            End If
 
             If WGModalita.Smart Then
                 menu.aggiungiOpzione("Cerca in WinGabriel, Windows S", Sub() WGRicerca.Mostra())
                 menu.aggiungiOpzione("Centro notifiche", Sub() WGNotifiche.WGCentroNotifiche.MostraCentro())
             End If
             If WGScrivania.Attiva Then menu.aggiungiOpzione("Scrivania, Control Alt D", Sub() WGScrivania.Vai())
-            menu.aggiungiOpzione("Esporta dati", Sub() ScambioDati.EsportaDati())
-            menu.aggiungiOpzione("Importa dati", Sub() ScambioDati.ImportaDati())
+            If Not WGDb.WGScuolaNucleo.Attiva Then
+                menu.aggiungiOpzione("Esporta dati", Sub() ScambioDati.EsportaDati())
+                menu.aggiungiOpzione("Importa dati", Sub() ScambioDati.ImportaDati())
+            End If
             menu.aggiungiOpzione("Guida delle applicazioni", Sub() WGContenitore.MostraGuidaApplicazioni())
             menu.aggiungiOpzione("Manuale, Control F1", Sub() WGContenitore.ApriManuale())
             WGContenitore.ContaNotificheDaLeggere = AddressOf WGNotifiche.WGCentroNotifiche.DaLeggere
@@ -205,17 +227,34 @@ Public Class menuiniziale
                                      End Sub
             ' Avvisi di connessione, memoria e disco: nel centro notifiche, che rispetta il non disturbare.
             WGAvvisiSistema.AvvisoNotifica = Sub(testo As String, azione As Action) WGNotifiche.WGCentroNotifiche.Pubblica("Sistema", testo, azione, annuncia:=True)
+            ' Novità della collaborazione sui documenti (chi modifica, chi entra o esce): nel centro notifiche.
+            WGWord.PubblicaNovitaCollaborazione = Sub(testo As String) WGNotifiche.WGCentroNotifiche.Pubblica("Collaborazione", testo, annuncia:=True)
             WGAvvisiSistema.NomeReteWifi = Function()
                                                Dim ssid As String = ""
                                                Dim segnale As Integer = 0
                                                If WGConnessioni.WGWifi.ConnessioneCorrente(ssid, segnale) Then Return ssid
                                                Return ""
                                            End Function
+            ' In modalità scuola, verifica e stretta i servizi che usano internet o dati personali non partono.
+            If Not WGDb.WGScuolaNucleo.Attiva Then
             ' Promemoria dei programmi televisivi: partono con WinGabriel, non solo quando si apre la Web TV.
             Try
                 WGRadioTv.TvPromemoria.Avvia()
             Catch exTv As Exception
                 log.ScriviLog("menuiniziale (promemoria televisivi): " & exTv.Message)
+            End Try
+            ' I modelli di intelligenza artificiale (assistente, visione, riconoscimento dei caratteri, registratore) si aggiornano da soli quando
+            ' sul server ne esce una versione nuova: qui si registrano e parte il controllo periodico (solo per quelli già installati).
+            Try
+                Global.WGOcr.ImpostazioniOcr.RegistraAggiornamenti()
+                ModelliCanzone.RegistraAggiornamento()
+                AssistenteVocale.RegistraAggiornamenti()
+                DescrizioneAmbiente.RegistraAggiornamento()
+                WGTrascrittoreLocale.RegistraAggiornamenti()
+                AggiornamentoModelli.VerificaAggiornamentiAvvio()
+                AggiornamentoModelli.AvviaControlloPeriodico()
+            Catch exModelli As Exception
+                log.ScriviLog("menuiniziale (aggiornamento dei modelli): " & exModelli.Message)
             End Try
             ' Avviso dei nuovi articoli di Nel Quotidiano (solo se attivato dalla Configurazione degli articoli).
             Try
@@ -233,6 +272,8 @@ Public Class menuiniziale
             Try
                 WGChat.MenuChat.PubblicaNotifica = Sub(testo As String, azione As Action) WGNotifiche.WGCentroNotifiche.Pubblica("Chat", testo, azione, annuncia:=True)
                 WGChat.MenuChat.AvviaInSottofondo()
+                ' Chi vuole mandare un testo in chat (per esempio un video di YouTube) passa da qui: si sceglie il contatto e parte.
+                WGImpostazioniComuni.GestoreChatWinGabriel = Sub(testo As String) WGChat.MenuChat.InviaAUnContatto(testo)
             Catch exChat As Exception
                 log.ScriviLog("menuiniziale (chat): " & exChat.Message)
             End Try
@@ -252,6 +293,7 @@ Public Class menuiniziale
             Catch exPlugin As Exception
                 log.ScriviLog("menuiniziale (plugin): " & exPlugin.Message)
             End Try
+            End If
             RegistraScrivania()
             ' Esc nel menu applicazioni: in modalità smart lo chiude, come ogni applicazione, tornando a quella
             ' di prima (se non c'è nient'altro chiede di uscire); nella classica va alla scrivania.
@@ -315,6 +357,15 @@ Public Class menuiniziale
             f.Avvia()
         Catch ex As Exception
             log.ScriviLog("menuiniziale.fotocamera: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub scanner()
+        Try
+            Dim s As New Global.WGScanner.MenuScanner()
+            s.Avvia()
+        Catch ex As Exception
+            log.ScriviLog("menuiniziale.scanner: " & ex.Message)
         End Try
     End Sub
 
@@ -1312,15 +1363,142 @@ Public Class menuiniziale
         Next
     End Sub
 
+    ''' <summary>Come compare una voce del menu principale in modalità scuola.</summary>
+    Friend Enum PresenzaInScuola
+        ''' <summary>Mai, neanche se l'insegnante lo volesse (per esempio l'aggiornamento, che in scuola non può funzionare).</summary>
+        Mai
+        ''' <summary>La sceglie l'insegnante dalle impostazioni della scuola.</summary>
+        Scelta
+        ''' <summary>Sempre, perché senza non si esce o non si arriva alle impostazioni della scuola.</summary>
+        Sempre
+    End Enum
+
+    Friend NotInheritable Class VocePrincipale
+        Public Nome As String
+        Public Azione As EventHandler
+        Public InNormale As Boolean
+        Public Scuola As PresenzaInScuola
+        Public PredefinitaInScuola As Boolean
+        ''' <summary>In scuola, una condizione in più (per esempio l'intelligenza artificiale accesa dall'insegnante); Nothing se non serve.</summary>
+        Public Disponibile As Func(Of Boolean)
+    End Class
+
+    ''' <summary>
+    ''' Le voci della scuola che l'insegnante può attivare o disattivare, con la scelta predefinita, nell'ordine del menu principale.
+    ''' Si riempie quando si costruisce il menu principale.
+    ''' </summary>
+    Friend Shared VociScegliibiliScuola As New List(Of KeyValuePair(Of String, Boolean))()
+
+    ' Tutte le voci del menu principale, nell'ordine. Calcolatrice, Matematica e Ripasso stanno solo nel menu della scuola: in modalità
+    ' normale le prime due sono in Altre funzioni.
+    Private Function VociPrincipali() As List(Of VocePrincipale)
+        Dim l As New List(Of VocePrincipale)()
+        Dim aggiungi = Sub(nome As String, azione As EventHandler, inNormale As Boolean, scuola As PresenzaInScuola, predefinita As Boolean, disponibile As Func(Of Boolean))
+                           l.Add(New VocePrincipale With {.Nome = nome, .Azione = azione, .InNormale = inNormale, .Scuola = scuola,
+                                                          .PredefinitaInScuola = predefinita, .Disponibile = disponibile})
+                       End Sub
+        Dim conIa As Func(Of Boolean) = Function() WGDb.WGScuolaNucleo.IaConsentita
+        aggiungi("Materie", AddressOf materie, False, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Diario", AddressOf diario, False, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Editor", AddressOf testi, True, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Gestione file", AddressOf gestionefile, True, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Multimedia", AddressOf multimedia, True, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Scanner", AddressOf scanner, True, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Organizer", AddressOf organizer, True, PresenzaInScuola.Scelta, True, Nothing)
+        ' In modalità normale le funzioni della scuola stanno tutte insieme in una sola voce, senza le restrizioni.
+        aggiungi("Scuola", AddressOf scuolaACasa, True, PresenzaInScuola.Mai, False, Nothing)
+        aggiungi("Mail", AddressOf Mail, True, PresenzaInScuola.Scelta, False, Nothing)
+        aggiungi("Telefono", AddressOf telefono, True, PresenzaInScuola.Scelta, False, Nothing)
+        aggiungi("Web", AddressOf web, True, PresenzaInScuola.Scelta, False, Nothing)
+        aggiungi("Giochi", AddressOf giochi, True, PresenzaInScuola.Scelta, False, Nothing)
+        aggiungi("Chat", AddressOf chat, True, PresenzaInScuola.Scelta, False, Nothing)
+        aggiungi("Traduttore", AddressOf traduttore, True, PresenzaInScuola.Scelta, True, Function() WGDb.WGScuolaNucleo.TraduttoreConsentito)
+        aggiungi("Salute", AddressOf salute, True, PresenzaInScuola.Scelta, False, Nothing)
+        aggiungi("Calcolatrice", AddressOf calcolatrice, False, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Matematica", AddressOf matematica, False, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Altre funzioni", AddressOf altrefunzioni, True, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Intelligenza artificiale", AddressOf intelligenzaArtificiale, True, PresenzaInScuola.Scelta, True, conIa)
+        aggiungi("Ripasso", AddressOf ripasso, False, PresenzaInScuola.Scelta, True, Function() WGDb.WGScuolaNucleo.IaConsentita AndAlso WGAi.AlmenoUnProviderConfigurato())
+        aggiungi("Centro di controllo", Sub(s, e) WGCentroDiControllo.GetInstance().VisualizzaControllo(), True, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Aggiornamento", AddressOf MostraMenuAggiornamento, True, PresenzaInScuola.Sempre, True, Nothing)
+        aggiungi("Impostazioni", AddressOf impostazioni.MostraMenuPrincipale, True, PresenzaInScuola.Sempre, True, Nothing)
+        aggiungi("Aiuto", AddressOf menuAiuto, True, PresenzaInScuola.Scelta, True, Nothing)
+        aggiungi("Esci", AddressOf VerificaUscita, True, PresenzaInScuola.Sempre, True, Nothing)
+        Return l
+    End Function
+
+    ''' <summary>Le funzioni della modalità scuola nel programma normale: materie, diario, calcolatrice, matematica e ripasso.</summary>
+    Private Sub scuolaACasa()
+        Try
+            ComponenteScuolaMenu.ApriScuola()
+            Return
+            Dim m As New WGMenu()
+            m.aggiungi("Materie", AddressOf materie)
+            m.aggiungi("Diario", AddressOf diario)
+            m.aggiungi("Calcolatrice", AddressOf calcolatrice)
+            m.aggiungi("Matematica", AddressOf matematica)
+            If WGAi.AlmenoUnProviderConfigurato() Then m.aggiungi("Ripasso", AddressOf ripasso)
+            m.avvia("Scuola")
+        Catch ex As Exception
+            log.ScriviLog("menuiniziale.scuolaACasa: " & ex.Message)
+        End Try
+    End Sub
+
     Private Sub altrefunzioni()
         Dim menufunzioni As New WGMenu()
         menufunzioni.aggiungi("Calendario", AddressOf calendario)
         menufunzioni.aggiungi("Sveglia", AddressOf sveglia)
+        If Not WGDb.WGScuolaNucleo.Attiva Then
+            menufunzioni.aggiungi("Calcolatrice", AddressOf calcolatrice)
+            menufunzioni.aggiungi("Matematica", AddressOf matematica)
+        End If
         menufunzioni.aggiungi("Consulta data e ora attuali", AddressOf orario)
         menufunzioni.aggiungi("Informazioni sistema", AddressOf MostraInfoSistema)
         menufunzioni.aggiungi("Risparmio energetico", AddressOf MostraRisparmioEnergetico)
         ' Le voci dei plugin le mette WGMenu.AllApertura, come per ogni altro menu.
         menufunzioni.avvia("Altre funzioni")
+    End Sub
+
+    Private Sub calcolatrice()
+        Try
+            Dim c As New MenuCalcolatrice()
+            c.Avvia()
+        Catch ex As Exception
+            log.ScriviLog("menuiniziale.calcolatrice: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub materie()
+        Try
+            If Not ComponenteScuola.Esegui("Materie") Then ConfigurazioneGuidata.Messaggio("WinGabriel Scuola non è installato.")
+        Catch ex As Exception
+            log.ScriviLog("menuiniziale.materie: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub diario()
+        Try
+            If Not ComponenteScuola.Esegui("Diario") Then ConfigurazioneGuidata.Messaggio("WinGabriel Scuola non è installato.")
+        Catch ex As Exception
+            log.ScriviLog("menuiniziale.diario: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub ripasso()
+        Try
+            If Not ComponenteScuola.Esegui("Ripasso") Then ConfigurazioneGuidata.Messaggio("WinGabriel Scuola non è installato.")
+        Catch ex As Exception
+            log.ScriviLog("menuiniziale.ripasso: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub matematica()
+        Try
+            Dim m As New MenuMatematica()
+            m.Avvia()
+        Catch ex As Exception
+            log.ScriviLog("menuiniziale.matematica: " & ex.Message)
+        End Try
     End Sub
 
     Private Sub sveglia()
@@ -1413,12 +1591,6 @@ Public Class menuiniziale
         gestore.VisualizzaBraniPreferiti()
     End Sub
 
-    Private Sub BraniRecenti()
-
-        Dim gestore As New WGFileManager.GestoreBraniPreferitiERecenti()
-        gestore.VisualizzaBraniRecenti()
-    End Sub
-
     Private Sub sceltarisorsa()
         Dim file As New MenuFile()
         file.Avvia()
@@ -1480,6 +1652,7 @@ Public Class menuiniziale
                                        gestione.ApriFileDallaCartella(percorso)
                                    End Sub
             WGScrivania.ApriConnessione = Sub() WGConnessioni.WGConnessioni.MostraWifi()
+            MenuFile.InviaViaBluetooth = Sub(files As List(Of String)) WGConnessioni.WGConnessioni.InviaFileViaBluetooth(files)
             WGScrivania.ApriBluetooth = Sub() WGConnessioni.WGConnessioni.MostraBluetooth()
             WGScrivania.TestoBluetooth = Function() WGConnessioni.WGConnessioni.DescrizioneBluetooth()
             WGScrivania.MenuWifiBarra = Sub(griglia As WGGriglia) WGConnessioni.WGConnessioni.MenuWifiNellaGriglia(griglia)
@@ -1515,6 +1688,8 @@ Public Class menuiniziale
 
     Private Sub traduttore()
         Try
+            ' A scuola il traduttore c'è solo se l'insegnante l'ha acceso (neanche dalla scrivania altrimenti).
+            If Not WGDb.WGScuolaNucleo.TraduttoreConsentito Then Return
             WGTraduttore.MostraMenuTraduttore()
         Catch ex As Exception
             log.ScriviLog("traduttore eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)

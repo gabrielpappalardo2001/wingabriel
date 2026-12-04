@@ -194,11 +194,6 @@ Public NotInheritable Class ProgettoVideo
                Velocita <> 1.0 OrElse DissolvenzaAudio > 0 OrElse NormalizzaAudio OrElse Rotazione <> 0 OrElse FormatoRitaglio <> "" OrElse Segni.Count > 0
     End Function
 
-    ''' <summary>Se l'audio cambia rispetto all'originale, l'anteprima sonora va rifatta.</summary>
-    Public Function HaAudioModificato() As Boolean
-        Return EffettiSonori.Count > 0 OrElse Voci.Count > 0 OrElse Silenzi.Count > 0 OrElse AudioSostitutivo <> "" OrElse BaseMusicale <> "" OrElse VolumeAudioOriginale <> 100
-    End Function
-
     ' ---- il tempo detto a voce ---------------------------------------------------------------------------
 
     Public Shared Function TestoTempo(secondi As Double) As String

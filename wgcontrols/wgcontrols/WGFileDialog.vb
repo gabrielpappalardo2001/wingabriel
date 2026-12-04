@@ -18,7 +18,6 @@ Public Class WGFileDialog
     Private percorso As String
     Private lista As New WGMenuLista()
     Private currentDirectory As String
-    Private fileecartelle As New List(Of String)
     Private drive As List(Of String)
     Private history As New List(Of NavigazioneStato)()
     Private WithEvents campo As WGCampoTesto
@@ -27,7 +26,6 @@ Public Class WGFileDialog
     Private Shared log As New wgcontrols.Logger()
     Private menu As WGMenu
     Public allowedExtensions As New List(Of String)()
-    Private menuchiuso As Boolean = False
     Private selectedPaths As New List(Of String)()
     Public Property MultiselezioneConsentita As Boolean = False
 
@@ -65,9 +63,7 @@ Public Class WGFileDialog
         Public dwHighDateTime As UInteger
     End Structure
 
-    Private Const INVALID_HANDLE_VALUE As Integer = -1
     Private Const FILE_ATTRIBUTE_DIRECTORY As UInteger = &H10
-    Private Const S_OK As Integer = 0
 
     <DllImport("kernel32.dll", SetLastError:=True, CharSet:=CharSet.Auto)>
     Private Shared Function FindFirstFile(lpFileName As String, ByRef lpFindFileData As WIN32_FIND_DATA) As IntPtr
@@ -385,6 +381,13 @@ Public Class WGFileDialog
 
     Public Sub Avvia(Optional directory As String = "")
         Try
+            ' In verifica non si scelgono altri file da aprire: un testo caricato in parallelo darebbe accesso a materiale e appunti della scuola.
+            If WGDb.WGScuolaNucleo.Ristretta AndAlso allowedExtensions IsNot Nothing AndAlso allowedExtensions.Count > 0 Then
+                Dim bloccato As New WGMessaggi()
+                bloccato.Messaggio("Durante la verifica non è possibile aprire altri file.")
+                bloccato.ShowDialog()
+                Return
+            End If
             AddHandler lista.ElementoSelezionato, AddressOf Selezionato
             AddHandler lista.ElementiSelezionati, AddressOf selezionati
             AddHandler lista.escPremuto, AddressOf Navigazione
@@ -560,8 +563,10 @@ Public Class WGFileDialog
             End If
             lista.pulisci()
             lista.impostaTitolo("Cartella: " & Path.GetFileName(currentDirectory))
-            Dim directories() As String = OttieniDirectoryAccessibili(directory)
-            Dim files() As String = OttieniFileAccessibili(directory)
+            ' In verifica la cartella delle materie non si apre e non compare negli elenchi.
+            Dim vietata As Boolean = WGDb.WGScuolaNucleo.PercorsoVietato(directory)
+            Dim directories() As String = If(vietata, New String() {}, OttieniDirectoryAccessibili(directory).Where(Function(d) Not WGDb.WGScuolaNucleo.PercorsoVietato(d)).ToArray())
+            Dim files() As String = If(vietata, New String() {}, OttieniFileAccessibili(directory))
             Array.Sort(directories)
             Array.Sort(files)
             For Each cartella In directories
@@ -572,8 +577,6 @@ Public Class WGFileDialog
                     log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}Errore specifico durante l'aggiunta della cartella '{cartella}' in CaricaDirectory (UnauthorizedAccessException).{Environment.NewLine}Dettaglio: {ex.Message}")
                 Catch ex As IOException
                     log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}Errore specifico durante l'aggiunta della cartella '{cartella}' in CaricaDirectory (IOException).{Environment.NewLine}Dettaglio: {ex.Message}")
-                Catch ex As PathTooLongException
-                    log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}Errore specifico durante l'aggiunta della cartella '{cartella}' in CaricaDirectory (PathTooLongException).{Environment.NewLine}Dettaglio: {ex.Message}")
                 Catch ex As Exception
                     log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}Errore generico durante l'aggiunta della cartella '{cartella}' in CaricaDirectory.{Environment.NewLine}Dettaglio: {ex.Message}")
                 End Try
@@ -591,8 +594,6 @@ Public Class WGFileDialog
                         log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}Errore specifico durante l'aggiunta del file '{varfile}' in CaricaDirectory (UnauthorizedAccessException).{Environment.NewLine}Dettaglio: {ex.Message}")
                     Catch ex As IOException
                         log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}Errore specifico durante l'aggiunta del file '{varfile}' in CaricaDirectory (IOException).{Environment.NewLine}Dettaglio: {ex.Message}")
-                    Catch ex As PathTooLongException
-                        log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}Errore specifico durante l'aggiunta del file '{varfile}' in CaricaDirectory (PathTooLongException).{Environment.NewLine}Dettaglio: {ex.Message}")
                     Catch ex As Exception
                         log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}Errore generico durante l'aggiunta del file '{varfile}' in CaricaDirectory.{Environment.NewLine}Dettaglio: {ex.Message}")
                     End Try
@@ -698,7 +699,6 @@ Public Class WGFileDialog
             log.ScriviLog($"{DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")}{Environment.NewLine}Errore generico in campifine.{Environment.NewLine}Dettaglio: {ex.Message} {ex.StackTrace}")
         End Try
     End Sub
-
 
     Private Function OttieniDirectoryAccessibili(directory As String) As String()
         Dim directories As New List(Of String)

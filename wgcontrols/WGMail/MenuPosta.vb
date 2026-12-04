@@ -414,41 +414,11 @@ Partial Public Class MenuPosta
         End Try
     End Function
 
-    Public Shared Function CiSonoNuoviMessaggiSenzaInterfaccia(Optional chiaveAccount As String = "") As Boolean
-        Dim posta As CLSMail = Nothing
-        Try
-            posta = New CLSMail()
-            Return posta.CiSonoNuoviMessaggi(chiaveAccount)
-        Catch
-            Return False
-        Finally
-            Try
-                If posta IsNot Nothing Then posta.Dispose()
-            Catch
-            End Try
-        End Try
-    End Function
-
     Public Function IntervalloControlloMinuti() As Integer
         Try
             Return _posta.OttieniIntervalloControlloMinuti()
         Catch
             Return 15
-        End Try
-    End Function
-
-    Public Shared Function IntervalloControlloMinutiSenzaInterfaccia() As Integer
-        Dim posta As CLSMail = Nothing
-        Try
-            posta = New CLSMail()
-            Return posta.OttieniIntervalloControlloMinuti()
-        Catch
-            Return 15
-        Finally
-            Try
-                If posta IsNot Nothing Then posta.Dispose()
-            Catch
-            End Try
         End Try
     End Function
 
@@ -2209,10 +2179,7 @@ Partial Public Class MenuPosta
             If String.IsNullOrWhiteSpace(id) Then Return
             _accountInModifica = OttieniImpostazioniAccount(id)
             If _accountInModifica Is Nothing Then Return
-            _menuConferma = New WGMenu()
-            _menuConferma.aggiungi("No", AddressOf ConfermaEliminaNo)
-            _menuConferma.aggiungi("Sì, elimina", AddressOf ConfermaEliminaSi)
-            _menuConferma.avvia("Eliminare " & DescriviAccount(_accountInModifica) & "?", True)
+            WGDomanda.Chiedi("Vuoi eliminare " & DescriviAccount(_accountInModifica) & "?", Sub() ConfermaEliminaSi(Nothing, Nothing))
         Catch ex As Exception
             log.ScriviLog("MenuPosta.OpzioneAccountElimina: " & ex.Message)
         End Try
@@ -2288,10 +2255,7 @@ Partial Public Class MenuPosta
                 Case ScopoAccount.Eliminazione
                     _accountInModifica = OttieniImpostazioniAccount(id)
                     If _accountInModifica Is Nothing Then Return
-                    _menuConferma = New WGMenu()
-                    _menuConferma.aggiungi("No", AddressOf ConfermaEliminaNo)
-                    _menuConferma.aggiungi("Sì, elimina", AddressOf ConfermaEliminaSi)
-                    _menuConferma.avvia("Eliminare " & DescriviAccount(_accountInModifica) & "?", True)
+                    WGDomanda.Chiedi("Vuoi eliminare " & DescriviAccount(_accountInModifica) & "?", Sub() ConfermaEliminaSi(Nothing, Nothing))
                 Case ScopoAccount.ImpostazioniAccount
                     MostraOpzioniAccountSelezionato(id)
                 Case ScopoAccount.SceltaCasellaSingola
@@ -5181,6 +5145,10 @@ Partial Public Class MenuPosta
 
     Private Sub AvviaInvioMessaggio()
         Try
+            If Not CLSMail.InvioConsentito() Then
+                MostraMessaggio(CLSMail.TestoNonConsentito)
+                Return
+            End If
             If String.IsNullOrWhiteSpace(_chiaveAccountCorrente) Then
                 CaricaElencoAccount()
                 Dim attivi = _posta.OttieniElencoAccount(True)
@@ -5280,6 +5248,10 @@ Partial Public Class MenuPosta
 
     Public Sub InviaMessaggioConRichiestaDati(Optional destinatario As String = "", Optional oggetto As String = "", Optional corpo As String = "")
         Try
+            If Not CLSMail.InvioConsentito() Then
+                MostraMessaggio(CLSMail.TestoNonConsentito)
+                Return
+            End If
             _composizioneDestinatari = If(destinatario, "")
             _composizioneCc = ""
             AzzeraDestinatariAggiuntivi()
@@ -5453,7 +5425,6 @@ Partial Public Class MenuPosta
     End Function
 
     Private Const SOMIGLIANZA_MINIMA_DESTINATARIO As Double = 0.75
-    Private Const SOMIGLIANZA_MINIMA_INDIRIZZO As Double = 0.85
     Private Const MASSIMO_DESTINATARI_FONETICI As Integer = 5
     Private Const MASSIMO_RECENTI_FONETICI As Integer = 500
 

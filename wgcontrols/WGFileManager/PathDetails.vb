@@ -1,4 +1,5 @@
 ﻿Imports System.IO
+Imports System.Linq
 Imports System.Threading
 
 ' Analisi dettagliata di percorsi di file, cartelle e unità disco, con calcolo delle dimensioni e delle statistiche di utilizzo.
@@ -16,8 +17,11 @@ Public Class PathDetails
     Private _shareTotal As Long = 0
     Private _shareFree As Long = 0
 
+    Private ReadOnly _statsLock As New Object()
+
     Public Sub New(path As String)
         Try
+            If String.IsNullOrWhiteSpace(path) Then Throw New ArgumentException("Percorso non specificato.", NameOf(path))
             Dim percorsoPulito As String = path.Trim()
             If WGRete.IsUncPath(percorsoPulito) AndAlso WGRete.IsShareRoot(percorsoPulito) Then
                 If Not WGRete.EsisteDirectory(percorsoPulito, 10000) Then
@@ -272,12 +276,7 @@ Public Class PathDetails
     Public ReadOnly Property FormattedSize As String
         Get
             Try
-                Dim bytes As Long = Me.SizeInBytes
-                If bytes = 0 Then Return "0 B"
-                Dim sizeNames() As String = {"B", "KB", "MB", "GB", "TB"}
-                Dim i As Integer = CInt(Math.Floor(Math.Log(bytes) / Math.Log(1024)))
-                Dim sizeReadable As Double = Math.Round(bytes / Math.Pow(1024, i), 2)
-                Return $"{sizeReadable} {sizeNames(i)}"
+                Return FormattaByte(Me.SizeInBytes)
             Catch ex As Exception
                 Return "0 B"
             End Try
@@ -288,12 +287,7 @@ Public Class PathDetails
         Get
             Try
                 If Not _isDrive Then Return "0 B"
-                Dim bytes As Long = Me.TotalDriveSize
-                If bytes = 0 Then Return "0 B"
-                Dim sizeNames() As String = {"B", "KB", "MB", "GB", "TB"}
-                Dim i As Integer = CInt(Math.Floor(Math.Log(bytes) / Math.Log(1024)))
-                Dim sizeReadable As Double = Math.Round(bytes / Math.Pow(1024, i), 2)
-                Return $"{sizeReadable} {sizeNames(i)}"
+                Return FormattaByte(Me.TotalDriveSize)
             Catch ex As Exception
                 Return "0 B"
             End Try
@@ -304,33 +298,42 @@ Public Class PathDetails
         Get
             Try
                 If Not _isDrive Then Return "0 B"
-                Dim bytes As Long = Me.TotalFreeSpace
-                If bytes = 0 Then Return "0 B"
-                Dim sizeNames() As String = {"B", "KB", "MB", "GB", "TB"}
-                Dim i As Integer = CInt(Math.Floor(Math.Log(bytes) / Math.Log(1024)))
-                Dim sizeReadable As Double = Math.Round(bytes / Math.Pow(1024, i), 2)
-                Return $"{sizeReadable} {sizeNames(i)}"
+                Return FormattaByte(Me.TotalFreeSpace)
             Catch ex As Exception
                 Return "0 B"
             End Try
         End Get
     End Property
 
-    Private Sub CalcolaStatistiche()
-        If _statsCalculated Then Return
-        _sizeInBytes = 0
-        _fileCount = 0
-        _subFolderCount = 0
+    Private Shared Function FormattaByte(bytes As Long) As String
+        If bytes <= 0 Then Return "0 B"
+        Dim nomi() As String = {"B", "KB", "MB", "GB", "TB", "PB", "EB"}
+        Dim i As Integer = CInt(Math.Floor(Math.Log(bytes) / Math.Log(1024)))
+        i = Math.Max(0, Math.Min(i, nomi.Length - 1))
+        Return $"{Math.Round(bytes / Math.Pow(1024, i), 2)} {nomi(i)}"
+    End Function
 
-        If _isDirectory Then
-            Try
-                CalcolaParallelo(New DirectoryInfo(_fileSystemInfo.FullName))
-            Catch
-            End Try
-        Else
-            _sizeInBytes = DirectCast(_fileSystemInfo, FileInfo).Length
-        End If
-        _statsCalculated = True
+    Private Sub CalcolaStatistiche()
+        ' Più proprietà possono chiedere le statistiche da thread diversi: si calcola una volta sola.
+        SyncLock _statsLock
+            If _statsCalculated Then Return
+            _sizeInBytes = 0
+            _fileCount = 0
+            _subFolderCount = 0
+
+            If _isDirectory Then
+                Try
+                    CalcolaParallelo(New DirectoryInfo(_fileSystemInfo.FullName))
+                Catch
+                End Try
+            Else
+                Try
+                    _sizeInBytes = DirectCast(_fileSystemInfo, FileInfo).Length
+                Catch
+                End Try
+            End If
+            _statsCalculated = True
+        End SyncLock
     End Sub
 
     Private Sub CalcolaParallelo(root As DirectoryInfo)
@@ -347,9 +350,12 @@ Public Class PathDetails
             Dim subDirs = root.GetDirectories()
             Interlocked.Add(_subFolderCount, subDirs.Length)
 
-            Parallel.ForEach(subDirs, Sub(d)
-                                          CalcolaParallelo(d)
-                                      End Sub)
+            ' Giunzioni e collegamenti simbolici non si seguono: potrebbero creare cicli infiniti o contare due volte gli stessi file.
+            Dim daVisitare = subDirs.Where(Function(d) (d.Attributes And FileAttributes.ReparsePoint) <> FileAttributes.ReparsePoint).ToArray()
+            Dim opzioni As New ParallelOptions() With {.MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount)}
+            Parallel.ForEach(daVisitare, opzioni, Sub(d)
+                                                      CalcolaParallelo(d)
+                                                  End Sub)
         Catch
         End Try
     End Sub

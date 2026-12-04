@@ -1,0 +1,61 @@
+﻿Orario treni e pullman
+
+La funzione si trova nel {menu}, alla voce "Web", e poi "Orario treni e pullman". Serve per cercare viaggi in Italia con treni, pullman e FlixBus, consultare i tabelloni delle stazioni con i binari e i ritardi, e cercare un treno dal numero.
+
+Il menu "Orario treni e pullman" contiene le seguenti voci: "Cerca viaggio", "Partenze e arrivi", "Cerca treno per numero", "Ricerche recenti", "Corse preferite", "Corse recenti" e "Configurazione".
+
+Cerca viaggio
+
+"Cerca viaggio": apre un modulo per impostare la ricerca. Puoi scorrere i vari campi con Ctrl freccia giù e Ctrl freccia su.
+
+"Stazione di partenza" e "Stazione di arrivo": scrivi il nome della stazione e premi Invio per scegliere da un elenco. Le stazioni appena scritte restano memorizzate in elenco per le volte successive.
+
+"Data": non serve scriverla a mano. All'ingresso si apre un elenco con sessanta giorni, oltre a ulteriori opzioni in fondo. Premendo Alt trovi la voce "Scrivi la data a mano", che rende il campo scrivibile fino a quando non lo confermi.
+
+"Orari": puoi scegliere tra "Orario specifico" e "Tutta la giornata". Se scegli "Orario specifico" compare il campo "Orario", che puoi digitare in diversi modi, per esempio 9, 09, 930 oppure 9.30. Se scegli "Tutta la giornata" il campo orario scompare e la ricerca parte dalla mezzanotte. I risultati mostrano comunque le corse fino a fine giornata.
+
+"Mezzi": puoi scegliere tra "Treni e pullman", "Solo treni" oppure "Solo pullman".
+
+"Passeggeri": imposti il numero dei viaggiatori, da 1 a 9 passeggeri.
+
+"Tipo di treni": compare solo se cerchi anche i treni. Le opzioni disponibili sono "Tutti i treni", "Solo alta velocità", "Senza regionali" e "Solo regionali". La scelta "Solo alta velocità" riguarda Frecciarossa e Frecciargento.
+
+Quando arrivi alla fine del modulo la ricerca si avvia automaticamente con una schermata di attesa.
+
+Risultati e dettagli del viaggio
+
+I risultati compaiono in un elenco di soluzioni di viaggio che comprende orari, durata, cambi e prezzi, anche per pullman e FlixBus. Premendo Invio su una soluzione ne apri il dettaglio tratto per tratto.
+
+Premendo Alt sui risultati trovi le opzioni "Viaggi successivi" per mostrare le corse più tarde, "Binari e ritardi" per ascoltare la situazione in tempo reale del tratto scelto e "Acquista il biglietto" per aprire la pagina di acquisto nel browser.
+
+Nel dettaglio di un'offerta trovi anche le voci "Acquista su Trainline" oppure "Acquista su FlixBus". Premendo Alt hai a disposizione le voci "Fermate del treno" e "Aggiungi ai preferiti". WinGabriel non vende direttamente i biglietti, quindi l'acquisto si completa sempre sul sito esterno.
+
+Se la ricerca principale non risponde, WinGabriel utilizza come soluzione di riserva gli orari programmati di Trenitalia e Trenord con i relativi cambi, fino a un massimo di tre cambi. In questa modalità vengono forniti gli orari previsti.
+
+Partenze e arrivi
+
+"Partenze e arrivi": scrivi il nome della stazione e lo selezioni dall'elenco. Si apre il tabellone con le corse in partenza o in arrivo, con le indicazioni su binario e ritardo in tempo reale per Trenitalia e Italo.
+
+Premendo Alt trovi la voce "Cerca per binario" per elencare solo i treni di un determinato binario, "Tutti i binari" per rimuovere il filtro, "Aggiorna" e "Acquista il biglietto".
+
+La compagnia Italo non fornisce un orario pubblico, di conseguenza i suoi treni si trovano soltanto nei tabelloni di stazione e nella ricerca per numero, ma non nelle ricerche di viaggio.
+
+Cerca treno per numero
+
+"Cerca treno per numero": scrivi il numero del treno Trenitalia o Italo per ottenere l'elenco delle fermate con orari, binari e ritardo. Entrando nel dettaglio puoi scegliere "Fermate del treno" per sentire tutte le fermate previste.
+
+Gestione delle corse e ricerche
+
+"Ricerche recenti": elenca le ricerche di viaggio che hai effettuato, che puoi ripetere premendo Invio. Premendo Alt trovi le opzioni "Elimina" e "Svuota l'elenco".
+
+"Corse preferite": contiene i viaggi che hai salvato. Premendo Alt trovi le opzioni "Elimina dai preferiti" e "Svuota i preferiti".
+
+"Corse recenti": elenca le ultime corse consultate. Premendo Alt trovi le opzioni "Aggiungi ai preferiti", "Elimina" e "Svuota l'elenco".
+
+Configurazione
+
+"Configurazione": puoi impostare due preferenze che restano salvate per le ricerche successive. La prima è "Tipo di treni", con le opzioni Tutti i treni, Solo alta velocità, Senza regionali e Solo regionali. La seconda è "Cambi", con le opzioni Nessun cambio, Un cambio, Fino a due cambi e Fino a tre cambi.
+
+Limiti delle informazioni
+
+Gli orari programmati non includono alcune linee regionali. Inoltre in alcune zone, come la Valle d'Aosta, sono presenti soltanto corse in autobus.

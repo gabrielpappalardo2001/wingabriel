@@ -26,7 +26,7 @@ Friend Class GestoreDB
     End Function
 
     Private Shared dbPath As String = RisolviFileDbArchivio()
-    Private Shared connectionString As String = $"Data Source={dbPath};Version=3;Journal Mode=WAL;Pooling=True;"
+    Private Shared connectionString As String = $"Data Source=""{dbPath}"";Version=3;Journal Mode=WAL;Pooling=True;"
     Private Shared ReadOnly dbLock As New Object()
     Private Shared ReadOnly logDb As New Logger()
 
@@ -153,7 +153,7 @@ Friend Class GestoreDB
                     Using trans = conn.BeginTransaction()
                         Try
                             For Each item In lista
-                                Using cmd As New SQLiteCommand($"INSERT OR IGNORE INTO {nomeTab} (Nome, Percorso, DataInserimento, ChiaveWG) VALUES (@n, @p, @d, @chiaveWG)", conn)
+                                Using cmd As New SQLiteCommand($"INSERT OR IGNORE INTO {nomeTab} (Nome, Percorso, DataInserimento, ChiaveWG) VALUES (@n, @p, @d, @chiaveWG)", conn, trans)
                                     cmd.Parameters.AddWithValue("@n", item.Testo)
                                     cmd.Parameters.AddWithValue("@p", item.Id)
                                     cmd.Parameters.AddWithValue("@d", DateTime.Now.Ticks)
@@ -161,14 +161,17 @@ Friend Class GestoreDB
                                     cmd.ExecuteNonQuery()
                                 End Using
                             Next
-                            Using cmdMarca As New SQLiteCommand("INSERT OR IGNORE INTO MigrazioniCompletate (File, Tabella) VALUES (@f, @t)", conn)
+                            Using cmdMarca As New SQLiteCommand("INSERT OR IGNORE INTO MigrazioniCompletate (File, Tabella) VALUES (@f, @t)", conn, trans)
                                 cmdMarca.Parameters.AddWithValue("@f", nomeFileChiave)
                                 cmdMarca.Parameters.AddWithValue("@t", nomeTab)
                                 cmdMarca.ExecuteNonQuery()
                             End Using
                             trans.Commit()
                         Catch ex As Exception
-                            trans.Rollback()
+                            Try
+                                trans.Rollback()
+                            Catch
+                            End Try
                             logDb.ScriviLog("GestoreDB.MigraDaXML - Errore transazione: " & ex.Message)
                         End Try
                     End Using
@@ -187,7 +190,7 @@ Friend Class GestoreDB
 
             Select Case ordinamento
                 Case "Nome"
-                    query &= " ORDER BY Nome ASC"
+                    query &= " ORDER BY Nome COLLATE NOCASE ASC"
                 Case "DataMenoRecente"
                     query &= " ORDER BY DataInserimento ASC"
                 Case Else
@@ -268,12 +271,12 @@ Friend Class GestoreDB
                             End Try
                             If String.IsNullOrWhiteSpace(chiaveWGRecente) Then chiaveWGRecente = WGDatabase.GeneraChiave()
 
-                            Using cmdDel As New SQLiteCommand("DELETE FROM Recenti WHERE Percorso = @p", conn)
+                            Using cmdDel As New SQLiteCommand("DELETE FROM Recenti WHERE Percorso = @p", conn, trans)
                                 cmdDel.Parameters.AddWithValue("@p", percorso)
                                 cmdDel.ExecuteNonQuery()
                             End Using
 
-                            Using cmdIns As New SQLiteCommand("INSERT INTO Recenti (Nome, Percorso, DataInserimento, ChiaveWG) VALUES (@n, @p, @d, @chiaveWG)", conn)
+                            Using cmdIns As New SQLiteCommand("INSERT INTO Recenti (Nome, Percorso, DataInserimento, ChiaveWG) VALUES (@n, @p, @d, @chiaveWG)", conn, trans)
                                 cmdIns.Parameters.AddWithValue("@n", nome)
                                 cmdIns.Parameters.AddWithValue("@p", percorso)
                                 cmdIns.Parameters.AddWithValue("@d", DateTime.Now.Ticks)
@@ -281,12 +284,18 @@ Friend Class GestoreDB
                                 cmdIns.ExecuteNonQuery()
                             End Using
 
-                            Using cmdLimit As New SQLiteCommand($"DELETE FROM Recenti WHERE Id NOT IN (SELECT Id FROM Recenti ORDER BY DataInserimento DESC LIMIT {maxItems})", conn)
-                                cmdLimit.ExecuteNonQuery()
-                            End Using
+                            ' Con un limite non valido (<= 0) non si elimina nulla: "LIMIT 0" svuoterebbe tutti i recenti.
+                            If maxItems > 0 Then
+                                Using cmdLimit As New SQLiteCommand($"DELETE FROM Recenti WHERE Id NOT IN (SELECT Id FROM Recenti ORDER BY DataInserimento DESC LIMIT {maxItems})", conn, trans)
+                                    cmdLimit.ExecuteNonQuery()
+                                End Using
+                            End If
                             trans.Commit()
                         Catch ex As Exception
-                            trans.Rollback()
+                            Try
+                                trans.Rollback()
+                            Catch
+                            End Try
                             logDb.ScriviLog("GestoreDB.AggiornaRecente - Errore transazione: " & ex.Message)
                         End Try
                     End Using
@@ -352,18 +361,36 @@ Friend Class GestoreDB
             SyncLock dbLock
                 Using conn As New SQLiteConnection(connectionString)
                     conn.Open()
-                    For Each nomeTab As String In New String() {"PreferitiDir", "PreferitiFile", "Recenti"}
+                    Using trans = conn.BeginTransaction()
                         Try
-                            Using cmd As New SQLiteCommand($"UPDATE {nomeTab} SET Percorso = @nuovo, Nome = @nome WHERE Percorso = @vecchio", conn)
-                                cmd.Parameters.AddWithValue("@nuovo", nuovoPercorso)
-                                cmd.Parameters.AddWithValue("@nome", nuovoNome)
-                                cmd.Parameters.AddWithValue("@vecchio", vecchioPercorso)
-                                cmd.ExecuteNonQuery()
-                            End Using
+                            Dim prefissoVecchio As String = vecchioPercorso.TrimEnd("\"c) & "\"
+                            Dim prefissoNuovo As String = nuovoPercorso.TrimEnd("\"c) & "\"
+                            Dim modelloLike As String = prefissoVecchio.Replace("\", "\\").Replace("%", "\%").Replace("_", "\_") & "%"
+                            For Each nomeTab As String In New String() {"PreferitiDir", "PreferitiFile", "Recenti"}
+                                ' OR REPLACE: se esiste già una voce con il percorso nuovo, quella vecchia non resta orfana.
+                                Using cmd As New SQLiteCommand($"UPDATE OR REPLACE {nomeTab} SET Percorso = @nuovo, Nome = @nome WHERE Percorso = @vecchio", conn, trans)
+                                    cmd.Parameters.AddWithValue("@nuovo", nuovoPercorso)
+                                    cmd.Parameters.AddWithValue("@nome", nuovoNome)
+                                    cmd.Parameters.AddWithValue("@vecchio", vecchioPercorso)
+                                    cmd.ExecuteNonQuery()
+                                End Using
+                                ' Se era una cartella, gli elementi al suo interno cambiano percorso di conseguenza.
+                                Using cmdFigli As New SQLiteCommand($"UPDATE OR REPLACE {nomeTab} SET Percorso = @prefissoNuovo || substr(Percorso, @lunghezza) WHERE Percorso LIKE @modello ESCAPE '\'", conn, trans)
+                                    cmdFigli.Parameters.AddWithValue("@prefissoNuovo", prefissoNuovo)
+                                    cmdFigli.Parameters.AddWithValue("@lunghezza", prefissoVecchio.Length + 1)
+                                    cmdFigli.Parameters.AddWithValue("@modello", modelloLike)
+                                    cmdFigli.ExecuteNonQuery()
+                                End Using
+                            Next
+                            trans.Commit()
                         Catch ex As Exception
-                            logDb.ScriviLog($"GestoreDB.AggiornaPercorsoOvunque - Errore tabella {nomeTab}: " & ex.Message)
+                            Try
+                                trans.Rollback()
+                            Catch
+                            End Try
+                            logDb.ScriviLog("GestoreDB.AggiornaPercorsoOvunque - Errore: " & ex.Message)
                         End Try
-                    Next
+                    End Using
                 End Using
             End SyncLock
         Catch ex As Exception
@@ -393,10 +420,13 @@ Friend Class GestoreDB
 
     Public Shared Function BackupSicuro(destinazione As String) As Boolean
         Try
+            If String.IsNullOrWhiteSpace(destinazione) Then Return False
+            ' Il backup sul database stesso lo distruggerebbe.
+            If String.Equals(Path.GetFullPath(destinazione), Path.GetFullPath(dbPath), StringComparison.OrdinalIgnoreCase) Then Return False
             SyncLock dbLock
                 Using sorgente As New SQLiteConnection(connectionString)
                     sorgente.Open()
-                    Using dest As New SQLiteConnection($"Data Source={destinazione};Version=3;")
+                    Using dest As New SQLiteConnection($"Data Source=""{destinazione}"";Version=3;")
                         dest.Open()
                         sorgente.BackupDatabase(dest, "main", "main", -1, Nothing, 0)
                     End Using
@@ -409,13 +439,41 @@ Friend Class GestoreDB
         End Try
     End Function
 
+    Private Shared Function EDatabaseSqlite(percorso As String) As Boolean
+        Try
+            Dim intestazione() As Byte = New Byte(15) {}
+            Using fs As New FileStream(percorso, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+                If fs.Read(intestazione, 0, 16) < 16 Then Return False
+            End Using
+            Return System.Text.Encoding.ASCII.GetString(intestazione, 0, 15) = "SQLite format 3"
+        Catch
+            Return False
+        End Try
+    End Function
+
     Public Shared Function RipristinaSicuro(sorgente As String) As Boolean
         Try
-            If Not File.Exists(sorgente) Then Return False
+            If String.IsNullOrWhiteSpace(sorgente) OrElse Not File.Exists(sorgente) Then Return False
+            If String.Equals(Path.GetFullPath(sorgente), Path.GetFullPath(dbPath), StringComparison.OrdinalIgnoreCase) Then Return False
+            ' Un file qualsiasi con estensione .db non deve sostituire l'archivio.
+            If Not EDatabaseSqlite(sorgente) Then
+                logDb.ScriviLog("GestoreDB.RipristinaSicuro - Il file non è un database SQLite: " & sorgente)
+                Return False
+            End If
             SyncLock dbLock
                 SQLiteConnection.ClearAllPools()
+                GC.Collect()
+                GC.WaitForPendingFinalizers()
+                ' Copia di sicurezza dell'archivio attuale, per tornare indietro se serve.
+                If File.Exists(dbPath) Then File.Copy(dbPath, dbPath & ".prima_ripristino", True)
+                ' I file -wal e -shm appartengono al database sostituito: lasciarli corromperebbe quello ripristinato.
+                For Each suffisso As String In New String() {"-wal", "-shm"}
+                    If File.Exists(dbPath & suffisso) Then File.Delete(dbPath & suffisso)
+                Next
                 File.Copy(sorgente, dbPath, True)
             End SyncLock
+            ' Un backup vecchio potrebbe non avere tutte le tabelle e le colonne attuali.
+            Inizializza()
             Return True
         Catch ex As Exception
             logDb.ScriviLog("GestoreDB.RipristinaSicuro - Errore: " & ex.Message)
@@ -444,7 +502,12 @@ Public MustInherit Class ElementiPreferitiRecentiBase
 
     Protected Shared Function RisorsaDiReteNonRaggiungibile(percorso As String) As Boolean
         Try
-            Return WGRete.IsRemoto(percorso) AndAlso Not WGRete.Raggiungibile(percorso)
+            If WGRete.IsRemoto(percorso) Then Return Not WGRete.Raggiungibile(percorso)
+            ' Una chiavetta o un disco scollegati non vogliono dire che gli elementi non esistono più:
+            ' "Verifica e pulisci" non deve cancellarli dall'elenco.
+            Dim radice As String = Path.GetPathRoot(percorso)
+            If Not String.IsNullOrEmpty(radice) AndAlso Not WGRete.IsUncPath(percorso) AndAlso Not Directory.Exists(radice) Then Return True
+            Return False
         Catch ex As Exception
             Return False
         End Try
@@ -517,6 +580,17 @@ Public MustInherit Class ElementiPreferitiRecentiBase
 
     Public Sub VisualizzaElementi()
         Try
+            ' Il rinnovo dell'elenco (ordinamento, eliminazione, ripristino...) non deve lasciare aperta la lista precedente.
+            If lista IsNot Nothing Then ChiudiLista()
+
+            Dim conteggio As Integer = GestoreDB.Conta(Tabella)
+            If conteggio = 0 Then
+                Dim msg As New WGMessaggi()
+                msg.Messaggio($"Non ci sono {NomeElementiPlurale} da visualizzare.")
+                msg.ShowDialog()
+                Return
+            End If
+
             lista = New WGMenuLista()
             lista.impostaTitolo(TitoloLista)
             lista.multiselezioneConsentita = False
@@ -531,15 +605,6 @@ Public MustInherit Class ElementiPreferitiRecentiBase
             End If
             AddHandler lista.ElementoSelezionato, AddressOf ElementoSelezionatoInterno
             AddHandler lista.escPremuto, AddressOf ChiudiLista
-
-            Dim conteggio As Integer = GestoreDB.Conta(Tabella)
-            If conteggio = 0 Then
-                Dim msg As New WGMessaggi()
-                msg.Messaggio($"Non ci sono {NomeElementiPlurale} da visualizzare.")
-                msg.ShowDialog()
-                ChiudiLista()
-                Return
-            End If
 
             Dim elementi As List(Of ElementoLista) = GestoreDB.LeggiElementi(Tabella, ordinamentoCorrente)
             PopolaLista(elementi, conteggio)
@@ -755,6 +820,10 @@ Public MustInherit Class ElementiPreferitiRecentiBase
             Next
             If Not nome.EndsWith(".db", StringComparison.OrdinalIgnoreCase) Then nome &= ".db"
             Dim destinazione As String = Path.Combine(_cartellaBackup, nome)
+            ' Un backup precedente con lo stesso nome non va sovrascritto: si aggiunge l'ora al nome.
+            If File.Exists(destinazione) Then
+                destinazione = Path.Combine(_cartellaBackup, Path.GetFileNameWithoutExtension(nome) & "_" & DateTime.Now.ToString("HHmmss") & ".db")
+            End If
             Dim msg As New WGMessaggi()
             If GestoreDB.BackupSicuro(destinazione) Then
                 msg.Messaggio("Backup completato.")
@@ -820,6 +889,7 @@ Public MustInherit Class ElementiPreferitiRecentiBase
 
     Private Sub ChiudiLista()
         Try
+            If lista Is Nothing Then Return
             lista.abbandona()
         Catch ex As Exception
             log.ScriviLog(NomeClasse & ".ChiudiLista - Errore: " & ex.Message)
@@ -1094,10 +1164,6 @@ Public Class Recenti
     Public Function IsRecente(percorso As String) As Boolean
         Return IsElementoPresente(percorso)
     End Function
-
-    Public Sub RimuoviRecenti(percorso As String)
-        RimuoviElemento(percorso)
-    End Sub
 
     Private Sub ConfiguraPerNome()
         SettaConfigurazione("Nome")

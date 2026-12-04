@@ -41,7 +41,13 @@ Public Class CLSDati
     ' Il verificatore salvato non e piu la chiave. Il formato precedente (PBKDF2-SHA1 + AES-CBC) si converte alla prima
     ' apertura con la password giusta.
     Private Const IterazioniFormato2 As Integer = 200000
+    ' Formato 3 (byte 51 nel campo Formato): come il 2, ma chiave e verificatore passano anche dal segreto incorporato nella
+    ' libreria nativa (DerivaPbkdf2Pepe), quindi non si ricalcolano dalla sola password e dal file dei dati. I dati nel formato 2 si
+    ' convertono al formato 3 alla prima apertura con la password giusta, come quelli del formato precedente.
+    Private Const ByteFormato2 As Byte = 50
+    Private Const ByteFormato3 As Byte = 51
     Private _formatoNuovo As Integer = -1
+    Private _usaPepe As Boolean = False
     Private _conversioneFallita As Boolean = False
 
     Private _cachedPassword As String = String.Empty
@@ -161,6 +167,7 @@ Public Class CLSDati
             Dim nuovoFormato As Boolean = WGCifraturaNativa.Funzionante
             If Not nuovoFormato Then _logger.ScriviLog("CLSDati.ImpostaPassword: libreria nativa non utilizzabile (" & WGCifraturaNativa.MotivoNonFunzionante & "), si usa il sistema precedente.")
             _formatoNuovo = If(nuovoFormato, 1, 0)
+            _usaPepe = nuovoFormato
             Dim hash As Byte() = CalcolaHashPassword(nuovaPassword, salt)
 
             Using conn As SQLiteConnection = ApriConnessioneDati()
@@ -168,12 +175,13 @@ Public Class CLSDati
                     Try
                         SalvaConfigurazione(conn, "Salt", salt)
                         SalvaConfigurazione(conn, "Hash", hash)
-                        If nuovoFormato Then SalvaConfigurazione(conn, "Formato", New Byte() {50})
+                        If nuovoFormato Then SalvaConfigurazione(conn, "Formato", New Byte() {ByteFormato3})
                         trans.Commit()
                         Return True
                     Catch ex As Exception
                         trans.Rollback()
                         _formatoNuovo = -1
+                        _usaPepe = False
                         Throw
                     End Try
                 End Using
@@ -264,7 +272,7 @@ Public Class CLSDati
                 corretta = differenza = 0
             End If
             ' alla prima apertura con la password giusta i dati del formato precedente passano alla libreria nativa
-            If corretta AndAlso Not UsaFormatoNuovo() Then MigraAlFormatoNuovo(pwd)
+            If corretta AndAlso (Not UsaFormatoNuovo() OrElse Not _usaPepe) Then MigraAlFormatoNuovo(pwd)
             Return corretta
         Catch ex As Exception
             _logger.ScriviLog($"{DateTime.Now:yyyy-MM-dd HH:mm:ss}{Environment.NewLine}VerificaPasswordCorretta - Errore: {ex.Message}")
@@ -872,13 +880,17 @@ Public Class CLSDati
     Private Function UsaFormatoNuovo() As Boolean
         If _formatoNuovo >= 0 Then Return _formatoNuovo = 1
         Dim f As Byte() = LeggiConfigurazione("Formato")
-        _formatoNuovo = If(f IsNot Nothing AndAlso f.Length > 0 AndAlso f(0) = 50, 1, 0)
+        Dim nuovo As Boolean = f IsNot Nothing AndAlso f.Length > 0 AndAlso (f(0) = ByteFormato2 OrElse f(0) = ByteFormato3)
+        _formatoNuovo = If(nuovo, 1, 0)
+        _usaPepe = nuovo AndAlso f(0) = ByteFormato3
         Return _formatoNuovo = 1
     End Function
 
     ' Deriva con la libreria nativa 64 byte: i primi 32 sono la chiave dei dati, gli altri 32 il verificatore della password.
     Private Sub DerivaFormatoNuovo(password As String, salt As Byte())
-        Dim materiale As Byte() = WGCifraturaNativa.DerivaPbkdf2(password, salt, IterazioniFormato2, 64)
+        Dim materiale As Byte() = If(_usaPepe,
+            WGCifraturaNativa.DerivaPbkdf2Pepe(password, salt, IterazioniFormato2, 64),
+            WGCifraturaNativa.DerivaPbkdf2(password, salt, IterazioniFormato2, 64))
         If materiale Is Nothing Then Throw New InvalidOperationException("Derivazione della chiave non riuscita (" & WGCifraturaNativa.DettaglioNativo() & ")")
         Dim chiave(31) As Byte
         Dim verificatore(31) As Byte
@@ -994,11 +1006,14 @@ Public Class CLSDati
                 Next
             Next
 
+            Dim formatoPrima As Integer = _formatoNuovo
+            Dim pepePrima As Boolean = _usaPepe
             Dim nuovoSalt As Byte() = GeneraSalt()
             _cachedPassword = String.Empty
             _cachedKey = Nothing
             _cachedHash = Nothing
             _formatoNuovo = 1
+            _usaPepe = True
             Try
                 Dim nuovoHash As Byte() = CalcolaHashPassword(pwd, nuovoSalt)
                 Dim nuovaChiave As Byte() = DerivaChiave(pwd, nuovoSalt)
@@ -1010,7 +1025,7 @@ Public Class CLSDati
                             End Using
                             SalvaConfigurazione(conn, "Salt", nuovoSalt)
                             SalvaConfigurazione(conn, "Hash", nuovoHash)
-                            SalvaConfigurazione(conn, "Formato", New Byte() {50})
+                            SalvaConfigurazione(conn, "Formato", New Byte() {ByteFormato3})
                             For Each d As Dato In tutti
                                 InserisciDatoInterno(conn, d, nuovaChiave)
                             Next
@@ -1030,7 +1045,8 @@ Public Class CLSDati
             Catch exScrittura As Exception
                 _conversioneFallita = True
                 _logger.ScriviLog("CLSDati: conversione annullata, i dati restano nel sistema precedente (" & exScrittura.GetType().Name & ": " & exScrittura.Message.Replace(vbCrLf, " ").Replace(vbLf, " ") & ")")
-                _formatoNuovo = 0
+                _formatoNuovo = formatoPrima
+                _usaPepe = pepePrima
                 _cachedPassword = String.Empty
                 _cachedKey = Nothing
                 _cachedHash = Nothing

@@ -221,18 +221,22 @@
   <ItemGroup>
     <Compile Include="ConfigurazioneGuidata.vb" />
     <Compile Include="Plugin\ControlliPlugin.vb" />
+    <Compile Include="Plugin\GdiPlugin.vb" />
     <Compile Include="Plugin\GestorePlugin.vb" />
+    <Compile Include="Plugin\SchermoGdi.vb" />
     <Compile Include="Plugin\ServiziPlugin.vb" />
     <Compile Include="Plugin\ServiziPluginSicuri.vb" />
     <Compile Include="Plugin\SicurezzaPlugin.vb" />
     <Compile Include="Plugin\VerificaCodicePlugin.vb" />
     <Compile Include="Plugin\TestiPlugin.vb" />
     <Compile Include="Menu\Impostazioni.vb" />
-    <Compile Include="Menu\MenuBraille.vb" />
     <Compile Include="Menu\MenuSegnalazioni.vb" />
     <Compile Include="Menu\menuiniziale.vb" />
     <Compile Include="Menu\ProgrammaAzioni.vb" />
     <Compile Include="Menu\Sveglie.vb" />
+    <Compile Include="ComponenteScuola.vb" />
+    <Compile Include="ComponenteScuolaMenu.vb" />
+    <Compile Include="Menu\SuoneriaSveglia.vb" />
     <Compile Include="..\Plugin\WGPluginComune\AiutoTempo.vb">
       <Link>Menu\AiutoTempo.vb</Link>
     </Compile>
@@ -240,6 +244,14 @@
     <Compile Include="My Project\AssemblyInfo.vb" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="..\WGScanner\WGScanner.vbproj">
+      <Project>{CC07D3F2-58B1-4510-84BD-F7BF52501DC8}</Project>
+      <Name>WGScanner</Name>
+    </ProjectReference>
+    <ProjectReference Include="..\WGOcr\WGOcr.vbproj">
+      <Project>{4719F433-39A0-4225-881A-6AB05970F54E}</Project>
+      <Name>WGOcr</Name>
+    </ProjectReference>
     <ProjectReference Include="..\WGSupporto\WGSupporto.vbproj">
       <Project>{e0802846-3132-4cfc-883f-cfad45c8168a}</Project>
       <Name>WGSupporto</Name>

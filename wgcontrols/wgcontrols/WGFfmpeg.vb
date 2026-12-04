@@ -187,4 +187,33 @@ Public NotInheritable Class FfmpegUtil
         End Try
     End Function
 
+    ''' <summary>Estrae la traccia audio di un video in un wav a 48000 Hz, 16 bit, mono. Restituisce "" se è riuscito.</summary>
+    Public Shared Function EstraiAudio(video As String, destinazioneWav As String) As String
+        Try
+            If Percorso() = "" Then Return "Manca ffmpeg: il centro di controllo lo scarica da solo, riprova tra poco."
+            Dim codice As Integer
+            Dim uscita As String = Esegui("-y -hide_banner -loglevel error -i " & Virgolette(video) &
+                                          " -vn -ac 1 -ar 48000 -c:a pcm_s16le " & Virgolette(destinazioneWav), codice, 600000)
+            If codice <> 0 OrElse Not File.Exists(destinazioneWav) Then Return "Non è stato possibile leggere l'audio del video. " & uscita.Trim()
+            Return ""
+        Catch ex As Exception
+            Return "Non è stato possibile leggere l'audio del video: " & ex.Message
+        End Try
+    End Function
+
+    ''' <summary>Ritaglia il video al centro in verticale 9:16, copiando l'audio se c'è. Restituisce "" se è riuscito.</summary>
+    Public Shared Function RitagliaVerticale(ingresso As String, destinazione As String) As String
+        Try
+            If Percorso() = "" Then Return "Manca ffmpeg: il centro di controllo lo scarica da solo, riprova tra poco."
+            Dim codice As Integer
+            Dim uscita As String = Esegui("-y -hide_banner -loglevel error -i " & Virgolette(ingresso) &
+                                          " -vf " & Virgolette("crop='trunc(ih*9/16/2)*2':ih") &
+                                          " -c:a copy -movflags +faststart " & Virgolette(destinazione), codice, 3600000)
+            If codice <> 0 OrElse Not File.Exists(destinazione) Then Return "Non è stato possibile ritagliare il video. " & uscita.Trim()
+            Return ""
+        Catch ex As Exception
+            Return "Non è stato possibile ritagliare il video: " & ex.Message
+        End Try
+    End Function
+
 End Class

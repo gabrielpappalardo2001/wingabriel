@@ -2698,6 +2698,8 @@ Public Class GestoreArticoliWordPress
 
     Private ReadOnly BaseUrl As String
     Private currentCategoryPage As New Dictionary(Of String, Integer)()
+    ' Le categorie di cui si è già letta l'ultima pagina: chiedere la pagina dopo fa rispondere a WordPress con l'errore 400.
+    Private ReadOnly categorieFinite As New HashSet(Of String)()
     Private ReadOnly logger As New Logger()
     Private ReadOnly suonoAttesa As New WGSuoni()
     Private Const LunghezzaMinimaContenutoApi As Integer = 400
@@ -2754,6 +2756,8 @@ Public Class GestoreArticoliWordPress
                     Dim articolo As Articolo = CreaArticoloDaJson(item)
                     If articolo IsNot Nothing Then articoli.Add(articolo)
                 Next
+                ' Una pagina non piena è l'ultima: la successiva non esiste e WordPress risponderebbe con l'errore 400.
+                If jsonArray.Count < 100 Then Exit While
                 pagina += 1
             End While
             Return GestoreArchivioNotizieQuotidiani.FiltraArticoliAPagamento(articoli)
@@ -2826,6 +2830,7 @@ Public Class GestoreArticoliWordPress
                 currentCategoryPage(categoriaId) = paginaIniziale
             End If
             Dim pagina As Integer = currentCategoryPage(categoriaId)
+            If categorieFinite.Contains(categoriaId) Then Return articoli
 
             While articoli.Count < numero
                 Dim url As String = CostruisciApiUrl($"posts?categories={categoriaId}&per_page={numero}&page={pagina}&_fields=id,title,link")
@@ -2840,6 +2845,11 @@ Public Class GestoreArticoliWordPress
                     If articolo IsNot Nothing Then articoli.Add(articolo)
                 Next
                 pagina += 1
+                ' Una pagina non piena è l'ultima della categoria: la successiva non esiste e WordPress risponderebbe con l'errore 400.
+                If jsonArray.Count < numero Then
+                    categorieFinite.Add(categoriaId)
+                    Exit While
+                End If
             End While
             currentCategoryPage(categoriaId) = pagina
             Return GestoreArchivioNotizieQuotidiani.FiltraArticoliAPagamento(articoli)

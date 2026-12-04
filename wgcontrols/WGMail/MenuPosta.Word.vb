@@ -263,10 +263,7 @@ Partial Public Class MenuPosta
 
     Private Sub MostraConfermaEliminazione()
         Try
-            _menuEliminaBozza = New WGMenu()
-            _menuEliminaBozza.aggiungi("Si, elimina il messaggio", AddressOf ConfermaEliminaComposizione)
-            _menuEliminaBozza.aggiungi("No, torna indietro", AddressOf AnnullaEliminaComposizione)
-            _menuEliminaBozza.avvia("Vuoi eliminare il messaggio senza inviarlo?", True)
+            WGDomanda.Chiedi("Vuoi eliminare il messaggio senza inviarlo?", Sub() ConfermaEliminaComposizione(Nothing, Nothing), Sub() AnnullaEliminaComposizione(Nothing, Nothing))
         Catch ex As Exception
             log.ScriviLog("MenuPosta.MostraConfermaEliminazione: " & ex.Message)
         End Try

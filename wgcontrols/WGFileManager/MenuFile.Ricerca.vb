@@ -267,7 +267,7 @@ Partial Public Class MenuFile
                     Dim nome As String = Path.GetFileName(percorso.TrimEnd("\"c))
                     Dim cartella As String = Path.GetDirectoryName(percorso.TrimEnd("\"c))
                     wgInternalList.Aggiungi(percorso)
-                    lista.aggiungiElemento(nome & If(WGRete.EsisteDirectory(percorso, 8000), ", cartella", "") & If(ricerca.TrovatoNelContenuto(percorso), ", trovato nel contenuto", "") & ", in " & cartella, percorso)
+                    lista.aggiungiElemento(nome & If(ricerca.EDirectory(percorso), ", cartella", "") & If(ricerca.TrovatoNelContenuto(percorso), ", trovato nel contenuto", "") & ", in " & cartella, percorso)
                 Catch exVoce As Exception
                     ScriviLogCompleto("AggiungiNuoviRisultati voce", exVoce)
                 End Try

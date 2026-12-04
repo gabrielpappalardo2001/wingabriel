@@ -1,0 +1,205 @@
+﻿I giochi
+
+I giochi si trovano nel {menu}, alla voce "Giochi". Puoi giocare da solo contro il computer oppure con altre persone su internet. Tutto si gioca con la tastiera e la voce dice ogni mossa. Ogni cosa che succede nella partita, come le mosse degli altri, i messaggi dei giocatori e gli avvisi, viene letta dalla voce e sta anche sullo schermo.
+
+L'elenco dei giochi comprende, in questo ordine: "Burraco", "Monopoli", "Briscola", "Briscola a chiamata", "Briscolino", "Scopa", "Scopone scientifico", "Asso pigliatutto", "Scopa a 15" e "Battaglia navale". In fondo, solo se si gioca online, c'è "Configurazione".
+
+Varianti dei giochi
+
+"Burraco", "Monopoli", "Briscola", "Scopa" e "Battaglia navale", quando li avvii, chiedono quale variante usare. "Briscola a chiamata", "Briscolino", "Scopone scientifico", "Asso pigliatutto" e "Scopa a 15" sono varianti che stanno nel menu come giochi a sé e partono direttamente.
+
+Per il Burraco la variante è "Classica", una partita tradizionale a punti a due giocatori o a coppie in quattro. Scegli fino a quanti punti giocare tra "2005 punti, la partita completa", "1005 punti, una partita più breve" e "505 punti, una partita veloce".
+
+Per il Monopoli si gioca in due, tre o quattro giocatori con queste varianti:
+
+"Classica": regole standard complete, con aste, ipoteche e quattro case per albergo.
+
+"Parcheggio ricco": tutte le tasse e le uscite di prigione vanno nel piatto del Parcheggio gratuito.
+
+"Doppio al Via": fermarsi con tiro esatto sulla casella del Via raddoppia il premio a 400 euro.
+
+"Regole complete": unisce Parcheggio ricco e Doppio al Via.
+
+"Partita veloce": due proprietà iniziali a testa, tre case per albergo e fine al primo fallimento.
+
+Per la Briscola trovi le seguenti varianti:
+
+"Classica": quaranta carte, tre carte a testa, vince chi supera 60 punti su 120, a due giocatori oppure quattro a coppie.
+
+"Al meglio delle tre": vince chi per primo si aggiudica due smazzate da 61 punti.
+
+"A chiamata": in cinque, otto carte a testa. Chi apre chiama una carta e il suo seme diventa briscola. Chi la possiede è il compagno segreto. Chiamante e compagno vincono se fanno almeno 61 punti insieme.
+
+"Marianna con accusi": dichiarando re e cavallo dello stesso seme dopo una presa si ottengono 20 punti, 40 se è briscola. Si gioca a 250 punti.
+
+"Scoperta": le carte di tutti sono scoperte sul tavolo.
+
+"Briscolino": in tre, si toglie un due, tredici carte a testa e prese individuali.
+
+Per la Scopa trovi le seguenti varianti:
+
+"Classica": fino a 11 punti, con carte, denari, settebello, primiera e scope, a due giocatori oppure a quattro a coppie.
+
+"A 21 punti": la partita tradizionale lunga, a due oppure a quattro giocatori a coppie.
+
+"Scopone scientifico": in quattro a coppie, nove carte a testa e quattro sul tavolo distribuite tutte all'inizio.
+
+"Asso pigliatutto": giocando l'asso si prende tutto il tavolo, se non c'è già un asso singolo da prendere.
+
+"Napola": una sequenza continua di denari dall'asso vale punti: asso, due e tre fanno 3 punti, con il quattro 4, fino a 10 punti per il re.
+
+"Re bello": chi prende il re di denari ha un punto in più, oltre al settebello.
+
+"Scopa a 15": si prende quando la carta giocata, sommata a quelle sul tavolo, fa 15.
+
+"Completa": unisce napola, asso pigliatutto e re bello.
+
+Per la Battaglia navale si gioca in due con queste varianti:
+
+"Classica": dieci navi, ovvero una da quattro caselle, due da tre, tre da due e quattro da una, che non si possono toccare. Si spara a turno.
+
+"Cinque navi": cinque navi da cinque, quattro, tre, tre e due caselle, che possono toccarsi.
+
+"A raffica": come la classica, ma chi colpisce una nave spara ancora.
+
+Il numero dei giocatori si sceglie quando serve, per esempio "Due giocatori, uno contro uno" oppure "Quattro giocatori, a coppie".
+
+Account e menu di gioco
+
+Il nome utente e la password sono gli stessi per i giochi e per la chat. Per giocare contro il computer online basta un nome utente. Per giocare con altre persone, con tavoli e inviti, servono nome utente e password. Ne crei uno al primo accesso da "Accedi all'account o crea un account", dentro "Configurazione".
+
+Dopo aver scelto il gioco compare un menu. Se sei offline c'è solo il gioco contro il computer, senza menu. Online il menu comprende:
+
+"Gioca contro il computer": scegli la variante, il numero di giocatori e il livello del computer tra facile, normale e difficile, a meno che nelle impostazioni il livello sia già fissato. Se hai lasciato a metà una partita, WinGabriel la riprende automaticamente.
+
+"Crea un tavolo": crea una partita aperta agli altri. Mentre si aspetta, un menu mostra il codice del tavolo e quanti giocatori ci sono su quanti. Le opzioni sono "Aspetta altri giocatori", "Invita un giocatore", "Copia il link", "Avvia adesso, il computer prende i posti liberi" e "Annulla la partita".
+
+"Tavoli disponibili": mostra l'elenco dei tavoli aperti da altri, da cui entri in una partita. In fondo puoi anche scrivere il codice del tavolo o il link da aprire.
+
+"Invita un giocatore": scrivi il nome utente del giocatore da invitare. Se qualcuno ti ha invitato a un tavolo di quel gioco, WinGabriel lo dice prima di aprire il menu.
+
+Il link del tavolo si può copiare e dare a un amico. Chi lo apre entra nella stessa partita dal sito web, con il browser.
+
+Svolgimento della partita
+
+La schermata del gioco dice cosa fare, per esempio a chi tocca. Quando tocca a te la voce lo dice. A briscola e a scopa il menu delle carte si apre automaticamente quando è il tuo turno e ogni voce dice anche il punteggio. Quando bisogna scegliere un'altra mossa compare un menu con le scelte possibili. Alcune domande, come l'acquisto di una proprietà a Monopoli, si rispondono con "Sì", "No" o "Più informazioni".
+
+Tasti rapidi generali:
+
+L rilegge gli ultimi messaggi.
+
+W scrive un messaggio ai giocatori.
+
+Ins ripete cosa si deve fare adesso.
+
+Alt apre il pannello delle opzioni del gioco.
+
+Esc chiede se interrompere la partita.
+
+Tasti rapidi del burraco:
+
+Invio o P pesca.
+
+S prende gli scarti.
+
+C cala una combinazione.
+
+A attacca una carta.
+
+D scarta.
+
+X annulla.
+
+M dice la mano.
+
+T il tavolo.
+
+E gli scarti.
+
+Q i punti.
+
+Tasti rapidi di monopoli:
+
+Invio o T tira i dadi.
+
+F finisce il turno.
+
+C dice la cassa.
+
+V le proprietà.
+
+G i giocatori.
+
+P offre all'asta.
+
+R ritirarsi.
+
+Tasti rapidi per briscola e scopa:
+
+Invio o G apre il menu delle carte.
+
+M dice la mano.
+
+T il tavolo.
+
+Q i punti.
+
+Tasti rapidi di battaglia navale:
+
+Ti muovi sul campo con le frecce, con Home e Fine, con Ctrl Home e Ctrl Fine.
+
+Invio spara o mette una nave.
+
+R gira la nave.
+
+M cambia mare.
+
+C dispone le navi a caso.
+
+X annulla.
+
+P segnala che si è pronti.
+
+T dice la situazione.
+
+Q dice le navi nemiche affondate.
+
+La voce dice la casella con una frase come "acqua, B 3".
+
+Pannello delle opzioni
+
+Premi Alt per aprire il pannello delle opzioni del gioco. In base al gioco trovi:
+
+A Monopoli: "Cassa", le scelte per ipoteca, riscatto e costruzione (si scelgono con Spazio), gli scambi guidati, "Le mie proprietà" e "Giocatori".
+
+A burraco, briscola e scopa: "La mia mano", "Il tavolo", "I punti", e agli scarti nel burraco anche "Gli scarti".
+
+A battaglia navale: "La situazione" e "Le navi nemiche affondate".
+
+Per ogni altro giocatore vero ci sono "Scrivi in privato a" seguito dal nome (apre la chat) e "Blocca" seguito dal nome. Seguono "Scrivi ai giocatori", "Ultimi messaggi", "Copia il link" e "Interrompi il gioco".
+
+Monopoli ha aste, ipoteche, costruzioni e scambi fra giocatori. Una proposta di scambio fa rispondere anche chi non ha il turno. Chi esce da una partita in corso la interrompe per tutti.
+
+Configurazione e Impostazioni
+
+La voce "Configurazione" compare solo online e contiene:
+
+"Cambia account": consente di passare a un altro utente.
+
+"Elimina account": chiede conferma e la password, poi elimina l'account di giochi e chat.
+
+"Accedi all'account o crea un account": serve per accedere o registrarsi al primo utilizzo.
+
+"Persone bloccate": chi blocchi non entra nelle tue partite, non ti trova e non ti scrive in chat, e non lo sa.
+
+Nel menu Impostazioni, alla sezione "Giochi e chat", trovi le seguenti opzioni:
+
+"Online o offline": scegli tra "Gioca online, con il server su internet" oppure "Gioca offline, sul computer, senza internet". Offline si gioca solo contro il computer.
+
+"Suoni dei giochi e della chat": gestisce i segnali acustici.
+
+"Istruzioni dei giochi": attiva o disattiva le istruzioni parlate.
+
+"Livello del computer": scegli tra "Chiedi a ogni partita", "Sempre facile", "Sempre normale" e "Sempre difficile".
+
+I giochi hanno suoni propri.

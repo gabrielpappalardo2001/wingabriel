@@ -181,8 +181,8 @@ final class Monopoli
 
             $imp = range(0, count(self::IMPREVISTI) - 1);
             $prob = range(0, count(self::PROBABILITA) - 1);
-            shuffle($imp);
-            shuffle($prob);
+            $imp = (new \Random\Randomizer())->shuffleArray($imp);
+            $prob = (new \Random\Randomizer())->shuffleArray($prob);
             $proprieta = [];
             $indiciProp = [];
             foreach (self::CASELLE as $i => $c) {
@@ -194,7 +194,7 @@ final class Monopoli
 
             // Se partita veloce, distribuisce a sorte 2 proprietà gratuite a ciascun giocatore
             if ($variante === 'veloce') {
-                shuffle($indiciProp);
+                $indiciProp = (new \Random\Randomizer())->shuffleArray($indiciProp);
                 for ($p = 0; $p < $n; $p++) {
                     for ($k = 0; $k < 2; $k++) {
                         if ($indiciProp) {

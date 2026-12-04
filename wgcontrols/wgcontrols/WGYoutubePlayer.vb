@@ -27,7 +27,7 @@ Public Class WGYoutubePlayer
     Private _ultimaAttivita As DateTime
     Private _tentativiRicarica As Integer = 0
     Private _threadIniziale As Thread
-    Private Const INDIRIZZO_SERVER As String = "https://www.wingabriel.net/player.aspx?v="
+    Private Const INDIRIZZO_SERVER As String = "https://www.wingabriel.net/player.php?v="
 
     <DllImport("user32.dll")>
     Private Shared Function GetForegroundWindow() As IntPtr
@@ -670,7 +670,30 @@ Public Class WGYoutubePlayer
 
     Private Async Sub OnDOMContentLoaded(sender As Object, e As CoreWebView2DOMContentLoadedEventArgs)
         Try
-            Dim scriptJs As String = "let jsChecks = 0; let isReadySent = false; window.addEventListener('keydown', function(e) { if([32, 33, 34, 35, 36, 37, 38, 39, 40].indexOf(e.keyCode) > -1) { e.preventDefault(); } }, false); setInterval(() => { try { jsChecks++; if (typeof window.player !== 'undefined' && typeof window.player.getPlayerState === 'function') { let stato = window.player.getPlayerState(); if (stato === 1) { if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage('playing'); } } else if (stato === 0) { if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage('ended'); } } else if (stato === 2) { if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage('paused'); } } else { if (!isReadySent && (stato === 5 || stato === -1)) { isReadySent = true; if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage('pronto'); } } } } else { let iframes = document.querySelectorAll('iframe'); if (iframes.length > 0) { if (!isReadySent) { isReadySent = true; if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage('pronto'); window.chrome.webview.postMessage('playing'); } } } else { if (jsChecks === 1) { if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage('JS_LOG: Ricerca player...'); } } if (jsChecks > 8) { if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage('JS_ERR_NO_PLAYER: Il player non si e generato.'); } } } } } catch(ex) { if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage('JS_ERR_INIT: ' + ex.message); } } }, 1500);"
+            Dim scriptJs As String =
+                "(function(){ if (window.__wgFineVideo) return; window.__wgFineVideo = true;" &
+                "window.addEventListener('keydown', function(e) { if([32, 33, 34, 35, 36, 37, 38, 39, 40].indexOf(e.keyCode) > -1) { e.preventDefault(); } }, false);" &
+                "function invia(m){ try { if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(m); } catch(x) {} }" &
+                "function statoDaVideo(v){ if (!v) return -1; if (v.ended) return 0; if (v.paused) return 2; return 1; }" &
+                "function collegaVideo(v){ if (!v || v.__wgCollegato) return; v.__wgCollegato = true;" &
+                "v.addEventListener('ended', function(){ invia('ended'); });" &
+                "v.addEventListener('pause', function(){ if (v.ended) invia('ended'); else invia('paused'); });" &
+                "v.addEventListener('playing', function(){ invia('playing'); }); }" &
+                "window.addEventListener('message', function(e){ try { var d = e.data; if (typeof d === 'string') { try { d = JSON.parse(d); } catch(x) { return; } } if (!d) return;" &
+                "var s = d.info; if (typeof s === 'undefined' && d.event === 'onStateChange') s = d.info;" &
+                "if (s === 0 || s === 'ended') invia('ended'); else if (s === 1) invia('playing'); else if (s === 2) invia('paused'); } catch(x) {} });" &
+                "var jsChecks = 0, isReadySent = false, ultimoStato = -99;" &
+                "setInterval(function(){ try { jsChecks++; document.querySelectorAll('video').forEach(collegaVideo); var stato = -1;" &
+                "if (typeof window.player !== 'undefined' && typeof window.player.getPlayerState === 'function') { stato = window.player.getPlayerState(); }" &
+                "else { stato = statoDaVideo(document.querySelector('video')); }" &
+                "if (stato !== ultimoStato) { ultimoStato = stato;" &
+                "if (stato === 1) { invia('playing'); if (!isReadySent) { isReadySent = true; invia('pronto'); } }" &
+                "else if (stato === 0) invia('ended'); else if (stato === 2) invia('paused');" &
+                "else if (!isReadySent && (stato === 5 || stato === -1)) { isReadySent = true; invia('pronto'); } }" &
+                "if (!isReadySent) { var iframes = document.querySelectorAll('iframe');" &
+                "if (iframes.length > 0) { isReadySent = true; invia('pronto'); invia('playing'); }" &
+                "else if (jsChecks === 1) invia('JS_LOG: Ricerca player...'); else if (jsChecks > 20) invia('JS_ERR_NO_PLAYER: Il player non si e generato.'); }" &
+                "} catch(ex) { invia('JS_ERR_INIT: ' + ex.message); } }, 400); })();"
             Await _webView.CoreWebView2.ExecuteScriptAsync(scriptJs)
         Catch ex As Exception
             GestisciErroreAvanzato("OnDOMContentLoaded", ex)
@@ -842,7 +865,7 @@ Public Class WGYoutubePlayer
         Try
             If _timerTempo Is Nothing Then
                 _timerTempo = New System.Windows.Forms.Timer()
-                _timerTempo.Interval = 1000
+                _timerTempo.Interval = 400
                 AddHandler _timerTempo.Tick, AddressOf OnTimerTempoTick
             End If
             _timerTempo.Stop()
@@ -887,11 +910,15 @@ Public Class WGYoutubePlayer
 
     Private Async Sub LeggiTempoDalPlayer()
         Try
-            Dim script As String = "(function(){ try { var t=-1, d=-1, s=-1; if (typeof wgTempo === 'function') { var r = wgTempo(); if (r) { if (r.t !== undefined && r.t !== null) t = r.t; if (r.d !== undefined && r.d !== null) d = r.d; if (r.s !== undefined && r.s !== null) s = r.s; } } else if (typeof window.player !== 'undefined' && typeof window.player.getCurrentTime === 'function') { t = window.player.getCurrentTime(); if (typeof window.player.getDuration === 'function') { d = window.player.getDuration(); } if (typeof window.player.getPlayerState === 'function') { s = window.player.getPlayerState(); } } else { var v = document.querySelector('video'); if (v) { t = v.currentTime; d = v.duration; s = (v.paused ? 2 : 1); } } if (typeof t !== 'number' || !isFinite(t)) t = -1; if (typeof d !== 'number' || !isFinite(d)) d = -1; if (typeof s !== 'number' || !isFinite(s)) s = -1; return { t: t, d: d, s: s }; } catch(e) { return { t: -1, d: -1, s: -1 }; } })()"
+            Dim script As String = "(function(){ try { var t=-1, d=-1, s=-1; if (typeof wgTempo === 'function') { var r = wgTempo(); if (r) { if (r.t !== undefined && r.t !== null) t = r.t; if (r.d !== undefined && r.d !== null) d = r.d; if (r.s !== undefined && r.s !== null) s = r.s; } } else if (typeof window.player !== 'undefined' && typeof window.player.getCurrentTime === 'function') { t = window.player.getCurrentTime(); if (typeof window.player.getDuration === 'function') { d = window.player.getDuration(); } if (typeof window.player.getPlayerState === 'function') { s = window.player.getPlayerState(); } } else { var v = document.querySelector('video'); if (v) { t = v.currentTime; d = v.duration; s = (v.ended ? 0 : (v.paused ? 2 : 1)); } } if (typeof t !== 'number' || !isFinite(t)) t = -1; if (typeof d !== 'number' || !isFinite(d)) d = -1; if (typeof s !== 'number' || !isFinite(s)) s = -1; if (d > 0 && t >= 0 && t >= d - 0.4 && s !== 1 && s !== 3) s = 0; return { t: t, d: d, s: s }; } catch(e) { return { t: -1, d: -1, s: -1 }; } })()"
 
             Dim risultato As String = Await _webView.CoreWebView2.ExecuteScriptAsync(script)
 
             If String.IsNullOrWhiteSpace(risultato) Then Return
+            risultato = risultato.Trim()
+            If risultato.StartsWith("""") Then
+                risultato = JToken.Parse(risultato).ToString()
+            End If
             If Not risultato.TrimStart().StartsWith("{") Then Return
 
             Dim oggetto As JObject = JObject.Parse(risultato)
@@ -910,14 +937,28 @@ Public Class WGYoutubePlayer
                 stato = CInt(oggetto("s"))
             End If
 
+            Dim segnalaFine As Boolean = False
             SyncLock _lockTempo
+                ' Il video sta andando avanti: per il controllo che ricarica la pagina quando non succede niente questa è attività. Senza
+                ' questo, un video che suona senza cambiare stato per 25 secondi veniva ricaricato e ripartiva da capo.
+                If tempo > _posizioneSecondi + 0.05 Then _ultimaAttivita = DateTime.Now
                 _posizioneSecondi = tempo
                 _durataSecondi = durataLetta
                 If stato >= 0 Then
                     _statoRiproduzione = stato
                     _inPausa = (stato <> 1 AndAlso stato <> 3)
                 End If
+                If stato = 0 AndAlso Not _fineSegnalata Then
+                    _inPausa = True
+                    _fineSegnalata = True
+                    segnalaFine = True
+                ElseIf durataLetta > 1 AndAlso tempo >= 0 AndAlso tempo >= durataLetta - 0.4 AndAlso stato <> 1 AndAlso stato <> 3 AndAlso Not _fineSegnalata Then
+                    _inPausa = True
+                    _fineSegnalata = True
+                    segnalaFine = True
+                End If
             End SyncLock
+            If segnalaFine Then RaiseEvent VideoTerminato(Me, EventArgs.Empty)
         Catch ex As Exception
             GestisciErroreAvanzato("LeggiTempoDalPlayer", ex)
         Finally

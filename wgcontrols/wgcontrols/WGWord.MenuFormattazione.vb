@@ -4,13 +4,6 @@ Imports System.Windows.Forms
 ' Menù contestuali e voci di comando per la formattazione di caratteri, paragrafi, tabelle, collegamenti e note.
 Partial Public Class WGWord
 
-    Private Class VoceMenuOspite
-        Public Property Nome As String = ""
-        Public Property Evento As EventHandler = Nothing
-    End Class
-
-    Private _vociMenuOspite As New List(Of VoceMenuOspite)()
-    Private _menuFormattazione As WGMenu
     Private _campiLinkMenu As Campi
     Private _gestoreLetturaTouch As WGWordGestoreMovimento
 
@@ -35,71 +28,8 @@ Partial Public Class WGWord
         End Try
     End Sub
 
-    Public Sub AggiungiVoceMenuDocumento(testoVoce As String, evento As EventHandler)
-        Try
-            If String.IsNullOrWhiteSpace(testoVoce) OrElse evento Is Nothing Then Return
-            Dim voce As New VoceMenuOspite()
-            voce.Nome = testoVoce
-            voce.Evento = evento
-            _vociMenuOspite.Add(voce)
-        Catch ex As Exception
-            logger.ScriviLog("WGWord.AggiungiVoceMenuDocumento: " & ex.Message)
-        End Try
-    End Sub
-
-    Public Sub SvuotaVociMenuDocumento()
-        Try
-            _vociMenuOspite.Clear()
-        Catch ex As Exception
-            logger.ScriviLog("WGWord.SvuotaVociMenuDocumento: " & ex.Message)
-        End Try
-    End Sub
-
-    Public Sub MostraMenuFormattazione()
-        If Me.InvokeRequired Then
-            Try
-                Me.BeginInvoke(New MethodInvoker(AddressOf MostraMenuFormattazione))
-            Catch exRinvio As Exception
-                logger.ScriviLog("WGWord.MostraMenuFormattazione (rinvio): " & exRinvio.Message)
-            End Try
-            Return
-        End If
-        Try
-            If Me.IsDisposed OrElse Me.Disposing Then Return
-
-            Dim m As New WGMenu()
-
-            For Each voce As VoceMenuOspite In _vociMenuOspite
-                If voce Is Nothing OrElse voce.Evento Is Nothing Then Continue For
-                m.aggiungi(voce.Nome, voce.Evento)
-            Next
-
-            If Not SolaLettura Then
-                m.aggiungi("Carattere", AddressOf VoceMenuCarattere)
-                m.aggiungi("Paragrafo", AddressOf VoceMenuParagrafo)
-                m.aggiungi("Elenchi e rientri", AddressOf VoceMenuElenchi)
-            End If
-
-            m.aggiungi("Tabelle", AddressOf VoceMenuTabelle)
-
-            If Not SolaLettura Then
-                m.aggiungi("Collegamenti e note", AddressOf VoceMenuCollegamenti)
-                m.aggiungi("Trasforma il testo", AddressOf VoceMenuTrasformaTesto)
-                m.aggiungi("Appunti", AddressOf VoceMenuAppunti)
-                If WGDettatura.SistemaSupportato Then
-                    m.aggiungi("Dettatura", AddressOf VoceMenuDettatura)
-                End If
-            End If
-
-            m.aggiungi("Vai a", AddressOf VoceMenuVaiA)
-            m.aggiungi("Informazioni sul documento", AddressOf VoceStatisticheDocumento)
-
-            _menuFormattazione = m
-            m.avvia("Documento", True)
-        Catch ex As Exception
-            logger.ScriviLog("WGWord.MostraMenuFormattazione: " & ex.Message)
-        End Try
-    End Sub
+    ''' <summary>Alt premuto e lasciato da solo in un campo Word di un modulo: il modulo apre il suo menu delle opzioni.</summary>
+    Public Event RichiestaMenuOpzioni As EventHandler
 
     Private Sub VoceMenuDettatura(sender As Object, e As EventArgs)
         Try

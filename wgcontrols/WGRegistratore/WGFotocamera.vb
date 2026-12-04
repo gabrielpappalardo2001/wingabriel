@@ -6,9 +6,8 @@
 ' Invio scatta una foto o, in modalità video, avvia e ferma la registrazione, sempre con un suono. Alt apre le opzioni: modalità, sottofondo
 ' di registrazione, sincronia, videocamera, orientamento, risoluzione, controlli avanzati della videocamera e Configurazione.
 '
-' Il video porta anche la voce del microfono (con gli effetti scelti) e, se si è scelto, un sottofondo che si sente mentre si registra: la voce
-' si rimette al suo posto rispetto al sottofondo e al video con gli stessi sistemi del registratore vocale (retta di allineamento, compensazione
-' in millisecondi, calibrazione), e il risultato si unisce al video in un mp4.
+' Il video si registra con le API di Windows, audio e immagini nello stesso file già in sincrono. Se si sono scelti effetti sulla voce o un
+' sottofondo, l'audio si rielabora dopo e si rimette sul video; il sottofondo si sente mentre si registra.
 ' ============================================================================================
 Imports System
 Imports System.Collections.Generic
@@ -92,7 +91,7 @@ Public NotInheritable Class SessioneFotocamera
         Dim r As New RipresaFotocamera()
         r.Camera = ConfigurazioneFotocamera.NomeCamera()
         If r.Camera = "" Then
-            Dim camere As List(Of String) = FfmpegUtil.Videocamere()
+            Dim camere As List(Of String) = FotocameraWindows.Nomi()
             If camere.Count = 0 Then Throw New InvalidOperationException("Non ho trovato nessuna videocamera.")
             r.Camera = camere(0)
         End If
@@ -125,10 +124,6 @@ Public NotInheritable Class SessioneFotocamera
 
     Public Async Sub Avvia()
         Try
-            If FfmpegUtil.Percorso() = "" Then
-                AiutoMusica.Messaggio("Manca ffmpeg: il centro di controllo lo scarica da solo, riprova tra poco.")
-                Return
-            End If
             Directory.CreateDirectory(_cartellaLavoro)
             Directory.CreateDirectory(_cartellaNonSalvati)
             ' il sottofondo scelto non si ricorda: a ogni apertura della fotocamera si riparte senza
@@ -174,7 +169,7 @@ Public NotInheritable Class SessioneFotocamera
     Private Function AvviaMotore(conVideo As Boolean) As String
         Try
             FermaMotore()
-            If _camere Is Nothing Then _camere = FfmpegUtil.Videocamere()
+            If _camere Is Nothing Then _camere = FotocameraWindows.Nomi()
             Dim r As RipresaFotocamera = CostruisciRipresa(conVideo)
             If conVideo Then _fileVideo = r.FileVideo
             Dim motore As New MotoreFotocamera()
@@ -192,6 +187,7 @@ Public NotInheritable Class SessioneFotocamera
             _motore = motore
             _firmaMotore = FirmaImpostazioni()
             ' i controlli salvati (luminosità, esposizione, messa a fuoco...) si rimettono a videocamera aperta
+            motore.ApplicaSalvati()
             ControlliFotocamera.ApplicaSalvati(r.Camera)
             Return ""
         Catch ex As Exception
@@ -376,42 +372,49 @@ Public NotInheritable Class SessioneFotocamera
         _occupato = True
         Dim ripristina As Boolean = False
         Try
-            ' la videocamera si riapre con la registrazione (l'anteprima si ferma per un attimo)
-            Dim errore As String = Await AvviaMotoreAsync(True)
-            If errore <> "" Then
-                AiutoMusica.Messaggio(errore)
-                ripristina = True
-                Exit Try
+            If _motore Is Nothing Then
+                Dim erroreApri As String = Await AvviaMotoreAsync(False)
+                If erroreApri <> "" Then
+                    AiutoMusica.Messaggio(erroreApri)
+                    Exit Try
+                End If
             End If
-            ' appena riaperta, la videocamera dà immagini scure finché l'esposizione non si assesta: si aspetta, e quell'inizio non finisce nel video
+            ' l'anteprima è già accesa: si aspetta che l'esposizione sia stabile, poi il suono, poi si registra (audio e video insieme)
             Await Task.Run(Sub() AspettaEsposizioneStabile(4000))
-            ' il suono di inizio si sente prima che il microfono si apra, quindi non finisce nel video
             Await Task.Run(Sub() SuoniFotocamera.SuonaInizioVideo())
             Dim percorsoSottofondo As String = ImpostazioniMusica.Leggi("cam_sottofondo", "")
-            _senzaAudio = WaveInEvent.DeviceCount = 0
-            If Not _senzaAudio Then
+            SeparazioneCanzone.AvviaSeServe(percorsoSottofondo)
+            Dim audioNativo As Boolean = _motore.ConAudioNativo
+            _senzaAudio = Not audioNativo AndAlso WaveInEvent.DeviceCount = 0
+            Dim uscita As WaveOutEvent = Nothing
+            If percorsoSottofondo <> "" AndAlso File.Exists(percorsoSottofondo) Then
+                _lettoreSottofondo = New SottofondoAudio(percorsoSottofondo)
+                _lettoreSottofondo.Ripeti = ImpostazioniMusica.LeggiBooleano("voce_ripeti_sottofondo", False)
+                Dim volume As New VolumeSampleProvider(_lettoreSottofondo)
+                Dim v As Single = Math.Max(0, Math.Min(100, ImpostazioniMusica.LeggiIntero("voce_volume_sottofondo", 60))) / 100.0F
+                volume.Volume = v * v
+                Dim mix As New MixingSampleProvider(WaveFormat.CreateIeeeFloatWaveFormat(48000, 2))
+                mix.ReadFully = True
+                mix.AddMixerInput(volume)
+                uscita = New WaveOutEvent()
+                uscita.DesiredLatency = 100
+                uscita.NumberOfBuffers = 3
+                uscita.Init(New SampleToWaveProvider(New LimitatoreMorbido(mix)))
+                _uscita = uscita
+            End If
+            _fileVideo = Path.Combine(_cartellaLavoro, "video-" & Guid.NewGuid().ToString("N") & ".mp4")
+            Dim erroreRec As String = _motore.AvviaRegistrazione(_fileVideo)
+            If erroreRec <> "" Then
+                AiutoMusica.Messaggio(erroreRec)
+                Exit Try
+            End If
+            If Not audioNativo AndAlso Not _senzaAudio Then
                 Dim dispositivo As Integer = TrovaMicrofono()
-                Dim uscita As WaveOutEvent = Nothing
-                If percorsoSottofondo <> "" AndAlso File.Exists(percorsoSottofondo) Then
-                    _lettoreSottofondo = New SottofondoAudio(percorsoSottofondo)
-                    _lettoreSottofondo.Ripeti = ImpostazioniMusica.LeggiBooleano("voce_ripeti_sottofondo", False)
-                    Dim volume As New VolumeSampleProvider(_lettoreSottofondo)
-                    Dim v As Single = Math.Max(0, Math.Min(100, ImpostazioniMusica.LeggiIntero("voce_volume_sottofondo", 60))) / 100.0F
-                    volume.Volume = v * v
-                    Dim mix As New MixingSampleProvider(WaveFormat.CreateIeeeFloatWaveFormat(48000, 2))
-                    mix.ReadFully = True
-                    mix.AddMixerInput(volume)
-                    uscita = New WaveOutEvent()
-                    uscita.DesiredLatency = 100
-                    uscita.NumberOfBuffers = 3
-                    uscita.Init(New SampleToWaveProvider(New LimitatoreMorbido(mix)))
-                    _uscita = uscita
-                End If
                 _acquisizione = New AcquisizioneVoce()
                 _istanteAudio = Stopwatch.GetTimestamp()
                 _acquisizione.Avvia(dispositivo, uscita)
-                If uscita IsNot Nothing Then uscita.Play()
             End If
+            If uscita IsNot Nothing Then uscita.Play()
             _inRegistrazione = True
             _inizioRegistrazione = Stopwatch.GetTimestamp()
             AvviaLimite()
@@ -420,6 +423,10 @@ Public NotInheritable Class SessioneFotocamera
         Catch ex As Exception
             _log.ScriviLog("SessioneFotocamera.IniziaRegistrazione: " & ex.Message & Environment.NewLine & ex.StackTrace)
             ChiudiAudio()
+            Try
+                If _motore IsNot Nothing Then _motore.FermaRegistrazione()
+            Catch
+            End Try
             AiutoMusica.Messaggio("Non è stato possibile avviare la registrazione: " & ex.Message)
             ripristina = True
         Finally
@@ -547,19 +554,20 @@ Public NotInheritable Class SessioneFotocamera
         effetti.Sottofondo = sottofondo
         Dim perLimite As Boolean = _fermataPerLimite
         _fermataPerLimite = False
-        Dim senzaAudio As Boolean = _senzaAudio OrElse campioni Is Nothing OrElse campioni.Length < frequenza \ 5
+        Dim audioNativo As Boolean = _motore IsNot Nothing AndAlso _motore.ConAudioNativo
+        Dim senzaAudio As Boolean = If(audioNativo, False, _senzaAudio OrElse campioni Is Nothing OrElse campioni.Length < frequenza \ 5)
+        Dim verticale As Boolean = ConfigurazioneFotocamera.Verticale()
         AggiornaRiga()
         Dim esito As String = ""
         Dim destinazione As String = ""
         Try
             Dim suonoFine As Task = Task.Run(Sub() SuoniFotocamera.SuonaFineVideo())   ' non si aspetta: il suono va insieme al lavoro
-            Await WGProcessoInCorso.EseguiAsync("Sto preparando il video, attendere",
-                Function() Task.Run(Sub()
+            Await WGProcessoInCorso.EseguiConPercentualeAsync("Sto preparando il video, attendere",
+                Function(riporta As Action(Of Integer)) Task.Run(Sub()
+                                        Dim avanzamento As New AvanzamentoLavoro(riporta)
                                         Dim tempi As New List(Of String)()
                                         Try
-                                            Dim ok As Boolean = FermaMotore()
-                                            ' l'anteprima riparte subito, mentre si prepara il video
-                                            AvviaMotore(False)
+                                            Dim ok As Boolean = If(_motore IsNot Nothing, _motore.FermaRegistrazione(), False)
                                             If Not ok Then
                                                 esito = "Il video non è stato salvato."
                                                 Return
@@ -567,11 +575,56 @@ Public NotInheritable Class SessioneFotocamera
                                             Dim sorgenteVideo As String = _fileVideo
                                             Directory.CreateDirectory(_cartellaNonSalvati)
                                             destinazione = AiutoMusica.PercorsoNuovo(_cartellaNonSalvati, "Video", ".mp4")
-                                            If senzaAudio Then
-                                                File.Copy(sorgenteVideo, destinazione, False)
+                                            Dim effettiServono As Boolean = effetti.Attivo OrElse sottofondo <> ""
+                                            If audioNativo AndAlso Not effettiServono Then
+                                                If verticale AndAlso FfmpegUtil.Percorso() <> "" Then
+                                                    Dim problemaTaglio As String = FfmpegUtil.RitagliaVerticale(sorgenteVideo, destinazione)
+                                                    If problemaTaglio <> "" Then
+                                                        File.Copy(sorgenteVideo, destinazione, False)
+                                                        _log.ScriviLog("SessioneFotocamera.TerminaRegistrazione (ritaglio): " & problemaTaglio)
+                                                    End If
+                                                Else
+                                                    File.Copy(sorgenteVideo, destinazione, False)
+                                                End If
+                                                avanzamento.Imposta(1)
                                                 Return
                                             End If
+                                            If senzaAudio Then
+                                                If verticale AndAlso FfmpegUtil.Percorso() <> "" Then
+                                                    Dim problemaTaglio As String = FfmpegUtil.RitagliaVerticale(sorgenteVideo, destinazione)
+                                                    If problemaTaglio <> "" Then File.Copy(sorgenteVideo, destinazione, False)
+                                                Else
+                                                    File.Copy(sorgenteVideo, destinazione, False)
+                                                End If
+                                                Return
+                                            End If
+                                            If audioNativo Then
+                                                Dim wavNativo As String = Path.Combine(_cartellaLavoro, "nativo-" & Guid.NewGuid().ToString("N") & ".wav")
+                                                tempi.Add(wavNativo)
+                                                Dim problemaNativo As String = FfmpegUtil.EstraiAudio(sorgenteVideo, wavNativo)
+                                                If problemaNativo <> "" Then
+                                                    esito = problemaNativo
+                                                    Return
+                                                End If
+                                                Using lettore As New WaveFileReader(wavNativo)
+                                                    frequenza = lettore.WaveFormat.SampleRate
+                                                    Dim byteAudio(CInt(lettore.Length) - 1) As Byte
+                                                    lettore.Read(byteAudio, 0, byteAudio.Length)
+                                                    ReDim campioni(byteAudio.Length \ 2 - 1)
+                                                    System.Buffer.BlockCopy(byteAudio, 0, campioni, 0, campioni.Length * 2)
+                                                End Using
+                                                a = WGDsp.FC / frequenza
+                                                d = 0.0
+                                                ritardoAudioMs = 0
+                                                latenzaVideo = 0.0
+                                                latenzaBase = 0.0
+                                            End If
+                                            effetti.CodaDopo = effetti.Intonazione = "canzone" AndAlso sottofondo <> "" AndAlso _uscitaUsata AndAlso IntonazioneCanzone.Disponibile()
+                                            ' le parti del lavoro: con l'intonazione sul brano è quasi tutto lì
+                                            Dim conIntonazione As Boolean = effetti.CodaDopo
+                                            avanzamento.Imposta(0)
                                             If effetti.Attivo Then campioni = EffettiVoce.Applica(campioni, frequenza, effetti)
+                                            avanzamento.Imposta(If(conIntonazione, 0.05, 0.2))
                                             Dim voceWav As String = Path.Combine(_cartellaLavoro, "voce-" & Guid.NewGuid().ToString("N") & ".wav")
                                             Dim mixWav As String = Path.Combine(_cartellaLavoro, "mix-" & Guid.NewGuid().ToString("N") & ".wav")
                                             tempi.Add(voceWav)
@@ -581,19 +634,41 @@ Public NotInheritable Class SessioneFotocamera
                                                 esito = problema
                                                 Return
                                             End If
+                                            ' la voce, ora a tempo con la canzone, si intona sulla melodia del cantante
+                                            If effetti.CodaDopo Then
+                                                Dim problemaIntonazione As String = IntonazioneCanzone.Applica(voceWav, sottofondo, effetti, avanzamento.Fase(0.1, 0.6))
+                                                If problemaIntonazione <> "" Then _log.ScriviLog("SessioneFotocamera.TerminaRegistrazione (intonazione): " & problemaIntonazione)
+                                            End If
                                             Dim fotogrammi As Long
                                             Using lettore As New WaveFileReader(voceWav)
                                                 fotogrammi = lettore.Length \ lettore.WaveFormat.BlockAlign
                                             End Using
-                                            problema = AllineatoreVoce.UnisciTracce(New List(Of String)() From {voceWav}, New List(Of Double)() From {1.0}, fotogrammi, sottofondo, ripeti, guadagnoSottofondo, mixWav)
+                                            problema = AllineatoreVoce.UnisciTracce(New List(Of String)() From {voceWav}, New List(Of Double)() From {1.0}, fotogrammi, sottofondo, ripeti, guadagnoSottofondo, mixWav,
+                                                                                    avanzamento.Fase(If(conIntonazione, 0.6, 0.3), 0.8))
                                             If problema <> "" Then
                                                 esito = problema
                                                 Return
                                             End If
                                             ' lo zero dell'audio unito è l'inizio del sottofondo, non l'apertura del microfono: si toglie dove la retta lo mette (d, meno la latenza), e si somma il ritardo della videocamera
                                             Dim zeroSottofondoMs As Double = If(_uscitaUsata, d * 1000.0 / WGDsp.FC - latenzaBase, 0.0)
-                                            problema = FfmpegUtil.UnisciVideoAudio(sorgenteVideo, CInt(Math.Round(ritardoAudioMs - zeroSottofondoMs + latenzaVideo)), mixWav, destinazione)
-                                            If problema <> "" Then esito = problema
+                                            Dim unito As String = destinazione
+                                            If verticale Then
+                                                unito = Path.Combine(_cartellaLavoro, "unito-" & Guid.NewGuid().ToString("N") & ".mp4")
+                                                tempi.Add(unito)
+                                            End If
+                                            problema = FfmpegUtil.UnisciVideoAudio(sorgenteVideo, CInt(Math.Round(ritardoAudioMs - zeroSottofondoMs + latenzaVideo)), mixWav, unito)
+                                            If problema <> "" Then
+                                                esito = problema
+                                            ElseIf verticale Then
+                                                Dim problemaTaglio As String = FfmpegUtil.RitagliaVerticale(unito, destinazione)
+                                                If problemaTaglio <> "" Then
+                                                    File.Copy(unito, destinazione, True)
+                                                    _log.ScriviLog("SessioneFotocamera.TerminaRegistrazione (ritaglio): " & problemaTaglio)
+                                                End If
+                                                avanzamento.Imposta(1)
+                                            Else
+                                                avanzamento.Imposta(1)
+                                            End If
                                         Catch ex As Exception
                                             _log.ScriviLog("SessioneFotocamera.TerminaRegistrazione: " & ex.Message & Environment.NewLine & ex.StackTrace)
                                             esito = "Non è stato possibile preparare il video: " & ex.Message

@@ -7,7 +7,7 @@
 ' espongono davvero, con i loro limiti, e si impostano. I valori scelti restano nella configurazione (cam_p_<sigla>, cam_a_<sigla>) e
 ' si rimettono a ogni apertura della fotocamera.
 '
-' I formati (risoluzioni e fotogrammi al secondo) si chiedono a ffmpeg, che li legge dal driver.
+' I formati (risoluzioni e fotogrammi al secondo) si chiedono alle API di Windows; se non rispondono, a ffmpeg.
 ' ============================================================================================
 Imports System
 Imports System.Collections.Generic
@@ -147,6 +147,12 @@ Public NotInheritable Class ControlliFotocamera
     ''' <summary>I controlli che la videocamera espone, con limiti e valori di adesso.</summary>
     Public Shared Function Elenco(nomeCamera As String) As List(Of ProprietaCamera)
         Dim risultato As New List(Of ProprietaCamera)()
+        Try
+            risultato = FotocameraWindows.ElencoControlli(nomeCamera)
+            If risultato IsNot Nothing AndAlso risultato.Count > 0 Then Return risultato
+        Catch exWin As Exception
+            _log.ScriviLog("ControlliFotocamera.Elenco (Windows API): " & exWin.Message)
+        End Try
         Dim filtro As Object = Nothing
         Try
             filtro = TrovaFiltro(nomeCamera)
@@ -203,6 +209,11 @@ Public NotInheritable Class ControlliFotocamera
 
     ''' <summary>Imposta un controllo: in automatico oppure al valore indicato. Restituisce vero se la videocamera l'ha accettato.</summary>
     Public Shared Function Imposta(nomeCamera As String, p As ProprietaCamera, valore As Integer, automatico As Boolean) As Boolean
+        Try
+            If FotocameraWindows.ImpostaControllo(nomeCamera, p, valore, automatico) Then Return True
+        Catch exWin As Exception
+            _log.ScriviLog("ControlliFotocamera.Imposta (Windows API): " & exWin.Message)
+        End Try
         Dim filtro As Object = Nothing
         Try
             filtro = TrovaFiltro(nomeCamera)
@@ -251,6 +262,8 @@ Public NotInheritable Class ControlliFotocamera
     Public Shared Function Formati(nomeCamera As String) As List(Of FormatoCamera)
         Dim risultato As New List(Of FormatoCamera)()
         Try
+            risultato = FotocameraWindows.Formati(nomeCamera)
+            If risultato.Count > 0 Then Return risultato
             If FfmpegUtil.Percorso() = "" Then Return risultato
             Dim codice As Integer
             Dim testo As String = FfmpegUtil.Esegui("-hide_banner -list_options true -f dshow -i video=" & FfmpegUtil.Virgolette(nomeCamera), codice, 20000)

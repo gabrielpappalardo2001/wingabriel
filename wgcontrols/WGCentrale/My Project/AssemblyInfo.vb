@@ -11,5 +11,6 @@ Imports System.Runtime.InteropServices
 <Assembly: InternalsVisibleTo("WGSchermate")>
 <Assembly: InternalsVisibleTo("WGAssistente")>
 <Assembly: InternalsVisibleTo("WinGabriel")>
+<Assembly: InternalsVisibleTo("WGScuola")>
 <Assembly: AssemblyVersion("1.0.0.0")>
 <Assembly: AssemblyFileVersion("1.0.0.0")>

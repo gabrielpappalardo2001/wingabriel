@@ -68,6 +68,7 @@
     <Import Include="System.Windows.Forms" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="IngressoComponente.vb" />
     <Compile Include="ElencoMedia.vb" />
     <Compile Include="MediaPlayerImpostazioni.vb" />
     <Compile Include="MediaUtil.vb" />

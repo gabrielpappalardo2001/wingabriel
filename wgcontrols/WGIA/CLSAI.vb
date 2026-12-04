@@ -240,16 +240,6 @@ Public Class CLSAi
         End Try
     End Function
 
-    Private Shared Function LeggiChiaveApi(provider As ProviderAi) As String
-        Try
-            If provider = ProviderAi.Groq Then Return WGDettatura.LeggiChiaveApiGroq()
-            Return WGDettatura.LeggiChiaveApiGemini()
-        Catch ex As Exception
-            log.ScriviLog($"CLSAi.LeggiChiaveApi: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
-            Return ""
-        End Try
-    End Function
-
     Public Shared Async Function ElencaModelliAsync(provider As ProviderAi) As Task(Of List(Of String))
         Try
             If provider = ProviderAi.Ovh Then Return Await WGAi.ElencaModelliAsync(WGAi.ProviderAi.Ovh, False)
@@ -306,7 +296,7 @@ Public Class CLSAi
                         Dim nomeCompleto As String = CStr(modello("name"))
                         If String.IsNullOrWhiteSpace(nomeCompleto) Then Continue For
                         Dim nomeBreve As String = nomeCompleto
-                        If nomeBreve.StartsWith("models/") Then nomeBreve = nomeBreve.Substring("models/".Length)
+                        If nomeBreve.StartsWith("models/", StringComparison.Ordinal) Then nomeBreve = nomeBreve.Substring("models/".Length)
                         If Not elenco.Contains(nomeBreve) Then elenco.Add(nomeBreve)
                     Next
                 End Using
@@ -532,7 +522,18 @@ Public Class CLSAi
             Using db As WGDatabase = ApriDatabase()
                 Dim parametri As New Dictionary(Of String, Object) From {{"@id", idConversazione}}
                 db.EseguiNonQuery("DELETE FROM " & NomeTabellaMessaggi & " WHERE IdConversazione = @id;", parametri)
-                Return db.EliminaRecord(NomeTabellaConversazioni, idConversazione)
+                Dim eliminata As Boolean = db.EliminaRecord(NomeTabellaConversazioni, idConversazione)
+                If eliminata AndAlso Not String.IsNullOrWhiteSpace(idConversazione) Then
+                    Try
+                        Dim cartellaAllegati As String = WGDatabase.CartellaDati(Path.Combine(NomeSottocartellaDati, "allegati", idConversazione))
+                        If Not String.IsNullOrWhiteSpace(cartellaAllegati) AndAlso Directory.Exists(cartellaAllegati) Then
+                            Directory.Delete(cartellaAllegati, True)
+                        End If
+                    Catch exAllegati As Exception
+                        log.ScriviLog($"CLSAi.EliminaConversazione (allegati): {exAllegati.Message}")
+                    End Try
+                End If
+                Return eliminata
             End Using
         Catch ex As Exception
             log.ScriviLog($"CLSAi.EliminaConversazione: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
@@ -570,11 +571,11 @@ Public Class CLSAi
             Dim tabella As DataTable = OttieniMessaggi(idConversazione)
             For Each riga As DataRow In tabella.Rows
                 _cronologia.Add(New MessaggioChat With {
-                    .Chiave = CStr(riga(WGDatabase.NomeColonnaChiavePredefinita)),
-                    .Ruolo = CStr(riga("Ruolo")),
-                    .Testo = CStr(riga("Testo")),
-                    .NomeFileAllegato = If(tabella.Columns.Contains("NomeFileAllegato"), CStr(riga("NomeFileAllegato")), ""),
-                    .PercorsoFileAllegato = If(tabella.Columns.Contains("PercorsoFileAllegato"), CStr(riga("PercorsoFileAllegato")), "")
+                    .Chiave = Convert.ToString(riga(WGDatabase.NomeColonnaChiavePredefinita)),
+                    .Ruolo = Convert.ToString(riga("Ruolo")),
+                    .Testo = Convert.ToString(riga("Testo")),
+                    .NomeFileAllegato = If(tabella.Columns.Contains("NomeFileAllegato"), Convert.ToString(riga("NomeFileAllegato")), ""),
+                    .PercorsoFileAllegato = If(tabella.Columns.Contains("PercorsoFileAllegato"), Convert.ToString(riga("PercorsoFileAllegato")), "")
                 })
             Next
         Catch ex As Exception
@@ -727,7 +728,15 @@ Public Class CLSAi
             Dim chiaveMessaggioUtente As String = AggiungiMessaggio(IdConversazioneCorrente, "utente", domanda, nomeFileAllegato, percorsoFileArchiviato)
             _cronologia.Add(New MessaggioChat With {.Chiave = chiaveMessaggioUtente, .Ruolo = "utente", .Testo = domanda, .NomeFileAllegato = nomeFileAllegato, .PercorsoFileAllegato = percorsoFileArchiviato})
 
+            Dim ctsPrecedente As CancellationTokenSource = _ctsRichiesta
             _ctsRichiesta = New CancellationTokenSource()
+            If ctsPrecedente IsNot Nothing Then
+                Try
+                    ctsPrecedente.Dispose()
+                Catch exCts As Exception
+                    log.ScriviLog($"CLSAi.InviaDomandaAsync (rilascio token precedente): {exCts.Message}")
+                End Try
+            End If
             Dim token As CancellationToken = _ctsRichiesta.Token
 
             Dim risultato As Tuple(Of String, String)
@@ -735,6 +744,7 @@ Public Class CLSAi
 
             If token.IsCancellationRequested Then Exit Sub
 
+            ' ripiego sugli altri motori configurati: ognuno riceve solo la propria chiave API, mai quella di un altro
             Dim primoTentativoFallito As Boolean = risultato Is Nothing OrElse String.IsNullOrEmpty(risultato.Item1)
             If primoTentativoFallito AndAlso Not providerSovrascritto.HasValue AndAlso String.IsNullOrWhiteSpace(modelloSovrascritto) Then
                 For Each altroProvider As ProviderAi In New ProviderAi() {ProviderAi.Gemini, ProviderAi.Groq, ProviderAi.Ovh, ProviderAi.Horde}
@@ -782,6 +792,7 @@ Public Class CLSAi
                 log.ScriviLog($"CLSAi.InterrogaConIstruzioniAsync (provider indicato): {exProvider.Message}{Environment.NewLine}{exProvider.StackTrace}")
             End Try
             Dim ordine As New List(Of ProviderAi)
+            ' prima il motore scelto, poi gli altri configurati: ognuno usa solo la propria chiave API
             If ChiaveApiConfigurata(preferito) Then ordine.Add(preferito)
             For Each altro As ProviderAi In New ProviderAi() {ProviderAi.Gemini, ProviderAi.Groq, ProviderAi.Ovh, ProviderAi.Horde}
                 If altro <> preferito AndAlso ChiaveApiConfigurata(altro) Then ordine.Add(altro)
@@ -1208,10 +1219,11 @@ Public Class CLSAi
             For indice As Integer = 0 To _cronologia.Count - 1
                 Dim turno As MessaggioChat = _cronologia(indice)
                 Dim ruolo As String = If(turno.Ruolo = "assistente", "model", "user")
-                Dim parti As New JArray()
-                parti.Add(New JObject From {{"text", turno.Testo}})
-
                 Dim eUltimoTurno As Boolean = (indice = _cronologia.Count - 1)
+                If Not eUltimoTurno AndAlso String.IsNullOrWhiteSpace(turno.Testo) Then Continue For
+                Dim parti As New JArray()
+                parti.Add(New JObject From {{"text", If(turno.Testo, "")}})
+
                 If eUltimoTurno AndAlso ruolo = "user" AndAlso Not String.IsNullOrWhiteSpace(uriAllegato) Then
                     parti.Add(New JObject From {
                         {"file_data", New JObject From {
@@ -1362,7 +1374,7 @@ Public Class CLSAi
             Next
             risultato = String.Join(Environment.NewLine, righe)
 
-            risultato = risultato.Replace("*", "").Replace("#", "")
+            risultato = risultato.Replace("*", "")
 
             Return risultato
         Catch ex As Exception
@@ -1406,9 +1418,10 @@ Public Class CLSAi
             For indice As Integer = 0 To _cronologia.Count - 1
                 Dim turno As MessaggioChat = _cronologia(indice)
                 Dim ruolo As String = If(turno.Ruolo = "assistente", "assistant", "user")
-                Dim contenuto As String = turno.Testo
+                Dim contenuto As String = If(turno.Testo, "")
 
                 Dim eUltimoTurno As Boolean = (indice = _cronologia.Count - 1)
+                If Not eUltimoTurno AndAlso String.IsNullOrWhiteSpace(contenuto) Then Continue For
                 If eUltimoTurno AndAlso ruolo = "user" AndAlso Not String.IsNullOrWhiteSpace(testoAllegatoInline) Then
                     contenuto = testoAllegatoInline & Environment.NewLine & Environment.NewLine & contenuto
                 End If
@@ -1770,6 +1783,10 @@ Public Class CLSAi
             If Not _disposedValue Then
                 If disposing Then
                     Annulla()
+                    If _ctsRichiesta IsNot Nothing Then
+                        _ctsRichiesta.Dispose()
+                        _ctsRichiesta = Nothing
+                    End If
                 End If
                 _disposedValue = True
             End If

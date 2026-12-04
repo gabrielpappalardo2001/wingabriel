@@ -81,6 +81,7 @@
     <Import Include="System.Threading.Tasks" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="IngressoComponente.vb" />
     <Compile Include="AccessoAccount.vb" />
     <Compile Include="RegistroErrori.vb" />
     <Compile Include="AmbienteBeta.vb" />

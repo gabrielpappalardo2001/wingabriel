@@ -1,0 +1,29 @@
+﻿Esportare e importare i dati
+
+Questa funzione serve per trasferire i tuoi dati e le tue impostazioni su un altro computer, oppure per ripristinarli dopo una reinstallazione. Questa funzione è diversa dal backup perché qui scegli manualmente dove salvare il file e puoi proteggerlo con una password.
+
+Esporta dati
+
+Nel {menu} premi Alt per aprire il menu delle opzioni e individua la voce "Esporta dati".
+
+1. Se sulla scrivania sono presenti file copiati, WinGabriel chiede "Vuoi esportare anche i file copiati sulla scrivania?".
+
+2. Scegli la cartella di destinazione del file. Se in quella cartella non è possibile scrivere, un messaggio lo segnala.
+
+3. WinGabriel chiede "Vuoi proteggere l'esportazione con una password? Senza la password il file non si potrà aprire.". Se rispondi di sì, inserisci la password e confermala ridigitandola. Le due password devono corrispondere. Se smarrisci la password, i dati non saranno recuperabili.
+
+4. Durante l'esportazione compare l'attesa "Esporto i dati di WinGabriel, attendi.". Al termine un messaggio indica la posizione in cui è stato salvato il file e il numero di file contenuti. Il file si chiama "dati-wingabriel" seguito da data e ora. Ha estensione zip se non è protetto da password, oppure estensione ".wgdati" se è protetto. Alcuni file in uso in quel momento potrebbero essere ignorati e il messaggio lo segnala.
+
+Importa dati
+
+Nel {menu} premi Alt per aprire il menu delle opzioni e individua la voce "Importa dati". Seleziona il file, inserisci la password se richiesto quando ascolti la voce "Password con cui sono protetti i dati esportati", e WinGabriel avverte che i file con lo stesso nome presenti nella cartella dei dati verranno sostituiti, chiedendo se continuare. Al termine un messaggio indica quanti file sono stati importati. È necessario chiudere e riaprire WinGabriel per applicare i dati importati. Se il file selezionato non corrisponde a un'esportazione di dati di WinGabriel, un messaggio lo segnala.
+
+Gestione della configurazione
+
+In Impostazioni, nella parte inferiore, sono presenti tre voci specifiche per la configurazione.
+
+"Esporta configurazione": salva le impostazioni in un file di configurazione, nella cartella selezionata.
+
+"Importa configurazione": acquisisce un file di configurazione scelto. Se il file non è una configurazione valida di WinGabriel, un messaggio lo segnala. Dopo l'importazione WinGabriel si riavvia.
+
+"Reinizializza configurazione": azzera le impostazioni per ricominciare la configurazione guidata e WinGabriel si riavvia.

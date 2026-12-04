@@ -963,7 +963,7 @@ final class Briscola
             $mondi = [];
             for ($r = 0; $r < 80; $r++) {
                 $pool = $ignote;
-                shuffle($pool);
+                $pool = (new \Random\Randomizer())->shuffleArray($pool);
                 $mano = array_slice($pool, 0, $h);
                 $mazzo = array_slice($pool, $h);
                 $mazzo[] = $st['briscola'];

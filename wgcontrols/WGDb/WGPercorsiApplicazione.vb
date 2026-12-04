@@ -32,6 +32,7 @@ Public NotInheritable Class WGPercorsiApplicazione
     Private Shared _browserMigrato As Boolean
 
     Private Shared Function CartellaLogSenzaSpostare() As String
+        If WGScuolaNucleo.ProgrammaScuola Then Return Path.Combine(WGScuolaNucleo.CartellaScuola(), "logs")
         If EInstallato() Then Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinGabriel", "logs")
         Return Path.Combine(CartellaProgramma(), "logs")
     End Function
@@ -137,7 +138,19 @@ Public NotInheritable Class WGPercorsiApplicazione
 
     ''' <summary>La cartella del programma, senza barra finale.</summary>
     Public Shared Function CartellaProgramma() As String
-        Return AppDomain.CurrentDomain.BaseDirectory.TrimEnd("\"c, "/"c)
+        Dim base As String = AppDomain.CurrentDomain.BaseDirectory.TrimEnd("\"c, "/"c)
+        ' Una libreria caricata da un altro programma (PowerShell, per esempio) ha come base la cartella di quel programma, anche
+        ' C:\Windows\System32\WindowsPowerShell: lì non si scrive e non ci sono i dati. In quel caso vale la cartella di questa libreria,
+        ' che in WinGabriel sta sempre accanto al programma.
+        Try
+            Dim windows As String = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd("\"c)
+            If windows <> "" AndAlso (base.Equals(windows, StringComparison.OrdinalIgnoreCase) OrElse base.StartsWith(windows & "\", StringComparison.OrdinalIgnoreCase)) Then
+                Dim libreria As String = Path.GetDirectoryName(GetType(WGPercorsiApplicazione).Assembly.Location)
+                If Not String.IsNullOrEmpty(libreria) Then Return libreria.TrimEnd("\"c, "/"c)
+            End If
+        Catch
+        End Try
+        Return base
     End Function
 
     Private Shared Function Uguali(a As String, b As String) As Boolean
@@ -149,12 +162,16 @@ Public NotInheritable Class WGPercorsiApplicazione
     End Function
 
     ''' <summary>Vero se il programma gira dalla cartella di installazione, Programmi\WinGabriel.</summary>
+    Public Shared Function NomeCartellaProgramma() As String
+        Return If(WGScuolaNucleo.ProgrammaScuola, "WinGabriel Scuola", "WinGabriel")
+    End Function
+
     Public Shared Function EInstallato() As Boolean
         Try
             Dim programma As String = CartellaProgramma()
             For Each cartella As Environment.SpecialFolder In New Environment.SpecialFolder() {Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86}
                 Dim programmi As String = Environment.GetFolderPath(cartella)
-                If programmi <> "" AndAlso Uguali(programma, Path.Combine(programmi, "WinGabriel")) Then Return True
+                If programmi <> "" AndAlso Uguali(programma, Path.Combine(programmi, NomeCartellaProgramma())) Then Return True
             Next
         Catch
         End Try
@@ -188,6 +205,8 @@ Public NotInheritable Class WGPercorsiApplicazione
 
     ''' <summary>La cartella della configurazione: nei dati locali dell'utente se il programma è installato, accanto al programma se è portatile.</summary>
     Public Shared Function CartellaConfig() As String
+        ' In modalità scuola la configurazione è propria, separata da quella personale.
+        If WGScuolaNucleo.Attiva Then Return WGScuolaNucleo.PreparaConfigurazioneScuola()
         Dim c As String
         If EInstallato() Then
             c = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinGabriel", "config")
@@ -202,7 +221,9 @@ Public NotInheritable Class WGPercorsiApplicazione
     ' locali dell'utente se il programma è installato, accanto al programma (cache) se è portatile. Prima stava in dati\cacke.
     Public Shared Function CartellaCache() As String
         Dim c As String
-        If EInstallato() Then
+        If WGScuolaNucleo.ProgrammaScuola Then
+            c = Path.Combine(WGScuolaNucleo.CartellaScuola(), "cache")
+        ElseIf EInstallato() Then
             c = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinGabriel", "cache")
         Else
             c = Path.Combine(CartellaProgramma(), "cache")
@@ -229,6 +250,8 @@ Public NotInheritable Class WGPercorsiApplicazione
     ' (%LocalAppData%\WinGabriel\browser) se il programma è installato, nella cartella del programma (browser) se è portatile. Prima stavano
     ' in dati\browsercache.
     Public Shared Function CartellaDatiBrowser() As String
+        ' In modalità scuola il browser ha accessi e cookie propri, separati da quelli personali.
+        If WGScuolaNucleo.Attiva Then Return WGScuolaNucleo.CartellaBrowserScuola()
         Dim c As String
         If EInstallato() Then
             c = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WinGabriel", "browser")
@@ -306,7 +329,6 @@ Public NotInheritable Class WGPercorsiApplicazione
                 Scrivi("Sposta (pulizia) " & origine & ": " & ex.Message)
                 Return False
             End Try
-            Scrivi("copiata " & origine & " in " & destinazione)
             Return True
         Catch ex As Exception
             Scrivi("Sposta " & origine & ": " & ex.Message)

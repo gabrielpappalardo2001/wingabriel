@@ -54,6 +54,7 @@ Public Module AvvioAmministratore
 
     Public Function PercorsoConfigurazione() As String
         Dim locale As String = WGDb.WGPercorsiApplicazione.PercorsoConfig()
+        If WGDb.WGScuolaNucleo.Attiva Then Return locale
         Try
             Dim cartella As String = AppDomain.CurrentDomain.BaseDirectory.TrimEnd("\"c)
             Dim installazione As String = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WinGabriel").TrimEnd("\"c)

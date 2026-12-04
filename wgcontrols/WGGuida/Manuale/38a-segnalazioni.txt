@@ -1,0 +1,33 @@
+﻿Le segnalazioni
+
+A cosa servono
+
+Le segnalazioni servono per segnalare a Gabriel, lo sviluppatore di WinGabriel, un problema, un suggerimento o qualsiasi altra cosa, direttamente dal programma.
+
+Dove si trovano
+
+Nel {menu} scegli la voce "Aiuto" e poi "Segnalazioni". Il menu "Aiuto" ha anche le voci "Manuale" e "Informazioni".
+
+Come scrivere una segnalazione
+
+Quando apri "Segnalazioni", trovi un modulo con due campi:
+
+"Tipo di segnalazione": per scegliere fra "Problema", "Suggerimento" o "Altro".
+
+"Segnalazione": il testo da scrivere, su più righe. Deve avere almeno dieci caratteri e al massimo tremila.
+
+Alla fine invii la segnalazione. Senti l'attesa "Invio della segnalazione in corso" e poi il messaggio "La segnalazione è stata inviata."
+
+Se l'invio non parte, un messaggio dice di controllare la connessione a internet e riprovare. Il testo scritto resta nel campo.
+
+Anonimato e regole sul testo
+
+La segnalazione parte senza nome, senza account e senza indirizzo. Arrivano a Gabriel soltanto il tipo di segnalazione, il testo e la versione di WinGabriel.
+
+Per questo il testo non può contenere nomi. Se scrivi il nome utente di Windows, il nome del computer, il nome completo dell'account o il nome utente dei giochi e della chat, la segnalazione viene rifiutata. Un messaggio dice quale nome è stato trovato e il testo resta nel campo, per toglierlo e riprovare.
+
+Vengono rifiutati anche gli indirizzi di posta elettronica, gli indirizzi internet, i numeri di telefono e le frasi con cui ti presenti.
+
+Nessuna risposta
+
+Puoi soltanto scrivere una segnalazione nuova. Non c'è un modo per ricevere una risposta. Per questo conviene spiegare bene il problema, scrivendo che cosa stavi facendo e che cosa è successo.

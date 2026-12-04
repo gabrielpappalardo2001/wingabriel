@@ -1,4 +1,4 @@
-' ============================================================================================
+﻿' ============================================================================================
 ' WGTraduttore - traduzione dei testi di WinGabriel
 ' ============================================================================================
 '
@@ -149,6 +149,19 @@ Public NotInheritable Class WGTraduttore
             log.ScriviLog("WGTraduttore.Scrivi " & chiave & ": " & ex.Message)
         End Try
     End Sub
+
+    ''' <summary>Vero se le altre funzioni (campi di testo, file, editor, browser, cambio di voce) possono usare il traduttore: sempre in
+    ''' WinGabriel; in WinGabriel scuola solo se l'insegnante l'ha acceso (di default è spento).</summary>
+    Public Shared ReadOnly Property FunzioniAttive As Boolean
+        Get
+            Try
+                Return WGDb.WGScuolaNucleo.TraduttoreConsentito
+            Catch ex As Exception
+                log.ScriviLog("WGTraduttore.FunzioniAttive: " & ex.Message)
+                Return False
+            End Try
+        End Get
+    End Property
 
     Public Shared Property Motore As String
         Get
@@ -310,6 +323,7 @@ Public NotInheritable Class WGTraduttore
     ''' voce e alla tabella braille di quella lingua. Non fa niente se la lingua e' la stessa di prima.</summary>
     Public Shared Sub ApplicaLinguaLettura(codiceLingua As String)
         Try
+            ' La voce e la tabella braille seguono la lingua anche nella scuola: il riconoscimento è sul computer, senza rete.
             Dim c As String = NormalizzaCodice(codiceLingua)
             If c = "" OrElse c = Automatica OrElse StessaLingua(c, _linguaApplicata) Then Return
             If CambioVoceAutomatico Then
@@ -424,6 +438,44 @@ Public NotInheritable Class WGTraduttore
     ''' origine vuota: rilevamento automatico se attivo, altrimenti la lingua di origine impostata.
     ''' destinazione vuota: la lingua di destinazione impostata.
     ''' </summary>
+    ''' <summary>
+    ''' Traduce sempre sul computer, con i modelli offline, qualunque sia il metodo scelto nelle impostazioni (serve a chi lavora senza
+    ''' internet, come la descrizione delle immagini dell'assistente). Restituisce il testo tradotto e l'errore (vuoto se è andata bene); se i
+    ''' modelli mancano parte lo scaricamento dal centro di controllo.
+    ''' </summary>
+    ''' <summary>
+    ''' Vero se i modelli offline per tradurre tra le due lingue ci sono già; se mancano fa partire lo scaricamento dal centro di controllo,
+    ''' che alla fine mostra avvisoPronto.
+    ''' </summary>
+    Public Shared Async Function OfflineProntoAsync(origine As String, destinazione As String, avvisoPronto As String) As Task(Of Boolean)
+        Try
+            Dim esito As String = Await WGMotoreTraduzioneOffline.PreparaAsync(origine, destinazione,
+                Sub(fine As String)
+                    Try
+                        If fine = "" AndAlso Not String.IsNullOrEmpty(avvisoPronto) Then WGCentroDiControllo.GetInstance().AvvisaUtente(avvisoPronto)
+                    Catch exAvviso As Exception
+                        log.ScriviLog("WGTraduttore.OfflineProntoAsync (avviso): " & exAvviso.Message)
+                    End Try
+                End Sub).ConfigureAwait(False)
+            If esito <> "" AndAlso esito <> WGMotoreTraduzioneOffline.ScaricamentoAvviato Then log.ScriviLog("WGTraduttore.OfflineProntoAsync: " & esito)
+            Return esito = ""
+        Catch ex As Exception
+            log.ScriviLog("WGTraduttore.OfflineProntoAsync: " & ex.ToString())
+            Return False
+        End Try
+    End Function
+
+    Public Shared Async Function TraduciOfflineAsync(testo As String, origine As String, destinazione As String) As Task(Of Tuple(Of String, String))
+        Try
+            Dim esito As Tuple(Of List(Of String), String) = Await WGMotoreTraduzioneOffline.TraduciAsync(New List(Of String) From {If(testo, "")}, origine, destinazione).ConfigureAwait(False)
+            If esito Is Nothing OrElse esito.Item1 Is Nothing OrElse esito.Item1.Count = 0 Then Return Tuple.Create("", If(esito IsNot Nothing, esito.Item2, "traduzione non riuscita"))
+            Return Tuple.Create(esito.Item1(0), "")
+        Catch ex As Exception
+            log.ScriviLog("WGTraduttore.TraduciOfflineAsync: " & ex.ToString())
+            Return Tuple.Create("", ex.Message)
+        End Try
+    End Function
+
     Public Shared Async Function TraduciAsync(testo As String, Optional origine As String = "", Optional destinazione As String = "") As Task(Of Risultato)
         Dim risultato As New Risultato()
         Try
@@ -822,7 +874,7 @@ Public NotInheritable Class WGTraduttore
     ''' <summary>File di testo che il traduttore sa leggere: testo semplice, docx, rtf, html. Mai i pdf.</summary>
     Public Shared Function FileTraducibile(percorso As String) As Boolean
         Try
-            If String.IsNullOrWhiteSpace(percorso) Then Return False
+            If Not FunzioniAttive OrElse String.IsNullOrWhiteSpace(percorso) Then Return False
             Return EstensioniTraducibili.Contains(Path.GetExtension(percorso).ToLowerInvariant())
         Catch ex As Exception
             log.ScriviLog("WGTraduttore.FileTraducibile: " & ex.Message)

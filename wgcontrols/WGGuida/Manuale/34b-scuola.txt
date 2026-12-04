@@ -1,0 +1,41 @@
+﻿WinGabriel Scuola
+
+WinGabriel Scuola è la versione di WinGabriel pensata per la scuola. Esiste in due modi.
+
+Primo modo
+
+Dentro WinGabriel vai in Impostazioni, scegli la voce "WinGabriel Scuola" e poi "Scarica WinGabriel Scuola". Il componente viene scaricato e controllato. Dopo l'installazione, nel menu principale compare la voce "Scuola", con "Materie", "Diario", "Calcolatrice", "Matematica" e, se l'intelligenza artificiale è configurata, "Ripasso". Si apre come ogni altro menu di WinGabriel e con Esc torni a WinGabriel. Nelle impostazioni, quando è installato, trovi "Apri WinGabriel Scuola", "Aggiorna WinGabriel Scuola" e "Rimuovi WinGabriel Scuola". Le materie e i documenti restano dove sono. Il componente ha aggiornamenti suoi, separati da quelli di WinGabriel.
+
+Secondo modo
+
+Il programma WinGabriel Scuola si apre da solo ed è sempre in modalità scuola. Ha impostazioni e dati suoi, separati da WinGabriel. Se WinGabriel c'è sullo stesso computer, WinGabriel Scuola riprende da lui voce, audio, braille, tastiera e gli account di sincronizzazione come Nextcloud e Filen, così casa e scuola restano allineate.
+
+Spazio dei dati e limiti
+
+In WinGabriel Scuola lo spazio dei dati è separato e vuoto. Posta, rubrica, agenda, note, dati riservati e cloud personali non si vedono. Internet è chiuso, compresa l'intelligenza artificiale e il traduttore, che di default sono spenti. Resta aperto solo il necessario per gli aggiornamenti e per i cloud scelti dallo studente. Il programma ha solo le funzioni della scuola: Materie, Diario, Editor, Gestione file, Calcolatrice, Matematica e Ripasso, più Impostazioni ed Esci. Non c'è il registro elettronico. Il materiale di Documenti\Scuola vale sia in WinGabriel sia in WinGabriel Scuola. L'editor, quando salvi con nome, offre "Salva nella materia" con l'elenco delle materie e "Salva in altro percorso".
+
+Menu dell'insegnante
+
+In WinGabriel Scuola vai in Impostazioni e scegli "Scuola". Le voci sono:
+
+Verifica per avviare o terminare la verifica.
+Intelligenza artificiale per scegliere se accenderla o spegnerla. Di default è spenta, e in verifica è sempre spenta.
+Traduttore per accenderlo o spegnerlo. Di default è spento, e in verifica è sempre spento.
+Internet per accenderlo o spegnerlo. In verifica è sempre spento.
+Menu principale per scegliere quali voci compaiono nel menu della scuola impostando attiva o disattiva.
+Password.
+Registro.
+Copia dello stato.
+Riavvia WinGabriel.
+
+Password dell'insegnante
+
+Se manca, WinGabriel Scuola chiede "Nessuna password dell'insegnante. Impostare una nuova password?". Poi chiede la nuova password e la ripetizione. In "Password" scegli "Imposta" o "Cambia", oppure "Togli" se è già presente. Dopo password sbagliate l'attesa si allunga.
+
+Verifica
+
+La verifica parte subito e riavvia il programma. Restano solo Editor, Gestione file, Calcolatrice, Impostazioni, Insegnante ed Esci. La cartella delle materie in Documenti\Scuola è chiusa e non compare negli elenchi. Internet, intelligenza artificiale e traduttore sono sempre spenti. Per finire la verifica vai su "Insegnante", poi scegli "Termina la verifica". Il programma chiede la password e si riavvia.
+
+Registro e sicurezza
+
+Il registro è un elenco con la data degli eventi, per esempio i tentativi di password sbagliata, e lo legge solo l'insegnante. La copia dello stato salva su file una copia delle scelte della scuola. Se qualcuno manomette le impostazioni della scuola, per esempio cancellando la password, WinGabriel Scuola passa alla modalità ristretta, uguale alla verifica. Il menu offre "Togli la restrizione", che richiede la password, o "Ripristina dalla copia dello stato", che richiede la copia salvata prima e la password. Ricorda che con un account Windows normale uno studente esperto può comunque provare ad aggirare i limiti. Conviene usare un account standard e limitare i permessi sulle cartelle.

@@ -57,7 +57,6 @@ Public NotInheritable Class WGBackup
     Public Const PrefissoArchivio As String = "WinGabriel-backup-"
     Public Const EstensioneArchivio As String = ".zip"
     Private Const NomeFileImpostazioni As String = "backup.xml"
-    Private Const NomeCartellaConfigurazione As String = "config"
     Private Const NomeCartellaDatiNellArchivio As String = "dati"
     Private Const NomeCartellaConfigNellArchivio As String = "config"
     Private Const NomeCartellaOriginiNellArchivio As String = "moduli"

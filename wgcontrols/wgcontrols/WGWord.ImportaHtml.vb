@@ -78,12 +78,6 @@ Partial Public Class WGWord
             End If
         End Sub
 
-        Public ReadOnly Property ImmaginiIgnorate As Integer
-            Get
-                Return _immaginiIgnorate
-            End Get
-        End Property
-
         Private Shared Function PulisciIdentificativo(valore As String) As String
             Try
                 If String.IsNullOrWhiteSpace(valore) Then Return ""
@@ -1037,6 +1031,27 @@ Partial Public Class WGWord
         End Function
 
     End Class
+
+    ''' <summary>
+    ''' Converte un codice HTML (paragrafi, titoli, tabelle) in un documento Word salvato nel percorso indicato, senza aprire l'editor.
+    ''' Lo usa il riconoscimento dei caratteri quando nel testo ci sono tabelle.
+    ''' </summary>
+    Public Shared Function SalvaHtmlComeDocumento(html As String, percorso As String) As Boolean
+        Try
+            If String.IsNullOrWhiteSpace(percorso) Then Return False
+            Dim importatore As New ImportatoreHtml(Nothing)
+            Dim elementi As List(Of DocElement) = importatore.Converti(If(html, ""))
+            If elementi Is Nothing OrElse elementi.Count = 0 Then
+                elementi = New List(Of DocElement)()
+                elementi.Add(New DocParagraph())
+            End If
+            WGWordUtils.SalvaDocumento(elementi, percorso)
+            Return System.IO.File.Exists(percorso)
+        Catch ex As Exception
+            Call New Logger().ScriviLog("WGWord.SalvaHtmlComeDocumento: " & ex.ToString())
+            Return False
+        End Try
+    End Function
 
     Public Function ImportaHtml(html As String, Optional titolo As String = "", Optional immaginiInline As Dictionary(Of String, Byte()) = Nothing) As Boolean
         Try

@@ -1,0 +1,39 @@
+﻿La sveglia
+
+Per impostare e gestire le sveglie vai nel {menu}, scegli la voce "Altre funzioni" e poi "Sveglia". Si apre un menu con due opzioni: "Nuova sveglia" e "Sveglie impostate".
+
+Impostare una sveglia
+
+"Nuova sveglia": apre un modulo che contiene i campi "Orario" e "Nome". Il campo del nome è facoltativo. Subito dopo scegli la ripetizione tra "Una volta sola", "Ogni giorno", "Dal lunedì al venerdì", "Sabato e domenica" e "Giorni a scelta".
+
+Se scegli "Giorni a scelta", trovi l'elenco dei giorni: Lunedì, Martedì, Mercoledì, Giovedì, Venerdì, Sabato e Domenica. Seleziona almeno un giorno.
+
+Se inserisci un orario non comprensibile, un messaggio ti avvisa. Quando completi la procedura, un messaggio dice "Sveglia impostata" seguito dalla descrizione.
+
+Gestire le sveglie
+
+"Sveglie impostate": apre l'elenco delle sveglie in memoria. Se non ce n'è nessuna, un messaggio dice "Non ci sono sveglie impostate".
+
+Premendo Alt su una sveglia nell'elenco compaiono le scelte "Elimina" e "Cambia modalità di risveglio".
+
+Modalità di risveglio
+
+Con "Cambia modalità di risveglio" scegli cosa ascoltare quando la sveglia suona. Le opzioni disponibili sono "Tono normale", "Brano musicale", "Stazione radio" e "Ultime notizie".
+
+Se selezioni "Stazione radio", scegli una radio tra quelle salvate nei preferiti. Se non ne trovi nessuna nei preferiti, un messaggio ti avvisa.
+
+Se selezioni "Ultime notizie", scegli un giornale tra quelli salvati. All'orario stabilito, la voce legge i titoli principali del giornale.
+
+Quando la sveglia suona
+
+All'orario stabilito si apre un menu intitolato "Sveglia delle" seguito dall'ora e dal nome. Il menu comprende le voci "Spegni" e "Rimanda di dieci minuti".
+
+Se non fai nulla, la sveglia si ferma automaticamente dopo cinque minuti.
+
+Funzionamento e sospensione
+
+Le sveglie restano salvate e riprendono a funzionare quando apri di nuovo WinGabriel. Il programma controlla le sveglie continuamente.
+
+WinGabriel è in grado di risvegliare il computer dalla sospensione, se le impostazioni di risparmio energetico di Windows lo permettono. Se il computer si riattiva entro mezz'ora dall'orario previsto, la sveglia suona lo stesso. Se il risveglio avviene più tardi, la sveglia viene saltata.
+
+Per lo spegnimento programmato del computer dopo un tempo a scelta c'è il Timer, descritto nel capitolo dei plugin.

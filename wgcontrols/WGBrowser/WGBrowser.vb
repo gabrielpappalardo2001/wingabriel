@@ -137,13 +137,6 @@ Public Class WGBrowser
         End Get
     End Property
 
-    Friend Shared ReadOnly Property CartellaArchitettura As String
-        Get
-            Dim nome As String = If(ArchitetturaArm, "arm64", If(Environment.Is64BitProcess, "x64", "x86"))
-            Return Path.Combine(CartellaBase, nome)
-        End Get
-    End Property
-
     Public Sub New()
         Try
             Me.SetStyle(ControlStyles.AllPaintingInWmPaint Or ControlStyles.UserPaint Or ControlStyles.OptimizedDoubleBuffer Or ControlStyles.Selectable, True)
@@ -375,12 +368,6 @@ Public Class WGBrowser
         End Get
     End Property
 
-    Public ReadOnly Property NumeroSchede As Integer
-        Get
-            Return _schede.Count
-        End Get
-    End Property
-
     Friend ReadOnly Property RegistroDownload As WGRegistroDownload
         Get
             Return _registroDownload
@@ -393,15 +380,25 @@ Public Class WGBrowser
         End Get
     End Property
 
+    ' Chi incolla un indirizzo da una pagina o da una posta si porta dietro spesso caratteri invisibili
+    ' (spazio a larghezza zero, segni di direzione): non sono spazi, quindi Trim non li toglie, ma l'indirizzo non si apre.
+    Private Shared Function PulisciIndirizzo(testo As String) As String
+        Dim sb As New System.Text.StringBuilder()
+        For Each c As Char In If(testo, "")
+            If Char.GetUnicodeCategory(c) <> System.Globalization.UnicodeCategory.Format Then sb.Append(c)
+        Next
+        Return sb.ToString().Trim()
+    End Function
+
     Public Shared Function SembraIndirizzo(testo As String) As Boolean
         Try
-            Dim t As String = If(testo, "").Trim()
+            Dim t As String = PulisciIndirizzo(testo)
             If t.Length = 0 OrElse t.Contains(" ") Then Return False
             Dim minuscolo As String = t.ToLowerInvariant()
-            If minuscolo.StartsWith("http://") OrElse minuscolo.StartsWith("https://") OrElse minuscolo.StartsWith("file:") OrElse minuscolo.StartsWith("about:") OrElse minuscolo.StartsWith("data:") Then Return True
-            If minuscolo.StartsWith("localhost") Then Return True
+            If minuscolo.StartsWith("http://", StringComparison.Ordinal) OrElse minuscolo.StartsWith("https://", StringComparison.Ordinal) OrElse minuscolo.StartsWith("file:", StringComparison.Ordinal) OrElse minuscolo.StartsWith("about:", StringComparison.Ordinal) OrElse minuscolo.StartsWith("data:", StringComparison.Ordinal) Then Return True
+            If minuscolo.StartsWith("localhost", StringComparison.Ordinal) Then Return True
             If t.Length > 2 AndAlso t(1) = ":"c Then Return True
-            Return t.Contains(".") AndAlso Not t.EndsWith(".") AndAlso Not t.StartsWith(".")
+            Return t.Contains(".") AndAlso Not t.EndsWith(".", StringComparison.Ordinal) AndAlso Not t.StartsWith(".", StringComparison.Ordinal)
         Catch ex As Exception
             Dim registro As New Logger()
             registro.ScriviLog("WGBrowser.SembraIndirizzo: " & ex.Message)
@@ -411,10 +408,10 @@ Public Class WGBrowser
 
     Public Shared Function NormalizzaIndirizzo(testo As String) As String
         Try
-            Dim t As String = If(testo, "").Trim()
+            Dim t As String = PulisciIndirizzo(testo)
             If t.Length = 0 Then Return WGImpostazioniBrowser.PaginaIniziale
             Dim minuscolo As String = t.ToLowerInvariant()
-            If minuscolo.StartsWith("http://") OrElse minuscolo.StartsWith("https://") OrElse minuscolo.StartsWith("file:") OrElse minuscolo.StartsWith("about:") OrElse minuscolo.StartsWith("data:") OrElse minuscolo.StartsWith("view-source:") Then Return t
+            If minuscolo.StartsWith("http://", StringComparison.Ordinal) OrElse minuscolo.StartsWith("https://", StringComparison.Ordinal) OrElse minuscolo.StartsWith("file:", StringComparison.Ordinal) OrElse minuscolo.StartsWith("about:", StringComparison.Ordinal) OrElse minuscolo.StartsWith("data:", StringComparison.Ordinal) OrElse minuscolo.StartsWith("view-source:", StringComparison.Ordinal) Then Return t
             If t.Length > 2 AndAlso t(1) = ":"c AndAlso File.Exists(t) Then Return New Uri(t).AbsoluteUri
             If SembraIndirizzo(t) Then Return "https://" & t
             Return WGImpostazioniBrowser.IndirizzoRicerca(t)
@@ -1562,8 +1559,8 @@ Public Class WGBrowser
             If scheda IsNot Nothing Then
                 AggiungiOpzione("Strumenti della pagina", Sub() MostraStrumentiPagina(scheda))
                 AggiungiOpzione("Impostazioni di questo sito", AddressOf scheda.MostraImpostazioniSito)
-                AggiungiOpzione(If(scheda.TraduzioneAttiva, "Mostra la pagina originale, Control Shift U", "Traduci la pagina " & WGTraduttore.ALingua(WGTraduttore.LinguaDestinazione) & ", Control Shift U"), AddressOf scheda.CommutaTraduzione)
-                If scheda.HostPagina <> "" Then
+                If WGTraduttore.FunzioniAttive Then AggiungiOpzione(If(scheda.TraduzioneAttiva, "Mostra la pagina originale, Control Shift U", "Traduci la pagina " & WGTraduttore.ALingua(WGTraduttore.LinguaDestinazione) & ", Control Shift U"), AddressOf scheda.CommutaTraduzione)
+                If WGTraduttore.FunzioniAttive AndAlso scheda.HostPagina <> "" Then
                     AggiungiOpzione(If(WGImpostazioniBrowser.SitoNonTradotto(scheda.HostPagina), "Consenti di nuovo la traduzione di " & scheda.HostPagina, "Non tradurre mai le pagine di " & scheda.HostPagina), AddressOf scheda.CommutaEccezioneTraduzione)
                 End If
                 AggiungiOpzione(If(scheda.ModalitaDirettaAttiva, "Disattiva il controllo completo alla pagina, F9", "Dai il controllo completo alla pagina, F9"), AddressOf scheda.CommutaModalitaDiretta)
@@ -1595,7 +1592,7 @@ Public Class WGBrowser
                     AggiungiOpzione("Descrivi l'immagine con l'intelligenza artificiale", AddressOf scheda.DescriviImmagineCorrente)
                     AggiungiOpzione("Riconosci il testo dell'immagine", AddressOf scheda.RiconosciTestoImmagineCorrente)
                 End If
-                AggiungiOpzione(If(scheda.TraduzioneAttiva, "Mostra il testo originale, Control Shift U", "Traduci il messaggio " & WGTraduttore.ALingua(WGTraduttore.LinguaDestinazione) & ", Control Shift U"), AddressOf scheda.CommutaTraduzione)
+                If WGTraduttore.FunzioniAttive Then AggiungiOpzione(If(scheda.TraduzioneAttiva, "Mostra il testo originale, Control Shift U", "Traduci il messaggio " & WGTraduttore.ALingua(WGTraduttore.LinguaDestinazione) & ", Control Shift U"), AddressOf scheda.CommutaTraduzione)
                 AggiungiOpzione("Leggi dall'inizio", AddressOf scheda.LeggiDallInizio)
                 AggiungiOpzione("Copia tutto il testo", AddressOf scheda.CopiaTestoPagina)
             End If
@@ -1752,7 +1749,7 @@ Public Class WGBrowser
             AggiungiVoce(menu, "Riconosci il testo della parte visibile", AddressOf scheda.RiconosciTestoVista)
             AggiungiVoce(menu, "Descrivi la parte visibile con l'intelligenza artificiale", AddressOf scheda.DescriviVista)
             AggiungiVoce(menu, "Riassumi la pagina con l'intelligenza artificiale", AddressOf scheda.RiassumiPagina)
-            AggiungiVoce(menu, "Traduci la pagina in italiano con l'intelligenza artificiale", AddressOf scheda.TraduciPagina)
+            If WGTraduttore.FunzioniAttive Then AggiungiVoce(menu, "Traduci la pagina in italiano con l'intelligenza artificiale", AddressOf scheda.TraduciPagina)
             AggiungiVoce(menu, "Riproduci i video della pagina con il lettore di WinGabriel, Control Shift V", Sub() scheda.RiproduciConWinGabriel(""))
             AggiungiVoce(menu, "Riproduci il video con il lettore della pagina, Control Shift Y", AddressOf scheda.RiproduciDallaPagina)
             AggiungiVoce(menu, "Inserisci una password salvata, Control Shift P", AddressOf scheda.InserisciPassword)
@@ -1961,11 +1958,11 @@ Public Class WGBrowser
         End Try
     End Sub
 
-    Private Async Sub ChiudiDopoSalvataggio()
+    Private Sub ChiudiDopoSalvataggio()
         Try
             If Not _modoLettore Then
-                Dim salvataggio As Task(Of Boolean) = WGAccessiSiti.SalvaAsync(Me)
-                Await Task.WhenAny(salvataggio, Task.Delay(4000))
+                ' I cookie si leggono dal profilo e non dalla finestra: il salvataggio va avanti da solo, anche a finestra chiusa.
+                Dim salvataggio As Task(Of Boolean) = WGAccessiSiti.SalvaAsync()
             End If
         Catch ex As Exception
             log.ScriviLog("WGBrowser.ChiudiDopoSalvataggio: " & ex.Message)

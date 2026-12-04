@@ -1,4 +1,4 @@
-Imports System.IO
+﻿Imports System.IO
 Imports System.Net
 Imports System.Security.Policy
 Imports System.Runtime.InteropServices
@@ -49,4 +49,8 @@ Public Enum TipoComandoVocale
     Meteo
     OraData
     ApriSezione
+    ControlloRiproduzione
+    ChiamaTelefono
+    RiproduciMixYoutube
+    DescriviAmbiente
 End Enum

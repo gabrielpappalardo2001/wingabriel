@@ -495,21 +495,10 @@ function verifica_credenziali(string $nome, ?string $auth, ?string $vecchia = nu
             }
             $buono = false;
             if (!ha_password($a)) {
-                // Nome utente vecchio, senza password: scrivendola gli viene assegnata. Senza non si entra.
-                if ($auth !== null) {
-                    $a['impronta'] = password_hash($auth, PASSWORD_DEFAULT);
-                    $a['v'] = 2;
-                    $buono = true;
-                } elseif ($vecchia !== null && $vecchia !== '') {
-                    if (strlen($vecchia) < 8 || strlen($vecchia) > 300) {
-                        errore('La password è troppo corta: servono almeno 8 caratteri.');
-                    }
-                    $a['impronta'] = password_hash(deriva_auth($vecchia, (string) $a['nome']), PASSWORD_DEFAULT);
-                    $a['v'] = 2;
-                    $buono = true;
-                } else {
-                    errore('Scrivi la password.', 401);
-                }
+                // Nome utente vecchio, senza password. Prima la password si assegnava a chi la scriveva per primo: chiunque poteva
+                // prendersi il nome utente di un altro. Ora non si entra: serve un nome utente nuovo.
+                password_verify((string) $auth, '$2y$10$5xG7R43ve8.v30wAqNbhn.BHg8KmwNi/S3kIGpELzNajY5EY0qAca');
+                errore('Nome utente o password non corretti.', 401);
             } else {
                 $nuovo = (int) ($a['v'] ?? 1) >= 2;
                 if ($nuovo) {

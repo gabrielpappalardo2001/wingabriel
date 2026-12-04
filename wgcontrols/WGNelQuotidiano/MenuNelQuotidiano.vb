@@ -6,8 +6,9 @@ Imports System.Threading.Tasks
 Imports wgcontrols
 
 ''' <summary>
-''' Menu "Nel Quotidiano": l'elenco degli articoli di nelquotidiano.news raccolti sul sito, dal più recente. Mentre si scarica l'elenco
-''' c'è il WGProcessoInCorso; con Invio su un articolo se ne scarica il testo (di nuovo con il WGProcessoInCorso) e si legge in un WGCampo.
+''' Menu "Nel Quotidiano": gli articoli di nelquotidiano.news raccolti sul sito, tutti insieme o sezione per sezione, in ordine di
+''' pubblicazione dal più recente. Mentre si scarica l'elenco c'è il WGProcessoInCorso; con Invio su un articolo se ne scarica il testo
+''' (di nuovo con il WGProcessoInCorso) e si legge in un WGCampo.
 ''' </summary>
 Public Class MenuNelQuotidiano
 
@@ -18,11 +19,12 @@ Public Class MenuNelQuotidiano
     Private _campoArticolo As WGCampo
     Private _articoli As New Dictionary(Of String, NelQuotidianoApi.VoceArticolo)(StringComparer.Ordinal)
 
-    ' Il menu di Nel Quotidiano: l'elenco degli articoli e la configurazione.
+    ' Il menu di Nel Quotidiano: l'elenco degli articoli, le sezioni e la configurazione.
     Public Sub Avvia()
         Try
             Dim menu As New WGMenu()
             menu.aggiungi("Elenco articoli", AddressOf ApriElencoArticoli)
+            menu.aggiungi("Sezioni", AddressOf ApriSezioni)
             menu.aggiungi("Configurazione", AddressOf MostraConfigurazione)
             menu.avvia(TITOLO_MENU, True)
         Catch ex As Exception
@@ -40,12 +42,62 @@ Public Class MenuNelQuotidiano
                 Messaggio("Non ci sono ancora articoli.")
                 Return
             End If
-            MostraElenco(elenco)
+            MostraElenco(elenco, TITOLO_MENU, True)
         Catch ex As Exception
             _logger.ScriviLog("MenuNelQuotidiano.ApriElencoArticoli: " & ex.ToString())
             Messaggio("Non è stato possibile aprire gli articoli di Nel Quotidiano.")
         End Try
     End Sub
+
+#Region "Sezioni"
+
+    ' L'elenco delle sezioni, nell'ordine del menu del sito, con il numero di articoli; Invio apre gli articoli della sezione.
+    Private Sub ApriSezioni()
+        Try
+            Dim sezioni As List(Of NelQuotidianoApi.VoceSezione) = Nothing
+            Dim elenco As List(Of NelQuotidianoApi.VoceArticolo) = Nothing
+            Dim errore As String = ""
+            Dim proc As New WGProcessoInCorso()
+            proc.Avvia("Sto scaricando le sezioni, attendi", False)
+            Try
+                sezioni = Task.Run(Function() NelQuotidianoApi.SezioniAsync()).GetAwaiter().GetResult()
+                elenco = Task.Run(Function() NelQuotidianoApi.ElencaAsync()).GetAwaiter().GetResult()
+            Catch ex As Exception
+                errore = MotivoErrore(ex)
+                _logger.ScriviLog("MenuNelQuotidiano.ApriSezioni scaricamento: " & ex.ToString())
+                sezioni = Nothing
+            Finally
+                Try
+                    proc.Fine()
+                Catch exFine As Exception
+                    _logger.ScriviLog("MenuNelQuotidiano.ApriSezioni fine: " & exFine.Message)
+                End Try
+            End Try
+            If sezioni Is Nothing OrElse elenco Is Nothing Then
+                Messaggio(If(errore.Length > 0, errore, "Non è stato possibile scaricare le sezioni. Controlla la connessione a internet e riprova."))
+                Return
+            End If
+            If sezioni.Count = 0 Then
+                Messaggio("Non ci sono ancora articoli.")
+                Return
+            End If
+            Dim menu As New WGMenu()
+            For Each s As NelQuotidianoApi.VoceSezione In sezioni
+                Dim sezione As String = s.Sezione
+                Dim nome As String = If(String.IsNullOrWhiteSpace(s.Nome), sezione, s.Nome.Trim())
+                Dim articoli As List(Of NelQuotidianoApi.VoceArticolo) = elenco.FindAll(Function(a) String.Equals(a.Sezione, sezione, StringComparison.OrdinalIgnoreCase))
+                If articoli.Count = 0 Then Continue For
+                menu.aggiungi(nome & ", " & If(articoli.Count = 1, "1 articolo", articoli.Count.ToString(CultureInfo.InvariantCulture) & " articoli"),
+                              Sub() MostraElenco(articoli, nome, False))
+            Next
+            menu.avvia("Sezioni", True)
+        Catch ex As Exception
+            _logger.ScriviLog("MenuNelQuotidiano.ApriSezioni: " & ex.ToString())
+            Messaggio("Non è stato possibile aprire le sezioni.")
+        End Try
+    End Sub
+
+#End Region
 
 #Region "Elenco"
 
@@ -74,13 +126,13 @@ Public Class MenuNelQuotidiano
         Return risultato
     End Function
 
-    Private Sub MostraElenco(elenco As List(Of NelQuotidianoApi.VoceArticolo))
+    Private Sub MostraElenco(elenco As List(Of NelQuotidianoApi.VoceArticolo), titolo As String, conSezione As Boolean)
         Try
             ChiudiElenco()
             _articoli.Clear()
             Dim voci As New Dictionary(Of String, String)(StringComparer.Ordinal)
             For Each a As NelQuotidianoApi.VoceArticolo In elenco
-                Dim etichetta As String = EtichettaArticolo(a)
+                Dim etichetta As String = EtichettaArticolo(a, conSezione)
                 If voci.ContainsKey(etichetta) Then etichetta &= " (" & a.Id.ToString(CultureInfo.InvariantCulture) & ")"
                 voci.Add(etichetta, a.Id.ToString(CultureInfo.InvariantCulture))
                 _articoli(a.Id.ToString(CultureInfo.InvariantCulture)) = a
@@ -93,7 +145,7 @@ Public Class MenuNelQuotidiano
             _lista.CaricaElementiMassivi(voci)
             AddHandler _lista.ElementoSelezionato, AddressOf ArticoloSelezionato
             AddHandler _lista.escPremuto, AddressOf ElencoEsc
-            _lista.impostaTitolo(TITOLO_MENU)
+            _lista.impostaTitolo(titolo)
             _lista.avvia()
         Catch ex As Exception
             _logger.ScriviLog("MenuNelQuotidiano.MostraElenco: " & ex.ToString())
@@ -101,10 +153,15 @@ Public Class MenuNelQuotidiano
         End Try
     End Sub
 
-    Private Shared Function EtichettaArticolo(a As NelQuotidianoApi.VoceArticolo) As String
-        Dim titolo As String = If(String.IsNullOrWhiteSpace(a.Titolo), "Senza titolo", a.Titolo.Trim())
-        If a.Data = DateTime.MinValue Then Return titolo
-        Return titolo & ", " & a.Data.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)
+    Private Shared Function EtichettaArticolo(a As NelQuotidianoApi.VoceArticolo, conSezione As Boolean) As String
+        Dim etichetta As String = If(String.IsNullOrWhiteSpace(a.Titolo), "Senza titolo", a.Titolo.Trim())
+        If conSezione AndAlso Not String.IsNullOrWhiteSpace(a.NomeSezione) Then etichetta &= ", " & a.NomeSezione.Trim()
+        If a.Data = DateTime.MinValue Then Return etichetta
+        Return etichetta & ", " & DataArticolo(a.Data, a.ConOra)
+    End Function
+
+    Private Shared Function DataArticolo(data As DateTime, conOra As Boolean) As String
+        Return data.ToString(If(conOra, "dd/MM/yyyy HH:mm", "dd/MM/yyyy"), CultureInfo.InvariantCulture)
     End Function
 
     Private Sub ElencoEsc(mittente As Object, e As EventArgs)
@@ -212,9 +269,12 @@ Public Class MenuNelQuotidiano
             ChiudiCampo()
             Dim testo As New StringBuilder()
             Dim intestazione As String = ""
-            If Not String.IsNullOrWhiteSpace(articolo.Autore) Then intestazione = articolo.Autore.Trim()
+            If Not String.IsNullOrWhiteSpace(articolo.NomeSezione) Then intestazione = articolo.NomeSezione.Trim()
+            If Not String.IsNullOrWhiteSpace(articolo.Autore) Then
+                intestazione = (If(intestazione.Length > 0, intestazione & ", ", "")) & articolo.Autore.Trim()
+            End If
             If articolo.Data <> DateTime.MinValue Then
-                intestazione = (If(intestazione.Length > 0, intestazione & ", ", "")) & articolo.Data.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)
+                intestazione = (If(intestazione.Length > 0, intestazione & ", ", "")) & DataArticolo(articolo.Data, articolo.ConOra)
             End If
             If intestazione.Length > 0 Then testo.Append(intestazione).Append(vbCrLf).Append(vbCrLf)
             testo.Append(articolo.Testo.Replace(vbCr, "").Replace(vbLf, vbCrLf))

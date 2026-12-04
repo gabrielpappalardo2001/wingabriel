@@ -1,0 +1,204 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<script>
+// Plugin di sistema di WinGabriel (nessuna interfaccia): dentro l'editor esegue i comandi che la pagina host gli manda, con l'Office JS API
+// documentata, tramite Asc.plugin.callCommand (il modo documentato per modificare il documento: le modifiche vanno agli altri utenti come
+// quelle scritte a mano). Questa copia del Document Server non include la libreria dei plugin (plugins.js): qui c'è solo l'avvio, cioè lo
+// scambio di messaggi con l'editor (initialize / plugin_init); callCommand e il resto li fornisce l'editor stesso.
+(function () {
+    window.Asc = window.Asc || {};
+    window.Asc.plugin = window.Asc.plugin || {};
+    window.Asc.scope = window.Asc.scope || {};
+    window.Asc.supportOrigins = {};
+    window.Asc.supportOrigins[window.location.origin] = true;
+    var P = window.Asc.plugin;
+    P.tr = function (t) { return t; };
+    P.attachEditorEvent = function (nome, f) { P['event_' + nome] = f.bind(P); window.parent.postMessage(JSON.stringify({ guid: P.guid, type: 'attachEvent', name: nome }), '*'); };
+    P.detachEditorEvent = function (nome) { delete P['event_' + nome]; window.parent.postMessage(JSON.stringify({ guid: P.guid, type: 'detachEvent', name: nome }), '*'); };
+    P.attachEvent = function (nome, f) { P._events = P._events || {}; P._events[nome] = f; };
+    P.detachEvent = function (nome) { if (P._events) delete P._events[nome]; };
+    P.onEvent = function (nome, dati) { if (P._events && P._events[nome]) P._events[nome].call(P, dati); };
+    window.addEventListener('message', function (c) {
+        if (typeof window.plugin_onMessage === 'function') {
+            if (window.Asc.supportOrigins[c.origin]) window.plugin_onMessage(c);
+            return;
+        }
+        if (typeof c.data !== 'string') return;
+        var e = {};
+        try { e = JSON.parse(c.data); } catch (x) { e = {}; }
+        if (e.type === 'plugin_init') {
+            window.Asc.supportOrigins[c.origin] = true;
+            (0, eval)(e.data);
+        }
+    }, false);
+    window.addEventListener('load', function () {
+        var x = new XMLHttpRequest();
+        x.open('get', './config.json', true);
+        x.responseType = 'json';
+        x.onload = function () {
+            var cfg = x.response;
+            if (typeof cfg === 'string') cfg = JSON.parse(cfg);
+            for (var k in cfg) if (Object.prototype.hasOwnProperty.call(cfg, k)) P[k] = cfg[k];
+            window.parent.postMessage(JSON.stringify({ type: 'initialize', guid: P.guid }), '*');
+        };
+        x.send();
+    });
+})();
+</script>
+</head>
+<body>
+<script>
+(function () {
+    var pronto = false;
+
+    function chiama(fn, calcola) {
+        return new Promise(function (ok) {
+            try { window.Asc.plugin.callCommand(fn, false, !!calcola, function (r) { ok(r === undefined ? '!comando senza esito' : r); }); }
+            catch (e) { ok('!' + e.message); }
+        });
+    }
+
+    // I comandi girano dentro l'editor: devono bastare a se stessi (non vedono le variabili di questa pagina) e ricevono i dati da Asc.scope.
+    function comandoLeggi() {
+        try { return Api.GetDocument().ToJSON(false, false, false, true, false, false); }
+        catch (e) { return '!' + e.message; }
+    }
+
+    function comandoStili() {
+        try {
+            var js = JSON.parse(Api.GetDocument().ToJSON(false, false, false, true, false, true)), out = {};
+            var st = js.styles || {};
+            for (var id in st) if (Object.prototype.hasOwnProperty.call(st, id) && st[id] && st[id].name) out[id] = st[id].name;
+            return JSON.stringify(out);
+        } catch (e) { return '!' + e.message; }
+    }
+
+    function comandoProva() {
+        try { var d = Api.GetDocument(); return (typeof d.ToJSON === 'function' && typeof Api.FromJSON === 'function' && d.GetElementsCount() >= 0) ? 'ok' : '!api'; }
+        catch (e) { return '!' + e.message; }
+    }
+
+    function comandoApplica() {
+        function contenitore(d, p) {
+            if (p.length === 1) return d;
+            var t = d.GetElement(p[0]);
+            if (!t || t.GetClassType() !== 'table') throw new Error('non è una tabella: ' + p.join('.'));
+            return t.GetRow(p[1]).GetCell(p[2]).GetContent();
+        }
+        function indice(p) { return p.length === 1 ? p[0] : p[3]; }
+        function impronta(s) {
+            var x = 5381;
+            for (var i = 0; i < s.length; i++) x = ((x << 5) + x + s.charCodeAt(i)) | 0;
+            return x + ':' + s.length;
+        }
+        // Posizioni dell'API in un paragrafo: carattere + indice del run (anche vuoto). Un'interruzione di pagina occupa una posizione dell'API ma non
+            // fa parte del testo di WinGabriel: conta zero nel testo e una posizione in più nell'API.
+        function mappa(par) {
+            var lung = [], extra = [], n = par.GetElementsCount(), tot = 0, pagine = 0;
+            for (var j = 0; j < n; j++) {
+                var e = par.GetElement(j);
+                if (e.GetClassType() !== 'run') throw new Error('il paragrafo contiene ' + e.GetClassType());
+                var t = e.GetText({}), l = t.length, pag = false;
+                if (l === 1 && t === '\r' && e.ToJSON(false).indexOf('"breakType":"page"') >= 0) { pag = true; l = 0; }
+                extra.push(pagine);
+                lung.push(l); tot += l;
+                if (pag) pagine++;
+            }
+            var posCar = function (L) {
+                var acc = 0;
+                for (var j = 0; j < lung.length; j++) { if (L < acc + lung[j]) return L + j + extra[j]; acc += lung[j]; }
+                var u = Math.max(lung.length - 1, 0);
+                return L + u + (extra.length ? extra[u] : 0);
+            };
+            return { lung: lung, n: n, tot: tot, posCar: posCar };
+        }
+        function eseguiOp(d, op) {
+            if (op.k === 't') {
+                var c0 = contenitore(d, op.p);
+                var par = c0.GetElement(indice(op.p));
+                var mp = mappa(par), n = mp.n, tot = mp.tot, posCar = mp.posCar;
+                if (op.da > tot || op.a > tot || op.a < op.da) throw new Error('posizioni fuori dal paragrafo (' + op.da + '-' + op.a + ' su ' + tot + ')');
+                var inizio = op.da > 0 ? posCar(op.da - 1) + 1 : 0;
+                if (op.a > op.da) par.GetRange(posCar(op.da), posCar(op.a - 1) + 1).Delete();
+                if (op.s) {
+                    if (tot === 0 || n === 0) par.AddText(op.s);
+                    else par.GetRange(inizio, inizio).AddText(op.s, 'before');
+                }
+            } else if (op.k === 'f') {
+                // Formattazione di un intervallo di caratteri: una proprietà alla volta, rifacendo ogni volta il conto delle posizioni
+                // (dopo ogni cambio i run si dividono e le posizioni dell'API slittano).
+                var parf = contenitore(d, op.p).GetElement(indice(op.p));
+                var intervallo = function () {
+                    var mf = mappa(parf);
+                    if (op.da < 0 || op.a > mf.tot || op.a <= op.da) throw new Error('intervallo fuori dal paragrafo (' + op.da + '-' + op.a + ' su ' + mf.tot + ')');
+                    return parf.GetRange(mf.posCar(op.da), mf.posCar(op.a - 1) + 1);
+                };
+                var pr = op.pr;
+                if (pr.b !== undefined) intervallo().SetBold(!!pr.b);
+                if (pr.i !== undefined) intervallo().SetItalic(!!pr.i);
+                if (pr.u !== undefined) intervallo().SetUnderline(!!pr.u);
+                if (pr.strike !== undefined) intervallo().SetStrikeout(!!pr.strike);
+                if (pr.caps !== undefined) intervallo().SetCaps(!!pr.caps);
+                if (pr.smallcaps !== undefined) intervallo().SetSmallCaps(!!pr.smallcaps);
+                if (pr.sz !== undefined) intervallo().SetFontSize(pr.sz);
+                if (pr.color !== undefined) { if (pr.color === null) intervallo().SetColor(0, 0, 0, true); else intervallo().SetColor(pr.color[0], pr.color[1], pr.color[2], false); }
+                if (pr.font !== undefined) intervallo().SetFontFamily(pr.font);
+                if (pr.va !== undefined) intervallo().SetVertAlign(pr.va);
+            } else if (op.k === 'r') {
+                var c = contenitore(d, op.p), k = indice(op.p);
+                var el = Api.FromJSON(op.json);
+                if (k + 1 >= c.GetElementsCount()) c.Push(el); else c.AddElement(k + 1, el);
+                c.RemoveElement(k);
+            } else if (op.k === 'i') {
+                var ci = contenitore(d, op.p), ki = indice(op.p);
+                var ni = Api.FromJSON(op.json);
+                if (ki >= ci.GetElementsCount()) ci.Push(ni); else ci.AddElement(ki, ni);
+            } else if (op.k === 'd') {
+                contenitore(d, op.p).RemoveElement(indice(op.p));
+            } else if (op.k === 'ar' || op.k === 'dr' || op.k === 'ac' || op.k === 'dc') {
+                var tb = d.GetElement(op.p[0]);
+                if (!tb || tb.GetClassType() !== 'table') throw new Error('non è una tabella: ' + op.p.join('.'));
+                if (op.k === 'ar') tb.AddRow(tb.GetCell(op.r, 0), !!op.prima);
+                else if (op.k === 'dr') tb.RemoveRow(tb.GetCell(op.r, 0));
+                else if (op.k === 'ac') tb.AddColumn(tb.GetCell(0, op.c), !!op.prima);
+                else tb.RemoveColumn(tb.GetCell(0, op.c));
+            } else if (op.k === 's') {
+                var ps = contenitore(d, op.p).GetElement(indice(op.p));
+                var stile = d.GetStyle(op.nome);
+                if (!stile) throw new Error('stile non trovato: ' + op.nome);
+                ps.SetStyle(stile);
+            } else {
+                throw new Error('operazione sconosciuta: ' + op.k);
+            }
+        }
+        try {
+            var d = Api.GetDocument(), lista = JSON.parse(Asc.scope.wgOps);
+            // Se nel frattempo il documento è cambiato (un altro utente ha scritto dopo la lettura), non si applica niente: si rifà il giro.
+            if (Asc.scope.wgAtteso && impronta(d.ToJSON(false, false, false, true, false, false)) !== Asc.scope.wgAtteso) return '!cambiato';
+            for (var i = 0; i < lista.length; i++) {
+                try { eseguiOp(d, lista[i]); }
+                catch (e) { return '!operazione ' + i + ' (' + lista[i].k + ' ' + lista[i].p.join('.') + '): ' + e.message; }
+            }
+            return 'ok';
+        } catch (e) { return '!' + e.message; }
+    }
+
+    window.Asc = window.Asc || {};
+    window.Asc.plugin = window.Asc.plugin || {};
+    window.Asc.plugin.init = function () {
+        pronto = true;
+        var host = window.top;
+        host.__wgPlugin = {
+            prova: function () { return chiama(comandoProva, false); },
+            leggi: function () { return chiama(comandoLeggi, false); },
+            stili: function () { return chiama(comandoStili, false); },
+            applica: function (ops, atteso) { window.Asc.scope = window.Asc.scope || {}; window.Asc.scope.wgOps = ops; window.Asc.scope.wgAtteso = atteso || ''; return chiama(comandoApplica, true); }
+        };
+    };
+    window.Asc.plugin.button = function () { };
+})();
+</script>
+</body>
+</html>

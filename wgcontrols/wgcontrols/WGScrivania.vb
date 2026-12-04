@@ -504,14 +504,6 @@ Public NotInheritable Class WGScrivania
         End Try
     End Sub
 
-    ''' <summary>Apre un elemento della scrivania dal suo identificatore; falso se non c'è più.</summary>
-    Public Shared Function ApriPerId(id As String) As Boolean
-        Dim e As Elemento = Trova(id)
-        If e Is Nothing OrElse e.Tipo = TipoGruppo Then Return False
-        Apri(e)
-        Return True
-    End Function
-
     ''' <summary>
     ''' Come ApriPerId, ma finisce quando l'apertura è finita: la ripresa della sessione la aspetta, così
     ''' i menu attraversati dal collegamento si aprono tutti mentre si è ancora in sottofondo.
@@ -800,10 +792,6 @@ Public NotInheritable Class WGScrivania
                                          .Aumenta = Sub() CambiaVolume(5),
                                          .Diminuisci = Sub() CambiaVolume(-5),
                                          .Invio = AddressOf CommutaMuto},
-            New VoceStatoGriglia() With {.Testo = Function() "Audio su " & WGUscitaAudio.NomeAttuale(), .ApreFinestra = True,
-                                         .Invio = Sub() WGUscitaAudio.PassaAlSuccessivo(),
-                                         .Aumenta = Sub() WGUscitaAudio.Scegli(),
-                                         .Diminuisci = Sub() WGUscitaAudio.Scegli()},
             New VoceStatoGriglia() With {.Testo = AddressOf TestoBatteria, .ApreFinestra = True, .Invio = Sub() WGStatoDispositivo.MostraBatteria()},
             New VoceStatoGriglia() With {.Testo = AddressOf TestoConnessione, .ApreFinestra = MenuWifiBarra IsNot Nothing OrElse ApriConnessione IsNot Nothing,
                                          .Invio = Sub()

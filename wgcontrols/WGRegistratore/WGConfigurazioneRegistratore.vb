@@ -144,6 +144,7 @@ Public NotInheritable Class ConfigurazioneRegistratore
             Dim menu As New WGMenu()
             Dim nomeIntonazione As String = If(imp.Intonazione = "autotune", "autotune", If(imp.Intonazione = "melodia", "correzione della melodia", "nessuna"))
             menu.aggiungi("Intonazione", Sub() Riapri(menu, AddressOf ScegliIntonazione))
+            menu.aggiungi("Voce originale", Sub() Riapri(menu, AddressOf ScegliVoceOriginale))
             menu.aggiungi("Forza della melodia", Sub() Riapri(menu, Sub() ConfigurazioneMusica.ScegliNumero("Forza della melodia", "voce_fx_melodia_forza", 100, 0, 100, 10, " per cento")))
             menu.aggiungi("Vibrato della melodia", Sub() Riapri(menu, Sub() ConfigurazioneMusica.ScegliNumero("Vibrato della melodia", "voce_fx_melodia_vibrato", 100, 0, 100, 10, " per cento")))
             menu.aggiungi("Scala", Sub() Riapri(menu, AddressOf ScegliScala))
@@ -215,9 +216,14 @@ Public NotInheritable Class ConfigurazioneRegistratore
             menu.aggiungi("Nessuna", Sub() ImpostaTesto(menu, "voce_fx_intonazione", "nessuna", "Intonazione: nessuna correzione."))
             menu.aggiungi("Melodia", Sub() ImpostaTesto(menu, "voce_fx_intonazione", "melodia", "Intonazione: correzione della melodia."))
             menu.aggiungi("Autotune", Sub() ImpostaTesto(menu, "voce_fx_intonazione", "autotune", "Intonazione: autotune."))
+            menu.aggiungi("Brano", Sub()
+                                        ImpostazioniMusica.Scrivi("voce_fx_intonazione", "canzone")
+                                        menu.chiudi()
+                                        AiutoMusica.Messaggio("Intonazione sul brano." & If(ModelliCanzone.Presenti(), "", " Modelli audio non presenti."))
+                                    End Sub)
             Dim attuale As String = ImpostazioniMusica.Leggi("voce_fx_intonazione", "nessuna")
-            menu.posiziona(If(attuale = "melodia", 1, If(attuale = "autotune", 2, 0)))
-            menu.avvia("Intonazione, ora " & If(attuale = "autotune", "autotune", If(attuale = "melodia", "correzione della melodia", "nessuna")), True)
+            menu.posiziona(If(attuale = "melodia", 1, If(attuale = "autotune", 2, If(attuale = "canzone", 3, 0))))
+            menu.avvia("Intonazione, ora " & If(attuale = "autotune", "autotune", If(attuale = "melodia", "correzione della melodia", If(attuale = "canzone", "brano", "nessuna"))), True)
         Catch ex As Exception
             log.ScriviLog("ConfigurazioneMusica.ScegliIntonazione: " & ex.Message)
         End Try
@@ -264,6 +270,37 @@ Public NotInheritable Class ConfigurazioneRegistratore
             menu.avvia("Nota, ora " & ImpostazioniEffettiVoce.NomiNote(Math.Max(0, Math.Min(11, ImpostazioniMusica.LeggiIntero("voce_fx_tonica", 0)))), True)
         Catch ex As Exception
             log.ScriviLog("ConfigurazioneMusica.ScegliTonica: " & ex.Message)
+        End Try
+    End Sub
+
+    ''' <summary>La voce originale del brano nel risultato finale (audio e video): attenuata sotto la voce registrata, rimossa o invariata.</summary>
+    Private Shared Sub ScegliVoceOriginale()
+        Try
+            Dim menu As New WGMenu()
+            menu.aggiungi("Attenuata", Sub() ImpostaTesto(menu, "voce_cantante", "abbassa", "Voce originale attenuata."))
+            menu.aggiungi("Rimossa", Sub() ImpostaTesto(menu, "voce_cantante", "togli", "Voce originale rimossa."))
+            menu.aggiungi("Invariata", Sub() ImpostaTesto(menu, "voce_cantante", "lascia", "Voce originale invariata."))
+            Dim attuale As String = ImpostazioniMusica.Leggi("voce_cantante", "abbassa")
+            menu.posiziona(If(attuale = "togli", 1, If(attuale = "lascia", 2, 0)))
+            menu.avvia("Voce originale, ora " & If(attuale = "togli", "rimossa", If(attuale = "lascia", "invariata", "attenuata")), True)
+        Catch ex As Exception
+            log.ScriviLog("ConfigurazioneRegistratore.ScegliVoceOriginale: " & ex.Message)
+        End Try
+    End Sub
+
+    ''' <summary>I modelli audio (separazione della voce e melodia), dalle impostazioni dell'intelligenza artificiale: se mancano, lo scaricamento parte in sottofondo nel centro di controllo.</summary>
+    Public Shared Sub ModelliAudio()
+        Try
+            If ModelliCanzone.Presenti() Then
+                AiutoMusica.Messaggio("Modelli audio presenti.")
+            ElseIf ModelliCanzone.InScaricamento() Then
+                AiutoMusica.Messaggio("Modelli audio in scaricamento nel centro di controllo.")
+            Else
+                Dim esito As String = ModelliCanzone.Scarica()
+                AiutoMusica.Messaggio(If(esito = "", "Scaricamento dei modelli audio avviato nel centro di controllo, circa 430 megabyte.", esito))
+            End If
+        Catch ex As Exception
+            log.ScriviLog("ConfigurazioneRegistratore.ModelliAudio: " & ex.Message)
         End Try
     End Sub
 

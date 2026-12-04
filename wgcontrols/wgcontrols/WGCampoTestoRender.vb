@@ -1805,11 +1805,17 @@ FineInserimento:
                 If Not String.IsNullOrWhiteSpace(tradotto) Then _sintesiVocale.LeggiTesto(tradotto)
             ElseIf eco = "2" OrElse eco = "3" Then
                 If Char.IsPunctuation(c) Then
+                    ' La parola è quella subito prima del segno appena scritto, senza il segno e senza i segni di prima:
+                    ' altrimenti scrivendo "https://" i due punti e la barra verrebbero riletti a ogni segno successivo.
                     Dim testo As String = TestoPiatto()
-                    Dim inizio As Integer = TrovaInizioParolaPrecedente(_caretPos)
+                    Dim fine As Integer = Math.Min(_caretPos - 1, testo.Length)
+                    Dim inizio As Integer = Math.Max(fine, 0)
+                    While inizio > 0 AndAlso Not Char.IsWhiteSpace(testo(inizio - 1)) AndAlso Not Char.IsPunctuation(testo(inizio - 1)) AndAlso Not Char.IsSymbol(testo(inizio - 1))
+                        inizio -= 1
+                    End While
                     Dim parola As String = ""
-                    If _caretPos > inizio AndAlso inizio >= 0 AndAlso _caretPos <= testo.Length Then
-                        parola = testo.Substring(inizio, _caretPos - inizio).Trim()
+                    If fine > inizio AndAlso inizio >= 0 Then
+                        parola = testo.Substring(inizio, fine - inizio).Trim()
                     End If
                     If parola.Length > 0 Then
                         If eco = "3" AndAlso leggiPunteggiatura Then

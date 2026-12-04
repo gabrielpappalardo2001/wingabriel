@@ -66,7 +66,6 @@ Partial Public Class WGContenitore
     Private Const POSIZIONE_VERTICALE_BARRA_PROGRESSO As Double = 0.72
 
     Private Const WS_CHILD As Integer = &H40000000
-    Private Const WS_VISIBLE As Integer = &H10000000
     Private Const WS_DISABLED As Integer = &H8000000
     Private Const SS_LEFT As Integer = &H0
     Private Const SS_NOPREFIX As Integer = &H80
@@ -202,6 +201,7 @@ Partial Public Class WGContenitore
     End Property
 
     Public Sub New()
+        WGDb.WGAccessoNucleo.Richiedi()
         Try
             Me.SetStyle(ControlStyles.AllPaintingInWmPaint Or ControlStyles.OptimizedDoubleBuffer Or ControlStyles.ResizeRedraw, True)
             Me.FormBorderStyle = FormBorderStyle.None
@@ -655,6 +655,13 @@ Partial Public Class WGContenitore
                 Me.Invoke(New Action(Of Control)(AddressOf MostraControllo), controllo)
                 Return
             End If
+            ' Un controllo con la finestra già creata su un altro thread non può entrare nel contenitore (Windows lo vieta):
+            ' si scrive chi è, per correggere chi lo crea, invece di bloccare l'interfaccia con un errore a metà.
+            If controllo.IsHandleCreated AndAlso controllo.InvokeRequired Then
+                _log.ScriviLog("MostraControllo: " & controllo.GetType().FullName & " ha la finestra creata su un altro thread, non si può mostrare." &
+                               Environment.NewLine & Environment.StackTrace)
+                Return
+            End If
 
             If EControlloAttesa(controllo) Then
                 ' Attesa di un'applicazione riaperta in sottofondo: resta dietro, senza pannello, voce né
@@ -748,7 +755,7 @@ Partial Public Class WGContenitore
             ForzaFocusControllo(controllo)
             AssicuraPrimoPiano()
         Catch ex As Exception
-            _log.ScriviLog("MostraControllo: " & ex.Message)
+            _log.ScriviLog("MostraControllo (" & If(controllo Is Nothing, "", controllo.GetType().FullName) & "): " & ex.ToString())
         End Try
     End Sub
 
@@ -1548,6 +1555,8 @@ Partial Public Class WGContenitore
                 End If
             End SyncLock
             _istanteUltimaRimozione = DateTime.Now
+            ' Chiusa con Esc: lo stesso Esc non deve arrivare anche alla schermata che sta sotto.
+            If WGTastiera.EscPremuto Then SegnaChiusuraSovrapposizione()
             DopoRimozioneApplicazione(controllo)
             ProseguiChiusuraDopoRimozione(controllo)
 

@@ -9,6 +9,12 @@
 Partial Public Class WGWord
     Implements IWGBrailleCampo
     Implements IWGBrailleCampoAttributi
+    Implements IWGBrailleCampoMatematica
+
+    ''' <summary>Vero se la riga mostrata sulla barra è matematica (ha una formula o la modalità matematica è accesa).</summary>
+    Public Function BrailleInMatematica() As Boolean Implements IWGBrailleCampoMatematica.BrailleInMatematica
+        Return ContestoMatematico()
+    End Function
 
     Public ReadOnly Property BrailleModificabile As Boolean Implements IWGBrailleCampo.BrailleModificabile
         Get

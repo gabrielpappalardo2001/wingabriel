@@ -113,8 +113,9 @@ Public Class MenuAi
             _menuConversazioniElenco.multiselezioneConsentita = False
             _menuConversazioniElenco.impostaTitolo("Scegli una conversazione")
             For Each riga As DataRow In tabella.Rows
-                Dim id As String = CStr(riga(WGDatabase.NomeColonnaChiavePredefinita))
-                Dim titolo As String = CStr(riga("Titolo"))
+                Dim id As String = Convert.ToString(riga(WGDatabase.NomeColonnaChiavePredefinita))
+                Dim titolo As String = Convert.ToString(riga("Titolo"))
+                If String.IsNullOrWhiteSpace(titolo) Then titolo = "Conversazione senza titolo"
                 _menuConversazioniElenco.aggiungiElemento(titolo, id)
             Next
             AddHandler _menuConversazioniElenco.escPremuto, AddressOf ChiudiMenuConversazioniElenco
@@ -165,9 +166,9 @@ Public Class MenuAi
         Try
             Dim elementi As List(Of String) = _menuConversazioniElenco.ottieniElementi()
             If elementi.Count = 0 Then Return
-            CLSAi.ImpostaPreferita(elementi(0), True)
+            Dim riuscito As Boolean = CLSAi.ImpostaPreferita(elementi(0), True)
             Dim msg As New WGMessaggi()
-            msg.Messaggio("Conversazione aggiunta ai preferiti.")
+            msg.Messaggio(If(riuscito, "Conversazione aggiunta ai preferiti.", "Non è stato possibile aggiungere la conversazione ai preferiti."))
             msg.ShowDialog()
         Catch ex As Exception
             log.ScriviLog($"MenuAi.OpzioneAggiungiPreferiti: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
@@ -178,9 +179,9 @@ Public Class MenuAi
         Try
             Dim elementi As List(Of String) = _menuConversazioniElenco.ottieniElementi()
             If elementi.Count = 0 Then Return
-            CLSAi.ImpostaPreferita(elementi(0), False)
+            Dim riuscito As Boolean = CLSAi.ImpostaPreferita(elementi(0), False)
             Dim msg As New WGMessaggi()
-            msg.Messaggio("Conversazione tolta dai preferiti.")
+            msg.Messaggio(If(riuscito, "Conversazione tolta dai preferiti.", "Non è stato possibile togliere la conversazione dai preferiti."))
             msg.ShowDialog()
         Catch ex As Exception
             log.ScriviLog($"MenuAi.OpzioneTogliPreferiti: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
@@ -192,10 +193,10 @@ Public Class MenuAi
             Dim elementi As List(Of String) = _menuConversazioniElenco.ottieniElementi()
             If elementi.Count = 0 Then Return
             Dim id As String = elementi(0)
-            CLSAi.EliminaConversazione(id)
-            _menuConversazioniElenco.RimuoviElemento(id)
+            Dim eliminata As Boolean = CLSAi.EliminaConversazione(id)
+            If eliminata Then _menuConversazioniElenco.RimuoviElemento(id)
             Dim msg As New WGMessaggi()
-            msg.Messaggio("Conversazione eliminata.")
+            msg.Messaggio(If(eliminata, "Conversazione eliminata.", "Non è stato possibile eliminare la conversazione."))
             msg.ShowDialog()
         Catch ex As Exception
             log.ScriviLog($"MenuAi.OpzioneEliminaConversazione: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
@@ -442,6 +443,8 @@ Public Class MenuAi
         Try
             Dim domanda As String = If(_campiNuovaDomanda IsNot Nothing, _campiNuovaDomanda.RecuperaValore("domanda"), "")
             PuliziaComposizioneDomanda()
+
+            If _clsAi Is Nothing Then Return
 
             If String.IsNullOrWhiteSpace(domanda) Then
                 TornaAllaConversazione()

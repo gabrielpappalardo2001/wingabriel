@@ -88,14 +88,6 @@ Friend NotInheritable Class ScambioDati
         Return DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
     End Function
 
-    Private Shared Function PercorsiUguali(a As String, b As String) As Boolean
-        Try
-            Return String.Equals(Path.GetFullPath(a).TrimEnd("\"c), Path.GetFullPath(b).TrimEnd("\"c), StringComparison.OrdinalIgnoreCase)
-        Catch
-            Return False
-        End Try
-    End Function
-
     ' ------------------------------------------------------------------------------------------
     ' Dati
     ' ------------------------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-Imports System.ComponentModel
+﻿Imports System.ComponentModel
 Imports System.Diagnostics
 Imports System.Drawing
 Imports System.Drawing.Drawing2D
@@ -107,7 +107,6 @@ Partial Public Class WGCampoMovimento
     Private _anchorPoint As Integer = -1
     Private _posizioneVirtualeVerticale As Integer = 0
 
-    Private offsetLetturaContinua As Integer = 0
     Private _inLetturaContinuaValore As Boolean = False
     ' La lettura continua (F8) e' una proprieta' perche' il braille deve saperne l'inizio e la fine.
     Private Property inLetturaContinua As Boolean
@@ -144,7 +143,6 @@ Partial Public Class WGCampoMovimento
     Private Shared Function GetKeyboardState(lpKeyState As Byte()) As Boolean
     End Function
 
-    Private Const VK_RMENU As Integer = &HA5
 
     Public Event RichiestaChiusura As EventHandler
     ''' <summary>Invio premuto in un campo di sola lettura: il campo che lo contiene decide che cosa farne.</summary>
@@ -155,6 +153,7 @@ Partial Public Class WGCampoMovimento
     Public Event RichiestaVerificaTarget As RichiestaVerificaTargetEventHandler
 
     Public Sub New()
+        WGDb.WGAccessoNucleo.Richiedi()
         Try
             WGBraille.Collega(Me)
             tempoAvvio = DateTime.Now

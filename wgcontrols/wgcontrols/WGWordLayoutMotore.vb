@@ -35,7 +35,6 @@ Public Class WGWordLayoutMotore
     Private Const LOGPIXELSY As Integer = 90
 
     Public Const ALTEZZA_RIGA_MINIMA As Integer = 20
-    Public Const LARGHEZZA_INDENT As Integer = 40
     Public Const MARGINE_MISURA As Integer = 10
     Public Const SOGLIA_SPEZZA As Integer = 30
 

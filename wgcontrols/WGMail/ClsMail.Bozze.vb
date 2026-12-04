@@ -174,6 +174,10 @@ Partial Public Class CLSMail
 
     Public Function InviaMessaggioCompleto(chiaveAccount As String, contenuto As ContenutoMessaggio) As Boolean
         _ultimoErrore = ""
+        If Not InvioConsentito() Then
+            _ultimoErrore = TestoNonConsentito
+            Return False
+        End If
         Try
             Dim impostazioni As ImpostazioniAccountMail = OttieniAccount(chiaveAccount)
             If impostazioni Is Nothing Then

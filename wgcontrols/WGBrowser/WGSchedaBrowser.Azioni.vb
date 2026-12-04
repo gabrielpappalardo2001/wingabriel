@@ -416,7 +416,7 @@ Partial Public Class WGSchedaBrowser
     Private Shared Sub AggiungiEstensioneUnica(estensioni As List(Of String), estensione As String)
         Try
             Dim valore As String = If(estensione, "").Trim().ToLowerInvariant()
-            If valore.Length < 2 OrElse Not valore.StartsWith(".") Then Return
+            If valore.Length < 2 OrElse Not valore.StartsWith(".", StringComparison.Ordinal) Then Return
             If Not estensioni.Contains(valore) Then estensioni.Add(valore)
         Catch ex As Exception
             Dim registro As New Logger()
@@ -482,8 +482,8 @@ Partial Public Class WGSchedaBrowser
                     If String.IsNullOrWhiteSpace(filtro) Then Continue For
                     For Each parte As String In filtro.Split(New Char() {";"c, ","c, " "c, "|"c}, StringSplitOptions.RemoveEmptyEntries)
                         Dim voce As String = parte.Trim().ToLowerInvariant()
-                        If voce.StartsWith("*.") Then voce = voce.Substring(1)
-                        If voce.StartsWith(".") AndAlso voce.Length > 1 Then
+                        If voce.StartsWith("*.", StringComparison.Ordinal) Then voce = voce.Substring(1)
+                        If voce.StartsWith(".", StringComparison.Ordinal) AndAlso voce.Length > 1 Then
                             AggiungiEstensioneUnica(estensioni, voce)
                         ElseIf voce.Contains("/") Then
                             For Each estensione As String In EstensioniDaTipo(voce)
@@ -1994,7 +1994,7 @@ Partial Public Class WGSchedaBrowser
             Dim valore As JToken = Await EseguiNelFrameAttivoAsync("location.href")
             If valore Is Nothing Then Return ""
             Dim host As String = WGArchivioBrowser.HostDi(valore.ToString()).ToLowerInvariant()
-            If host.StartsWith("www.") Then host = host.Substring(4)
+            If host.StartsWith("www.", StringComparison.Ordinal) Then host = host.Substring(4)
             Return host
         Catch ex As Exception
             log.ScriviLog("WGSchedaBrowser.HostFrameAttivoAsync: " & ex.Message)
@@ -2007,14 +2007,14 @@ Partial Public Class WGSchedaBrowser
             If credenziale Is Nothing Then Return
             Dim hostAttivo As String = Await HostFrameAttivoAsync()
             Dim hostScheda As String = WGArchivioBrowser.HostDi(_indirizzo).ToLowerInvariant()
-            If hostScheda.StartsWith("www.") Then hostScheda = hostScheda.Substring(4)
+            If hostScheda.StartsWith("www.", StringComparison.Ordinal) Then hostScheda = hostScheda.Substring(4)
             If hostAttivo = "" OrElse hostAttivo <> hostScheda Then
                 lettura.LeggiTesto("Il campo è in una parte della pagina che appartiene a un altro sito" & If(hostAttivo <> "", ", " & hostAttivo, "") & ": la password non si inserisce")
                 Return
             End If
             ' Si compila solo se il documento attivo è dello stesso sito della pagina: mai dentro una cornice di un altro sito (per esempio una pubblicità).
             Dim hostPagina As String = WGArchivioBrowser.HostDi(_indirizzo).ToLowerInvariant()
-            If hostPagina.StartsWith("www.") Then hostPagina = hostPagina.Substring(4)
+            If hostPagina.StartsWith("www.", StringComparison.Ordinal) Then hostPagina = hostPagina.Substring(4)
             Dim script As String = "(location.hostname.toLowerCase().replace(/^www\./, '') === " & JsonConvert.SerializeObject(hostPagina) & " && window.__wgAgente) ? window.__wgAgente.compilaCredenziali(" & JsonConvert.SerializeObject(credenziale.Utente) & "," & JsonConvert.SerializeObject(credenziale.Password) & ") : 0"
             Dim compilati As Integer = NumeroDa(Await EseguiNelFrameAttivoAsync(script))
             If compilati > 0 Then
@@ -2045,7 +2045,7 @@ Partial Public Class WGSchedaBrowser
             ' Se il modulo è dentro una cornice di un altro sito lo si dice prima, così si sa a chi vanno i dati.
             Dim hostAttivo As String = Await HostFrameAttivoAsync()
             Dim hostScheda As String = WGArchivioBrowser.HostDi(_indirizzo).ToLowerInvariant()
-            If hostScheda.StartsWith("www.") Then hostScheda = hostScheda.Substring(4)
+            If hostScheda.StartsWith("www.", StringComparison.Ordinal) Then hostScheda = hostScheda.Substring(4)
             If hostAttivo <> "" AndAlso hostAttivo <> hostScheda Then lettura.LeggiTesto("Il modulo appartiene a " & hostAttivo & ", non a " & hostScheda)
             Dim script As String = "window.__wgAgente ? window.__wgAgente.compilaModulo(" & oggetto.ToString(Formatting.None) & ") : 0"
             Dim compilati As Integer = NumeroDa(Await EseguiNelFrameAttivoAsync(script))
@@ -2644,11 +2644,11 @@ Partial Public Class WGSchedaBrowser
                     Case "livello" : voce = r.Livello & " " & voce
                     Case "tipo"
                         If r.RuoloDaAttivare = "button" Then
-                            Dim tipoMinuscolo As String = r.TipoElemento
+                            Dim tipoMinuscolo As String = If(r.TipoElemento, "")
                             If tipoMinuscolo.Length > 0 Then tipoMinuscolo = Char.ToLowerInvariant(tipoMinuscolo(0)) & tipoMinuscolo.Substring(1)
                             voce &= " " & tipoMinuscolo
                         Else
-                            voce = r.TipoElemento & " " & voce
+                            voce = If(r.TipoElemento, "") & " " & voce
                         End If
                     Case "regione" : voce = r.Regione
                     Case "tabella" : voce = r.Tabella

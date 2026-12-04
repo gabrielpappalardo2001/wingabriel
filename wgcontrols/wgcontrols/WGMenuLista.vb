@@ -47,6 +47,7 @@ Public Class WGMenuLista
     Private scriviLog As New Logger()
 
     Public Sub New()
+        WGDb.WGAccessoNucleo.Richiedi()
         Try
             _internal = New WGMenuListaInt()
 
@@ -600,7 +601,6 @@ Public Class WGMenuListaInt
         End Get
     End Property
     Private ultimoElementoOpzioni As Integer = -1
-    Private ultimoIndiceMenuPrincipale As Integer = -1
 
     Private elementiMenuPrincipale As New List(Of ElementoLista)
     Public canPlaySound As Boolean = True
@@ -626,11 +626,8 @@ Public Class WGMenuListaInt
     End Property
     Private impostazioniPrecedenti As ImpostazioniMenu
     Private suonoAttesa As New WGSuoni()
-    Private _stopwatchSvuotamento As New Stopwatch()
-    Private _storicoSelezione As New Dictionary(Of String, String)()
     Private _suonoAttesaIniziato As Boolean = False
     Private _idDaRipristinareDopoToggle As String = Nothing
-    Private _titoloOriginalePrimaDelCaricamento As String = ""
 
     Private _giaCaricato As Boolean = False
     Private _mantieniSelezioneTraPagine As Boolean = False
@@ -658,7 +655,6 @@ Public Class WGMenuListaInt
     Private _salvataggioIndice As Integer = -1
     Private _salvataggioTitolo As String = ""
     Private _salvataggioSelezioneConsentita As Boolean = False
-    Private _salvataggioCicloAttivo As Boolean = False
     Private _salvataggioSelectionMode As SelectionMode = SelectionMode.One
     Private _salvataggioIndiciSelezionati As New List(Of Integer)
 
@@ -670,12 +666,9 @@ Public Class WGMenuListaInt
     Private Shared Function SetWindowPos(hWnd As IntPtr, hWndInsertAfter As IntPtr, X As Integer, Y As Integer, cx As Integer, cy As Integer, uFlags As UInteger) As Boolean
     End Function
 
-    Private Const SM_CXSCREEN As Integer = 0
-    Private Const SM_CYSCREEN As Integer = 1
     Private Const SWP_SHOWWINDOW As UInteger = &H40
     Private Const WS_POPUP As Integer = &H80000000
     Private Const WS_VISIBLE As Integer = &H10000000
-    Private Const GWL_STYLE As Integer = -16
 
     <DllImport("user32.dll", SetLastError:=True)>
     Private Shared Function SetWindowLong(hWnd As IntPtr, nIndex As Integer, dwNewLong As Integer) As Integer
@@ -691,10 +684,6 @@ Public Class WGMenuListaInt
 
     <DllImport("user32.dll")>
     Private Shared Function IsWindowVisible(hWnd As IntPtr) As Boolean
-    End Function
-
-    <DllImport("user32.dll")>
-    Private Shared Function GetActiveWindow() As IntPtr
     End Function
 
     <DllImport("user32.dll")>
@@ -986,7 +975,6 @@ Public Class WGMenuListaInt
     Private Const MARGIN_LEFT As Integer = 20
     Private Const MARGIN_RIGHT As Integer = 20
     Private Const MARGIN_BOTTOM As Integer = 20
-    Private Const SPACING_TITLE_MENU As Integer = 10
 
     Public Sub New()
         menu = New WGListaView()
@@ -1124,7 +1112,6 @@ Public Class WGMenuListaInt
             scriviLog.ScriviLog($"Errore in _touk_FlickSu: {ex.Message}")
         End Try
     End Sub
-
 
     Private Function IsControlDisposed(ctrl As Control) As Boolean
         Return ctrl Is Nothing OrElse ctrl.IsDisposed

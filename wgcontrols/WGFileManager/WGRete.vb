@@ -298,6 +298,10 @@ Public NotInheritable Class WGRete
         End Select
     End Function
 
+    Private Shared Sub OsservaEccezione(t As Task)
+        Dim ignorata As Exception = t.Exception
+    End Sub
+
     Private Shared Function EseguiConTimeout(Of T)(lavoro As Func(Of T), timeoutMs As Integer, ByRef scaduto As Boolean, predefinito As T) As T
         scaduto = False
         Try
@@ -306,6 +310,8 @@ Public NotInheritable Class WGRete
                 Return compito.Result
             End If
             scaduto = True
+            ' Il lavoro continua in sottofondo: se poi fallisce, l'eccezione va comunque osservata.
+            compito.ContinueWith(AddressOf OsservaEccezione, TaskContinuationOptions.OnlyOnFaulted)
             Return predefinito
         Catch ex As AggregateException
             Registra("WGRete.EseguiConTimeout - Errore nell'operazione", ex.GetBaseException())

@@ -21,6 +21,9 @@ Public Class MenuRadio
     Private Const MODALITA_INTERNAZIONALI As String = "internazionali"
     Private Const MODALITA_GENERE As String = "genere"
     Private Const MODALITA_RICERCA As String = "ricerca"
+    Private Const NOME_RADIO_WG As String = "Radio WinGabriel"
+    Private Const URL_RADIO_WG As String = "https://169.58.127.101:8443/radio"
+    Private Const VOCE_ASCOLTO_ATTUALE As String = "Ascolto radio attuale"
 
     Private ReadOnly _db As RadioDb = RadioDb.GetInstance()
     Private ReadOnly _raccolta As RadioTvDatabase = RadioTvDatabase.GetInstance()
@@ -39,6 +42,7 @@ Public Class MenuRadio
     Private WithEvents _listaPaesi As WGMenuLista
     Private WithEvents _listaStazioniInternazionali As WGMenuLista
     Private WithEvents _listaProgrammi As WGMenuLista
+    Private WithEvents _listaMetatag As WGMenuLista
     Private _programmiCorrenti As New List(Of TvProgrammazione.VoceProgramma)
     Private _idStazioneProgrammi As String = ""
     Private _nomeStazioneProgrammi As String = ""
@@ -56,8 +60,12 @@ Public Class MenuRadio
     Private _codicePaeseCorrente As String = RadioDb.CODICE_ITALIA
     Private _nomiPaesi As New Dictionary(Of String, String)(StringComparer.OrdinalIgnoreCase)
 
-    Private _stazioneInAscolto As RadioDb.StazioneRadio
+    ' Ultima stazione del database avviata da qui: serve per il sito web e per segnalare gli errori. Cosa si ascolta lo dice il centro di controllo.
+    Private Shared _stazioneInAscolto As RadioDb.StazioneRadio
     Private _stazioneInfoCorrente As RadioDb.StazioneRadio
+    Private _urlMetatag As String = ""
+    Private _sitoMetatag As String = ""
+    Private _voceAscoltoPresente As Boolean = False
     Private _stazioneManualeInAttesa As RadioDb.StazioneRadio
 
 #Region "Avvio"
@@ -142,7 +150,6 @@ Public Class MenuRadio
             _menuPrincipale.aggiungi("Radio per regione", AddressOf ApriElencoRegioni)
             _menuPrincipale.aggiungi("Radio per genere", AddressOf ApriElencoGeneri)
             _menuPrincipale.aggiungi("Radio internazionali", AddressOf ApriRadioInternazionali)
-            _menuPrincipale.aggiungi("Ascolto radio attuale", AddressOf ApriAscoltoAttuale)
             _menuPrincipale.aggiungi("Scrivi indirizzo", AddressOf ApriScriviIndirizzo)
             _menuPrincipale.aggiungi("Radio preferite", AddressOf ApriPreferite)
             _menuPrincipale.aggiungi("Radio ascoltate di recente", AddressOf ApriRecenti)
@@ -150,7 +157,10 @@ Public Class MenuRadio
             _menuPrincipale.aggiungi("In onda adesso", Sub() ApriVistaPalinsesto(1))
             _menuPrincipale.aggiungi("Cerca nei palinsesti", Sub() ApriVistaPalinsesto(2))
             _menuPrincipale.aggiungi("Programmi seguiti", Sub() ApriVistaPalinsesto(3))
+            _menuPrincipale.aggiungi("Ascolta Radio WinGabriel", AddressOf AscoltaRadioWinGabriel)
             _menuPrincipale.aggiungiOpzione("Aggiorna elenco radio", AddressOf AggiornaElenco)
+            _voceAscoltoPresente = False
+            AggiornaVoceAscoltoAttuale()
             _menuPrincipale.avvia("Radio")
         Catch ex As Exception
             _logger.ScriviLog("MenuRadio.MostraMenuPrincipale: " & ex.ToString())
@@ -184,7 +194,7 @@ Public Class MenuRadio
         Try
             If Not AssicuraPaesiCaricati() Then Return
             _modalitaPaeseCorrente = MODALITA_RICERCA
-            MostraListaPaesi("Cerca radio, scegli il paese")
+            MostraListaPaesi("Cerca radio, paesi")
         Catch ex As Exception
             _logger.ScriviLog("MenuRadio.ApriRicerca: " & ex.ToString())
         End Try
@@ -637,7 +647,7 @@ Public Class MenuRadio
         Try
             If Not AssicuraPaesiCaricati() Then Return
             _modalitaPaeseCorrente = MODALITA_GENERE
-            MostraListaPaesi("Radio per genere, scegli il paese")
+            MostraListaPaesi("Radio per genere, paesi")
         Catch ex As Exception
             _logger.ScriviLog("MenuRadio.ApriElencoGeneri: " & ex.ToString())
         End Try
@@ -945,7 +955,7 @@ Public Class MenuRadio
         Try
             If Not AssicuraPaesiCaricati() Then Return
             _modalitaPaeseCorrente = MODALITA_INTERNAZIONALI
-            MostraListaPaesi("Radio internazionali, scegli il paese")
+            MostraListaPaesi("Radio internazionali, paesi")
         Catch ex As Exception
             _logger.ScriviLog("MenuRadio.ApriRadioInternazionali: " & ex.ToString())
         End Try
@@ -1028,7 +1038,7 @@ Public Class MenuRadio
 
             _campiIndirizzo = New Campi()
             _campiIndirizzo.Aggiungi("Nome della radio", ID_CAMPO_NOME_RADIO, True, False, "")
-            _campiIndirizzo.Aggiungi("Indirizzo dello stream, ad esempio un link che inizia con http", ID_CAMPO_URL_RADIO, True, False, "")
+            _campiIndirizzo.Aggiungi("Indirizzo dello stream", ID_CAMPO_URL_RADIO, True, False, "")
 
             AddHandler _campiIndirizzo.Fine, AddressOf IndirizzoConfermato
             AddHandler _campiIndirizzo.Chiusura, AddressOf IndirizzoAnnullato
@@ -1166,10 +1176,7 @@ Public Class MenuRadio
             Dim nome As String = "questa radio"
             If stazione IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(stazione.Nome) Then nome = stazione.Nome
 
-            Dim menu As New WGMenu()
-            menu.aggiungi("Si, invia " & nome & " a radio-browser.info", AddressOf ConfermaInvioRadioBrowser)
-            menu.aggiungi("No, non inviare", AddressOf AnnullaInvioRadioBrowser)
-            menu.avvia("Condividere questa radio su radio-browser.info?", True)
+            WGDomanda.Chiedi("Vuoi condividere " & nome & " su radio-browser.info?", Sub() ConfermaInvioRadioBrowser(Nothing, Nothing), Sub() AnnullaInvioRadioBrowser(Nothing, Nothing))
         Catch ex As Exception
             _logger.ScriviLog("MenuRadio.ChiediInvioRadioBrowser: " & ex.ToString())
         End Try
@@ -1209,10 +1216,7 @@ Public Class MenuRadio
             Dim nomeStazione As String = "questa radio"
             If stazione IsNot Nothing AndAlso Not String.IsNullOrWhiteSpace(stazione.Nome) Then nomeStazione = stazione.Nome
 
-            Dim menu As New WGMenu()
-            menu.aggiungi("Si, ascolta subito " & nomeStazione, AddressOf ConfermaAscoltoSubito)
-            menu.aggiungi("No, torna al menu radio", AddressOf AnnullaAscoltoSubito)
-            menu.avvia("Ascoltare subito questa radio?", True)
+            WGDomanda.Chiedi("Vuoi ascoltare subito " & nomeStazione & "?", Sub() ConfermaAscoltoSubito(Nothing, Nothing), Sub() AnnullaAscoltoSubito(Nothing, Nothing))
         Catch ex As Exception
             _logger.ScriviLog("MenuRadio.ChiediAscoltoSubito: " & ex.ToString())
         End Try
@@ -1239,40 +1243,281 @@ Public Class MenuRadio
 
 #End Region
 
+#Region "Radio WinGabriel"
+
+    ' La stazione non e' nel database: nome e indirizzo sono fissi. Avvia solo l'ascolto: i metatag si vedono da "Ascolto radio attuale".
+    Private Sub AscoltaRadioWinGabriel(sender As Object, e As EventArgs)
+        Try
+            Dim nome As String = NOME_RADIO_WG
+            Dim url As String = URL_RADIO_WG
+
+            _stazioneInAscolto = Nothing
+
+            ' sottofondo o lettore a schermo, come nelle impostazioni (o con la richiesta ogni volta)
+            WGModalitaAscolto.Avvia(nome,
+                                    Sub() WGCentroDiControllo.GetInstance().RiproduciStreamRadio(url, nome),
+                                    Sub()
+                                        Dim player As New WGPlayerFormInt()
+                                        AddHandler player.ErroreRadio, AddressOf PlayerSegnalaErroreRadio
+                                        player.AggiungiElemento(url, ElementType.WebRadio, nome)
+                                        player.avvia(nome)
+                                    End Sub)
+
+            AggiornaVoceAscoltoAttuale()
+        Catch ex As Exception
+            _logger.ScriviLog("MenuRadio.AscoltaRadioWinGabriel: " & ex.ToString())
+            Dim msg As New WGMessaggi()
+            msg.Messaggio("Impossibile avviare la riproduzione di " & NOME_RADIO_WG & ".")
+            msg.ShowDialog()
+        End Try
+    End Sub
+
+    ' Elenco con nome della radio in ascolto, metatag letti dal flusso, sito e indirizzo (questi ultimi due si copiano con invio).
+    Private Sub MostraMetatagAscolto(nome As String, url As String, sito As String)
+        Try
+            ChiudiListaMetatag()
+            _urlMetatag = url
+            _sitoMetatag = sito
+
+            Dim metatag As List(Of KeyValuePair(Of String, String)) = Nothing
+            Dim proc As New WGProcessoInCorso()
+            proc.Avvia("Sto leggendo le informazioni della radio in ascolto, attendi", False)
+            Try
+                metatag = LeggiMetatagStazione(url)
+            Finally
+                proc.Fine()
+            End Try
+
+            _listaMetatag = New WGMenuLista()
+            _listaMetatag.ciclono = True
+            _listaMetatag.selezioneMenu = True
+            _listaMetatag.multiselezioneConsentita = False
+
+            _listaMetatag.BeginUpdate()
+            _listaMetatag.aggiungiElemento("Radio: " & nome, "nome")
+            If metatag Is Nothing OrElse metatag.Count = 0 Then
+                _listaMetatag.aggiungiElemento("Informazioni non disponibili per questa radio", "nessuno")
+            Else
+                For i As Integer = 0 To metatag.Count - 1
+                    _listaMetatag.aggiungiElemento(metatag(i).Key & ": " & metatag(i).Value, "m" & i.ToString())
+                Next
+            End If
+            If Not String.IsNullOrWhiteSpace(sito) Then
+                _listaMetatag.aggiungiElemento("Sito web: " & sito, "sito")
+            End If
+            _listaMetatag.aggiungiElemento("Indirizzo streaming: " & url, "indirizzo")
+            _listaMetatag.EndUpdate()
+
+            _listaMetatag.impostaTitolo("Ascolto attuale")
+            _listaMetatag.avvia()
+        Catch ex As Exception
+            _logger.ScriviLog("MenuRadio.MostraMetatagAscolto: " & ex.ToString())
+        End Try
+    End Sub
+
+    Private Sub _listaMetatag_ElementoSelezionato(id As String) Handles _listaMetatag.ElementoSelezionato
+        Try
+            Dim testo As String = ""
+            Dim conferma As String = ""
+            If id = "sito" Then
+                testo = _sitoMetatag
+                conferma = "Sito web copiato negli appunti."
+            ElseIf id = "indirizzo" Then
+                testo = _urlMetatag
+                conferma = "Indirizzo copiato negli appunti."
+            Else
+                Return
+            End If
+            If String.IsNullOrWhiteSpace(testo) Then Return
+
+            Clipboard.SetText(testo)
+            Dim lettura As sintesivocale = sintesivocale.GetInstance()
+            If lettura IsNot Nothing Then lettura.LeggiTesto(conferma)
+        Catch ex As Exception
+            _logger.ScriviLog("MenuRadio._listaMetatag_ElementoSelezionato: " & ex.ToString())
+        End Try
+    End Sub
+
+    Private Sub _listaMetatag_escPremuto(sender As Object, e As EventArgs) Handles _listaMetatag.escPremuto
+        Try
+            ChiudiListaMetatag()
+        Catch ex As Exception
+            _logger.ScriviLog("MenuRadio._listaMetatag_escPremuto: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub ChiudiListaMetatag()
+        Try
+            If _listaMetatag Is Nothing Then Return
+            Try
+                _listaMetatag.abbandona()
+            Catch exAbb As Exception
+                _logger.ScriviLog("MenuRadio.ChiudiListaMetatag abbandona: " & exAbb.Message)
+            End Try
+            _listaMetatag = Nothing
+        Catch ex As Exception
+            _logger.ScriviLog("MenuRadio.ChiudiListaMetatag: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub AggiungiMetatag(elenco As List(Of KeyValuePair(Of String, String)), etichetta As String, valore As String)
+        Try
+            If String.IsNullOrWhiteSpace(valore) Then Return
+            elenco.Add(New KeyValuePair(Of String, String)(etichetta, valore.Trim()))
+        Catch ex As Exception
+            _logger.ScriviLog("MenuRadio.AggiungiMetatag: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Legge gli header icy-* e Content-Type della risposta e il titolo del brano in onda (StreamTitle) dai metadati in banda.
+    Private Function LeggiMetatagStazione(url As String) As List(Of KeyValuePair(Of String, String))
+        Dim risultato As New List(Of KeyValuePair(Of String, String))()
+        Dim risposta As HttpWebResponse = Nothing
+        Dim flusso As Stream = Nothing
+        Try
+            If String.IsNullOrWhiteSpace(url) Then Return risultato
+
+            Try
+                ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol Or CType(3072, SecurityProtocolType)
+            Catch exTls As Exception
+                _logger.ScriviLog("MenuRadio.LeggiMetatagStazione tls: " & exTls.Message)
+            End Try
+
+            Dim richiesta As HttpWebRequest = CType(WebRequest.Create(url), HttpWebRequest)
+            richiesta.Method = "GET"
+            richiesta.Timeout = 8000
+            richiesta.ReadWriteTimeout = 8000
+            richiesta.UserAgent = "WinGabriel/1.0"
+            richiesta.Headers.Add("Icy-MetaData", "1")
+            richiesta.AllowAutoRedirect = True
+
+            risposta = CType(richiesta.GetResponse(), HttpWebResponse)
+
+            AggiungiMetatag(risultato, "Nome", risposta.Headers("icy-name"))
+            AggiungiMetatag(risultato, "Descrizione", risposta.Headers("icy-description"))
+            AggiungiMetatag(risultato, "Genere", risposta.Headers("icy-genre"))
+            AggiungiMetatag(risultato, "Sito web", risposta.Headers("icy-url"))
+            AggiungiMetatag(risultato, "Bitrate", If(String.IsNullOrWhiteSpace(risposta.Headers("icy-br")), "", risposta.Headers("icy-br").Trim() & " kbps"))
+            Dim pubblica As String = risposta.Headers("icy-pub")
+            If Not String.IsNullOrWhiteSpace(pubblica) Then
+                AggiungiMetatag(risultato, "Radio pubblica", If(pubblica.Trim() = "1", "si", "no"))
+            End If
+            AggiungiMetatag(risultato, "Formato", risposta.ContentType)
+
+            Dim intervalloTesto As String = risposta.Headers("icy-metaint")
+            Dim intervallo As Integer = 0
+            If String.IsNullOrWhiteSpace(intervalloTesto) OrElse Not Integer.TryParse(intervalloTesto, intervallo) OrElse intervallo <= 0 OrElse intervallo > 262144 Then
+                Return risultato
+            End If
+
+            flusso = risposta.GetResponseStream()
+            If flusso Is Nothing Then Return risultato
+
+            ' il primo blocco di metadati puo' essere vuoto: si riprova per qualche blocco
+            Dim titolo As String = ""
+            Dim tentativi As Integer = 0
+            While tentativi < 3 AndAlso String.IsNullOrWhiteSpace(titolo)
+                tentativi += 1
+
+                Dim bufferAudio(intervallo - 1) As Byte
+                If LeggiEsatto(flusso, bufferAudio, intervallo) < intervallo Then Exit While
+
+                Dim byteLunghezza As Integer = flusso.ReadByte()
+                If byteLunghezza < 0 Then Exit While
+                If byteLunghezza = 0 Then Continue While
+
+                Dim lunghezzaMetadati As Integer = byteLunghezza * 16
+                Dim bufferMetadati(lunghezzaMetadati - 1) As Byte
+                Dim lettiMetadati As Integer = LeggiEsatto(flusso, bufferMetadati, lunghezzaMetadati)
+                If lettiMetadati <= 0 Then Exit While
+
+                Dim testo As String = Encoding.UTF8.GetString(bufferMetadati, 0, lettiMetadati)
+                Dim indiceInizio As Integer = testo.IndexOf("StreamTitle='", StringComparison.OrdinalIgnoreCase)
+                If indiceInizio < 0 Then Continue While
+                indiceInizio += "StreamTitle='".Length
+
+                Dim indiceFine As Integer = testo.IndexOf("';", indiceInizio, StringComparison.Ordinal)
+                If indiceFine < 0 Then Continue While
+
+                titolo = testo.Substring(indiceInizio, indiceFine - indiceInizio).Trim()
+            End While
+
+            AggiungiMetatag(risultato, "In onda", titolo)
+            Return risultato
+        Catch ex As Exception
+            _logger.ScriviLog("MenuRadio.LeggiMetatagStazione: " & ex.Message)
+            Return risultato
+        Finally
+            Try
+                If flusso IsNot Nothing Then flusso.Close()
+            Catch exFlusso As Exception
+                _logger.ScriviLog("MenuRadio.LeggiMetatagStazione chiusura flusso: " & exFlusso.Message)
+            End Try
+            Try
+                If risposta IsNot Nothing Then risposta.Close()
+            Catch exRisposta As Exception
+                _logger.ScriviLog("MenuRadio.LeggiMetatagStazione chiusura risposta: " & exRisposta.Message)
+            End Try
+        End Try
+    End Function
+
+#End Region
+
 #Region "Ascolto radio attuale"
+
+    ' Cosa si sta ascoltando lo dice sempre il centro di controllo.
+    Private Function CentroRadioInAscolto() As Boolean
+        Try
+            Return WGCentroDiControllo.GetInstance().RadioInAscolto
+        Catch ex As Exception
+            _logger.ScriviLog("MenuRadio.CentroRadioInAscolto: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    ' La voce c'e' nel menu principale solo se il centro di controllo sta riproducendo una radio.
+    Private Sub AggiornaVoceAscoltoAttuale()
+        Try
+            If _menuPrincipale Is Nothing Then Return
+            Dim inAscolto As Boolean = CentroRadioInAscolto()
+            If inAscolto AndAlso Not _voceAscoltoPresente Then
+                _menuPrincipale.AggiungiDopo("Radio internazionali", VOCE_ASCOLTO_ATTUALE, AddressOf ApriAscoltoAttuale)
+                _voceAscoltoPresente = True
+            ElseIf Not inAscolto AndAlso _voceAscoltoPresente Then
+                _menuPrincipale.RimuoviVoce(VOCE_ASCOLTO_ATTUALE)
+                _voceAscoltoPresente = False
+            End If
+        Catch ex As Exception
+            _logger.ScriviLog("MenuRadio.AggiornaVoceAscoltoAttuale: " & ex.ToString())
+        End Try
+    End Sub
+
+    Private Sub _menuPrincipale_MenuRiattivato(sender As Object, e As EventArgs) Handles _menuPrincipale.MenuRiattivato
+        AggiornaVoceAscoltoAttuale()
+    End Sub
 
     Private Sub ApriAscoltoAttuale(sender As Object, e As EventArgs)
         Try
-            If _stazioneInAscolto Is Nothing Then
+            Dim centro As WGCentroDiControllo = WGCentroDiControllo.GetInstance()
+            If Not centro.RadioInAscolto Then
+                AggiornaVoceAscoltoAttuale()
                 Dim msg As New WGMessaggi()
                 msg.Messaggio("Non stai ascoltando nessuna radio al momento.")
                 msg.ShowDialog()
                 Return
             End If
 
+            Dim nome As String = centro.NomeRadioInAscolto
+            Dim url As String = centro.UrlRadioInAscolto
+
+            ' il sito si conosce solo se la radio e' una di quelle del database avviate da qui
+            Dim sito As String = ""
             Dim stazione As RadioDb.StazioneRadio = _stazioneInAscolto
-            _stazioneInfoCorrente = stazione
-
-            Dim proc As New WGProcessoInCorso()
-            proc.Avvia("Sto recuperando le informazioni sul brano in onda, attendi", False)
-            Dim titoloBrano As String = RecuperaNowPlaying(stazione.UrlRiproduzione)
-            proc.Fine()
-
-            Dim menu As New WGMenu()
-            menu.aggiungi("Radio: " & stazione.Nome, AddressOf VoceInformativaSelezionata)
-
-            If Not String.IsNullOrWhiteSpace(titoloBrano) Then
-                menu.aggiungi("In onda: " & titoloBrano, AddressOf VoceInformativaSelezionata)
-            Else
-                menu.aggiungi("In onda: informazione non disponibile per questa radio", AddressOf VoceInformativaSelezionata)
+            If stazione IsNot Nothing AndAlso String.Equals(stazione.UrlRiproduzione, url, StringComparison.OrdinalIgnoreCase) Then
+                sito = stazione.Sito
             End If
 
-            If Not String.IsNullOrWhiteSpace(stazione.Sito) Then
-                menu.aggiungi("Sito web, seleziona per copiare: " & stazione.Sito, AddressOf VoceCopiaSitoInfo)
-            End If
-            menu.aggiungi("Indirizzo streaming, seleziona per copiare: " & stazione.UrlRiproduzione, AddressOf VoceCopiaIndirizzoInfo)
-
-            menu.avvia("Ascolto attuale")
+            MostraMetatagAscolto(nome, url, sito)
         Catch ex As Exception
             _logger.ScriviLog("MenuRadio.ApriAscoltoAttuale: " & ex.ToString())
         End Try
@@ -1746,9 +1991,9 @@ dim id as string = elementi(0)
             menu.aggiungi("Stato: " & If(stazione.Attiva, "attiva", "segnalata in errore"), AddressOf VoceInformativaSelezionata)
 
             If Not String.IsNullOrWhiteSpace(stazione.Sito) Then
-                menu.aggiungi("Sito web, seleziona per copiare: " & stazione.Sito, AddressOf VoceCopiaSitoInfo)
+                menu.aggiungi("Sito web: " & stazione.Sito, AddressOf VoceCopiaSitoInfo)
             End If
-            menu.aggiungi("Indirizzo streaming, seleziona per copiare: " & stazione.UrlRiproduzione, AddressOf VoceCopiaIndirizzoInfo)
+            menu.aggiungi("Indirizzo streaming: " & stazione.UrlRiproduzione, AddressOf VoceCopiaIndirizzoInfo)
 
             menu.avvia("Informazioni " & stazione.Nome)
         Catch ex As Exception
@@ -2200,6 +2445,7 @@ dim id as string = elementi(0)
     Private Sub ChiudiListe()
         Try
             ChiudiListaProgrammi()
+            ChiudiListaMetatag()
             ChiudiListeStazioni()
             ChiudiListaPaesi()
             If _listaRegioni IsNot Nothing Then

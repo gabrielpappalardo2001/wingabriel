@@ -55,18 +55,30 @@ Friend NotInheritable Class YoutubeOnline
         Public SetId As String
         ''' <summary>Quando è stato pubblicato, come lo scrive YouTube ("3 ore fa"); vuoto se non si sa.</summary>
         Public Pubblicato As String
+        ''' <summary>Vero se non è un video ma un mix (una radio infinita di YouTube): Id è l'identificativo della playlist del mix.</summary>
+        Public Mix As Boolean
         ''' <summary>La data esatta di pubblicazione, quando si è riusciti a saperla dal feed del canale; YouTube dà solo "3 giorni fa".</summary>
         Public PubblicatoIl As DateTime?
         Public ReadOnly Property Url As String
             Get
+                If Mix Then Return UrlMix(Id)
                 Return "https://www.youtube.com/watch?v=" & Id
             End Get
         End Property
     End Class
 
+    ''' <summary>
+    ''' L'indirizzo con cui si riproduce un mix: i mix di un video ("RD" e i suoi undici caratteri) partono da quel video, gli altri
+    ''' (i mix personali, "RDMM...") dalla loro playlist.
+    ''' </summary>
+    Public Shared Function UrlMix(idMix As String) As String
+        If Regex.IsMatch(If(idMix, ""), "^RD[A-Za-z0-9_-]{11}$") Then Return "https://www.youtube.com/watch?v=" & idMix.Substring(2) & "&list=" & idMix
+        Return "https://www.youtube.com/playlist?list=" & idMix
+    End Function
+
     Private Shared ReadOnly log As New Logger()
     Private Const Sito As String = "https://www.youtube.com"
-    Private Shared ReadOnly NomiCookie As String() = {"SAPISID", "__Secure-3PAPISID"}
+    Private Shared ReadOnly NomiCookie As String() = {"SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID", "__Secure-3PSID", "__Secure-1PSID", "SID", "LOGIN_INFO"}
     Private Shared _accessoNoto As Boolean
     Private Shared _istanteAccesso As DateTime = DateTime.MinValue
 
@@ -135,6 +147,11 @@ Friend NotInheritable Class YoutubeOnline
             "      visti[id] = 1;",
             "      elementi.push({id: id, t: titolo, c: canale || '', cid: idCanale || '', d: durata || '', p: quando || '', s: setId || ''});",
             "    };",
+            "    var aggiungiMix = function(id, titolo, chi) {",
+            "      if (!id || !titolo || visti[id]) { return; }",
+            "      visti[id] = 1;",
+            "      elementi.push({id: id, t: titolo, c: chi || '', mix: 1});",
+            "    };",
             "    var aggiungiPlaylist = function(id, titolo, quanti) {",
             "      if (!id || !titolo || visti[id]) { return; }",
             "      visti[id] = 1;",
@@ -175,6 +192,18 @@ Friend NotInheritable Class YoutubeOnline
             "        return;",
             "      }",
             "      try {",
+            "        if (modo === 'home' || modo === 'mix') {",
+            "          var rx = n.radioRenderer || n.compactRadioRenderer || n.gridRadioRenderer;",
+            "          if (rx) { aggiungiMix(rx.playlistId, testo(rx.title), testo(rx.longBylineText) || testo(rx.shortBylineText)); }",
+            "          if (n.playlistRenderer && String(n.playlistRenderer.playlistId).indexOf('RD') === 0) { aggiungiMix(n.playlistRenderer.playlistId, testo(n.playlistRenderer.title), ''); }",
+            "          if (n.lockupViewModel && String(n.lockupViewModel.contentType).indexOf('PLAYLIST') >= 0 && String(n.lockupViewModel.contentId).indexOf('RD') === 0) {",
+            "            var lx = n.lockupViewModel;",
+            "            var mx2 = lx.metadata && lx.metadata.lockupMetadataViewModel;",
+            "            var artisti = '';",
+            "            try { artisti = testo(mx2.metadata.contentMetadataViewModel.metadataRows[0].metadataParts[0].text); } catch (e5) { }",
+            "            aggiungiMix(lx.contentId, mx2 ? testo(mx2.title) : '', artisti);",
+            "          }",
+            "        }",
             "        if (modo === 'iscrizioni') {",
             "          var ch = n.channelRenderer || n.gridChannelRenderer;",
             "          if (ch) { aggiungiCanale(ch.channelId, testo(ch.title)); }",
@@ -261,6 +290,24 @@ Friend NotInheritable Class YoutubeOnline
             "      return null;",
             "    };",
             "    if (d) { cammina(d, 0); }",
+            "    var quanti = function() { return modo === 'mix' ? elementi.filter(function(x) { return x.mix; }).length : elementi.length; };",
+            "    if (modo === 'mix' && d) {",
+            "      var tokenMix = '';",
+            "      var cercaMix = function(n, prof) {",
+            "        if (!n || typeof n !== 'object' || prof > 40 || tokenMix) { return; }",
+            "        var k;",
+            "        if (n.chipCloudChipRenderer) {",
+            "          var c1 = n.chipCloudChipRenderer;",
+            "          if (/^mix$/i.test(testo(c1.text).trim())) { try { tokenMix = c1.navigationEndpoint.continuationCommand.token; } catch (ec) { } }",
+            "        }",
+            "        if (n.chipViewModel && /^mix$/i.test(String(n.chipViewModel.text || '').trim())) {",
+            "          try { tokenMix = n.chipViewModel.tapCommand.innertubeCommand.continuationCommand.token; } catch (ed) { }",
+            "        }",
+            "        for (k in n) { if (Object.prototype.hasOwnProperty.call(n, k)) { cercaMix(n[k], prof + 1); } }",
+            "      };",
+            "      cercaMix(d, 0);",
+            "      if (tokenMix) { token = tokenMix; }",
+            "    }",
             "    // Se i dati della pagina mancano o non si riconoscono (YouTube cambia spesso la pagina), si chiede l'elenco direttamente a YouTube.",
             "    if (elementi.length === 0 && idNavigazione) {",
             "      var iniziale = await chiedi({context: contesto, browseId: idNavigazione});",
@@ -268,7 +315,7 @@ Friend NotInheritable Class YoutubeOnline
             "      else if (!d) { return JSON.stringify({errore: 'pagina', dettaglio: 'senza dati, ' + location.href}); }",
             "    }",
             "    var pagine = 0;",
-            "    while (token && elementi.length < massimo && pagine < 80 && Date.now() - inizio < 80000) {",
+            "    while (token && quanti() < massimo && pagine < 80 && Date.now() - inizio < 80000) {",
             "      var t = token;",
             "      token = '';",
             "      var seguente = await chiedi({context: contesto, continuation: t});",
@@ -276,6 +323,7 @@ Friend NotInheritable Class YoutubeOnline
             "      cammina(seguente, 0);",
             "      pagine++;",
             "    }",
+            "    if (modo === 'mix') { elementi = elementi.filter(function(x) { return x.mix; }); }",
             "    return JSON.stringify({ok: true, elementi: elementi.slice(0, massimo), altri: token !== '' || elementi.length > massimo});",
             "  } catch (e) {",
             "    return JSON.stringify({errore: 'script', dettaglio: String(e)});",
@@ -385,7 +433,8 @@ Friend NotInheritable Class YoutubeOnline
     ''' <summary>Vero se il browser ha l'accesso a YouTube (il cookie c'è); il risultato vale dieci minuti.</summary>
     Public Shared Async Function HaAccessoAsync() As Task(Of Boolean)
         Try
-            If (DateTime.Now - _istanteAccesso).TotalMinutes < 10 Then Return _accessoNoto
+            ' Si ricorda solo il sì: un no si ricontrolla sempre, perché l'accesso può essere stato fatto un attimo fa.
+            If _accessoNoto AndAlso (DateTime.Now - _istanteAccesso).TotalMinutes < 10 Then Return True
             _accessoNoto = Await WGPaginaNascosta.HaCookieAsync(Sito, NomiCookie)
             _istanteAccesso = DateTime.Now
             Return _accessoNoto
@@ -472,7 +521,7 @@ Friend NotInheritable Class YoutubeOnline
 
     Private Shared Function VideoDa(e As JToken) As VideoOnline
         Return New VideoOnline With {.Id = Testo(e("id")), .Titolo = Testo(e("t")), .Canale = Testo(e("c")), .IdCanale = Testo(e("cid")),
-                                     .Durata = Testo(e("d")), .Pubblicato = Testo(e("p")), .SetId = Testo(e("s"))}
+                                     .Durata = Testo(e("d")), .Pubblicato = Testo(e("p")), .SetId = Testo(e("s")), .Mix = (Testo(e("mix")) <> "")}
     End Function
 
     ''' <summary>I canali a cui è iscritto l'account; Nothing se la lettura non è riuscita.</summary>
@@ -495,6 +544,42 @@ Friend NotInheritable Class YoutubeOnline
             video.Add(VideoDa(e))
         Next
         Return video
+    End Function
+
+    ''' <summary>La home di YouTube dell'account: i video consigliati e i mix; Nothing se la lettura non è riuscita.</summary>
+    Public Shared Async Function HomeAsync(massimo As Integer) As Task(Of List(Of VideoOnline))
+        Dim risposta As JObject = Await LeggiAsync(Sito & "/", "home", massimo, "FEwhat_to_watch")
+        If risposta Is Nothing Then Return Nothing
+        Dim video As New List(Of VideoOnline)()
+        For Each e As JToken In Elementi(risposta)
+            video.Add(VideoDa(e))
+        Next
+        Return video
+    End Function
+
+    ''' <summary>I video che YouTube consiglia all'account accanto a un video (l'elenco "a seguire" della pagina del video), senza
+    ''' il video stesso; Nothing se la lettura non è riuscita. La scheda nascosta del browser è muta: il video non si sente.</summary>
+    Public Shared Async Function ConsigliatiAsync(idVideo As String, massimo As Integer) As Task(Of List(Of VideoOnline))
+        Dim risposta As JObject = Await LeggiAsync(Sito & "/watch?v=" & idVideo, "consigliati", massimo + 1)
+        If risposta Is Nothing Then Return Nothing
+        Dim video As New List(Of VideoOnline)()
+        For Each e As JToken In Elementi(risposta)
+            Dim v As VideoOnline = VideoDa(e)
+            If v.Id <> idVideo Then video.Add(v)
+        Next
+        Return video
+    End Function
+
+    ''' <summary>I mix proposti all'account (il filtro "Mix" della home di YouTube); Nothing se la lettura non è riuscita.</summary>
+    Public Shared Async Function MixAsync(massimo As Integer) As Task(Of List(Of VideoOnline))
+        Dim risposta As JObject = Await LeggiAsync(Sito & "/", "mix", massimo, "FEwhat_to_watch")
+        If risposta Is Nothing Then Return Nothing
+        Dim mix As New List(Of VideoOnline)()
+        For Each e As JToken In Elementi(risposta)
+            Dim v As VideoOnline = VideoDa(e)
+            If v.Mix Then mix.Add(v)
+        Next
+        Return mix
     End Function
 
     ''' <summary>I video più recenti dei canali a cui è iscritto l'account (la pagina "Iscrizioni" di YouTube); Nothing se la lettura non è riuscita.</summary>
@@ -562,6 +647,16 @@ Friend NotInheritable Class YoutubeOnline
         Dim azione As New JObject(New JProperty("action", "ACTION_ADD_VIDEO"), New JProperty("addedVideoId", idVideo))
         Dim corpo As String = New JObject(New JProperty("playlistId", idPlaylist), New JProperty("actions", New JArray(azione))).ToString(Newtonsoft.Json.Formatting.None)
         Return ChiamataApiAsync(Sito & "/playlist?list=" & idPlaylist, "browse/edit_playlist", corpo)
+    End Function
+
+    ''' <summary>Crea una playlist sull'account, con il video dentro se idVideo non è vuoto. visibilita: "PRIVATE", "UNLISTED" o "PUBLIC".</summary>
+    Public Shared Function CreaPlaylistAsync(titolo As String, visibilita As String, Optional idVideo As String = "") As Task(Of Boolean)
+        If String.IsNullOrWhiteSpace(titolo) Then Return ErroreId("Manca il nome della playlist")
+        If Not String.IsNullOrEmpty(idVideo) AndAlso Not IdVideoValido(idVideo) Then Return ErroreId("Di questo video non ho l'identificativo che serve a YouTube")
+        If visibilita <> "PRIVATE" AndAlso visibilita <> "UNLISTED" AndAlso visibilita <> "PUBLIC" Then visibilita = "PRIVATE"
+        Dim corpo As New JObject(New JProperty("title", titolo.Trim()), New JProperty("privacyStatus", visibilita))
+        If Not String.IsNullOrEmpty(idVideo) Then corpo.Add("videoIds", New JArray(idVideo))
+        Return ChiamataApiAsync(Sito & "/feed/playlists", "playlist/create", corpo.ToString(Newtonsoft.Json.Formatting.None))
     End Function
 
     ''' <summary>Toglie un video da una playlist dell'account, con l'identificativo che ha dentro la playlist (SetId).</summary>

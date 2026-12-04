@@ -60,6 +60,8 @@ Public NotInheritable Class ImpostazioniEffettiVoce
     Public Scala As String = "cromatica"
     ''' <summary>La nota di partenza della scala, da 0 (Do) a 11 (Si).</summary>
     Public Tonica As Integer
+    ''' <summary>Vero se riverbero ed eco si aggiungono dopo, sulla voce già intonata sulla canzone (lo mettono i chiamanti; non si salva).</summary>
+    Public CodaDopo As Boolean
 
     Public Shared ReadOnly NomiNote() As String = {"Do", "Do diesis", "Re", "Re diesis", "Mi", "Fa", "Fa diesis", "Sol", "Sol diesis", "La", "La diesis", "Si"}
 
@@ -74,7 +76,7 @@ Public NotInheritable Class ImpostazioniEffettiVoce
         i.Chiarezza = ImpostazioniMusica.LeggiBooleano("voce_fx_chiarezza", False)
         i.Livella = ImpostazioniMusica.LeggiBooleano("voce_fx_livella", False)
         i.Intonazione = ImpostazioniMusica.Leggi("voce_fx_intonazione", "nessuna")
-        If i.Intonazione <> "melodia" AndAlso i.Intonazione <> "autotune" Then i.Intonazione = "nessuna"
+        If i.Intonazione <> "melodia" AndAlso i.Intonazione <> "autotune" AndAlso i.Intonazione <> "canzone" Then i.Intonazione = "nessuna"
         i.ForzaMelodia = Math.Max(0, Math.Min(100, ImpostazioniMusica.LeggiIntero("voce_fx_melodia_forza", 100)))
         i.VibratoMantenuto = Math.Max(0, Math.Min(100, ImpostazioniMusica.LeggiIntero("voce_fx_melodia_vibrato", 100)))
         i.Semitoni = Math.Max(-12, Math.Min(12, ImpostazioniMusica.LeggiIntero("voce_fx_semitoni", 0)))
@@ -110,6 +112,7 @@ Public NotInheritable Class ImpostazioniEffettiVoce
         If Rumore Then v.Add("riduzione del rumore " & If(RumoreDb <= 12, "leggera", If(RumoreDb >= 24, "forte", "media")))
         If Intonazione = "autotune" Then v.Add("autotune su " & DescrizioneScala())
         If Intonazione = "melodia" Then v.Add("correzione della melodia su " & DescrizioneScala())
+        If Intonazione = "canzone" Then v.Add("intonazione sul brano")
         If Semitoni <> 0 Then v.Add("tono " & If(Semitoni > 0, "più acuto", "più grave") & " di " & Math.Abs(Semitoni).ToString() & If(Math.Abs(Semitoni) = 1, " semitono", " semitoni"))
         If Chiarezza Then v.Add("voce chiara")
         If Compressore Then v.Add("compressore")
@@ -117,10 +120,6 @@ Public NotInheritable Class ImpostazioniEffettiVoce
         If Riverbero <> "nessuno" Then v.Add("riverbero " & If(Riverbero = "grande", "da ambiente grande", If(Riverbero = "sala", "da sala", "da stanza")))
         If Eco Then v.Add("eco")
         Return String.Join(", ", v)
-    End Function
-
-    Private Shared Function PuntoVoce(valore As Boolean) As String
-        Return If(valore, "attivo", "non attivo")
     End Function
 
 End Class
@@ -159,6 +158,17 @@ Public NotInheritable Class EffettiVoce
     ''' <summary>Gli effetti sui campioni in virgola mobile (da -1 a 1), nell'ordine descritto in cima; serve anche alle prove.</summary>
     Public Shared Function Elabora(x() As Single, frequenza As Integer, imp As ImpostazioniEffettiVoce) As Single()
         Dim conFfmpeg As Boolean = FfmpegPronto()
+        If imp.Intonazione = "canzone" Then
+            ' sulla canzone: la fa IntonazioneCanzone dopo, sulla voce già a tempo con la canzone (WGCanzoneVoce.vb); se non si può
+            ' (mancano i modelli o la canzone), qui si fa la correzione della melodia sulle note del sottofondo
+            imp = imp.ConSemitoni(imp.Semitoni)
+            If imp.Sottofondo <> "" AndAlso IntonazioneCanzone.Disponibile() Then
+                imp.Intonazione = "nessuna"
+            Else
+                imp.Intonazione = "melodia"
+                imp.Scala = "sottofondo"
+            End If
+        End If
         If imp.Scala = "sottofondo" Then
             ' le note giuste sono quelle del sottofondo: se non c'è o non si capisce la tonalità, valgono tutte le note
             imp = imp.ConSemitoni(imp.Semitoni)
@@ -215,23 +225,54 @@ Public NotInheritable Class EffettiVoce
             End If
         End If
         If imp.Livella Then Livella(x, frequenza)
-        If imp.Riverbero <> "nessuno" Then x = AggiungiRiverbero(x, frequenza, imp.Riverbero)
-        If imp.Eco Then
-            Dim r As Single() = Nothing
-            If conFfmpeg Then r = PassaFfmpeg(x, frequenza, "apad=pad_dur=0.5,aecho=0.8:1.25:250|500|750|1000:0.4|0.28|0.18|0.1", True, 0.0)
-            If r IsNot Nothing Then
-                x = r
-            Else
-                x = AggiungiEco(x, frequenza)
-            End If
-        End If
-        ' un limite dolce, perché nessun effetto mandi la voce oltre il massimo
-        For i As Integer = 0 To x.Length - 1
-            Dim v As Single = x(i)
-            If Math.Abs(v) > 0.95F Then x(i) = CSng(Math.Tanh(v))
-        Next
+        ' riverbero ed eco mescolano la voce con sé stessa: se la voce si intona poi sulla canzone, vengono dopo
+        If Not imp.CodaDopo Then x = Coda(x, frequenza, imp, conFfmpeg)
+        Limita(x)
         Return x
     End Function
+
+    ''' <summary>Riverbero ed eco sulla voce già intonata sulla canzone (quando CodaDopo è vero); se qualcosa va storto, la voce com'era.</summary>
+    Public Shared Function AggiungiCoda(x() As Single, frequenza As Integer, imp As ImpostazioniEffettiVoce) As Single()
+        Try
+            If imp Is Nothing OrElse x Is Nothing Then Return x
+            Dim y As Single() = Coda(x, frequenza, imp, FfmpegPronto())
+            Limita(y)
+            Return y
+        Catch ex As Exception
+            _log.ScriviLog("EffettiVoce.AggiungiCoda: " & ex.Message & Environment.NewLine & ex.StackTrace)
+            Return x
+        End Try
+    End Function
+
+    Private Shared Function Coda(x() As Single, frequenza As Integer, imp As ImpostazioniEffettiVoce, conFfmpeg As Boolean) As Single()
+        Try
+            If imp.Riverbero <> "nessuno" Then x = AggiungiRiverbero(x, frequenza, imp.Riverbero)
+            If imp.Eco Then
+                Dim r As Single() = Nothing
+                If conFfmpeg Then r = PassaFfmpeg(x, frequenza, "apad=pad_dur=0.5,aecho=0.8:1.25:250|500|750|1000:0.4|0.28|0.18|0.1", True, 0.0)
+                If r IsNot Nothing Then
+                    x = r
+                Else
+                    x = AggiungiEco(x, frequenza)
+                End If
+            End If
+        Catch ex As Exception
+            _log.ScriviLog("EffettiVoce.Coda: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+        Return x
+    End Function
+
+    ''' <summary>Un limite dolce, perché nessun effetto mandi la voce oltre il massimo.</summary>
+    Private Shared Sub Limita(x() As Single)
+        Try
+            For i As Integer = 0 To x.Length - 1
+                Dim v As Single = x(i)
+                If Math.Abs(v) > 0.95F Then x(i) = CSng(Math.Tanh(v))
+            Next
+        Catch ex As Exception
+            _log.ScriviLog("EffettiVoce.Limita: " & ex.Message)
+        End Try
+    End Sub
 
     ''' <summary>Il livello del fruscio di fondo (in decibel sotto il massimo): la media dei pezzi di venti millisecondi più silenziosi, il decimo più basso.</summary>
     Private Shared Function StimaFondoDb(x() As Single, frequenza As Integer) As Double

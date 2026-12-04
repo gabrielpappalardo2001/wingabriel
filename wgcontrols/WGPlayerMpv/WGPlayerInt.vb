@@ -22,7 +22,7 @@
 '                     riproduzione .m3u o .pls aggiunge tutte le voci.
 '   avvia             mostra il riproduttore; con dialogo:=True non torna finche' non si chiude.
 '   AvviaAscoltoSottofondo  riproduce un solo elemento senza mostrare nulla.
-'   ImpostaProviderCapitoli  collega chi sa recuperare capitoli e segmenti sponsor dei video.
+'   ImpostaProviderCapitoli  collega chi sa recuperare i capitoli dei video.
 '   aggiungiopzione / rimuoviopzione / opzioneesiste  aggiungono voci al menu delle opzioni.
 '   chiusura, chiudiplayer, ErroreRadio  eventi di chiusura e di errore.
 '
@@ -71,15 +71,8 @@ Public Class CapitoloInfo
     Public Property EndSeconds As Double
 End Class
 
-Public Class SponsorSegmentoInfo
-    Public Property Category As String
-    Public Property Title As String
-    Public Property StartSeconds As Double
-    Public Property EndSeconds As Double
-End Class
-
 Public Interface ICapitoliProvider
-    Function GetCapitoli(url As String, includiSponsorBlock As Boolean) As (Capitoli As List(Of CapitoloInfo), Sponsor As List(Of SponsorSegmentoInfo))
+    Function GetCapitoli(url As String) As List(Of CapitoloInfo)
 End Interface
 
 ''' <summary>Un commento di un video, con le risposte.</summary>
@@ -99,6 +92,21 @@ Public Interface IInterazioniVideoProvider
     Function GetCommenti(url As String) As List(Of CommentoInfo)
     ''' <summary>reazione: "mipiace", "nonmipiace" oppure "togli". Falso se non è riuscito (UltimoErrore dice perché).</summary>
     Function Reagisci(url As String, reazione As String) As Boolean
+    ReadOnly Property UltimoErrore As String
+End Interface
+
+''' <summary>Un video consigliato per quello in ascolto.</summary>
+Public Class VideoConsigliatoInfo
+    Public Property Url As String = ""
+    Public Property Titolo As String = ""
+    Public Property Canale As String = ""
+    Public Property Durata As String = ""
+End Class
+
+''' <summary>Chi sa dire quali video consiglia YouTube dopo quello in ascolto.</summary>
+Public Interface IConsigliatiProvider
+    ''' <summary>I video consigliati, senza quello in ascolto; Nothing se non è stato possibile leggerli (UltimoErrore dice perché).</summary>
+    Function GetConsigliati(url As String) As List(Of VideoConsigliatoInfo)
     ReadOnly Property UltimoErrore As String
 End Interface
 
@@ -187,16 +195,16 @@ Public Class WGPlayerFormInt
 
     Private _provider As ICapitoliProvider
     Private _interazioni As IInterazioniVideoProvider
+    Private _consigliati As IConsigliatiProvider
+    Private _listaConsigliati As WGMenuLista
+    Private _consigliatiMostrati As New List(Of VideoConsigliatoInfo)()
     Private _listaCommenti As WGMenuLista
     Private _commentiMostrati As New List(Of CommentoInfo)()
     Private _listaCapitoli As WGMenuLista
     Private _listaBrani As WGMenuLista
     Private ReadOnly _lockCapitoli As New Object()
     Private ReadOnly _capitoliPerVideo As New System.Collections.Generic.Dictionary(Of String, List(Of CapitoloInfo))
-    Private ReadOnly _sponsorPerVideo As New System.Collections.Generic.Dictionary(Of String, List(Of SponsorSegmentoInfo))
     Private ReadOnly _capitoliInCorso As New System.Collections.Generic.List(Of String)
-    Private _ultimoIndiceCapitoloAnnunciato As Integer = -1
-    Private _ultimoSegmentoSponsorSaltato As SponsorSegmentoInfo = Nothing
 
     Private ReadOnly _estensioniVideo As String() = {".avi", ".mp4", ".mkv", ".mov", ".wmv", ".mpg", ".mpeg", ".m4v", ".flv", ".webm", ".ts", ".vob", ".3gp", ".ogv", ".m2ts", ".divx", ".rmvb"}
 
@@ -390,7 +398,6 @@ Public Class WGPlayerFormInt
     Private _ripetiTraccia As Boolean
     Private _ripetiPlaylist As Boolean
     Private _riproduzioneCasuale As Boolean
-    Private _primoAvvioAvi As Boolean = True
 
     Private _clsBrani As New CLSBrani()
     Private _config As New WGConfig()
@@ -402,6 +409,40 @@ Public Class WGPlayerFormInt
 
     Private Shared _istanzaCorrente As WGPlayerFormInt = Nothing
 
+    ' Control Alt F e Control Alt S (e i tasti multimediali) cambiano brano anche con il lettore a schermo: la tastiera sta nella libreria
+    ' wgcontrols, che non conosce il lettore, e lo raggiunge da qui.
+    Shared Sub New()
+        WGRiproduzione.CambiaTracciaLettore = AddressOf CambiaTracciaDaTastiera
+    End Sub
+
+    Private Shared Function CambiaTracciaDaTastiera(avanti As Boolean) As Boolean
+        Try
+            Dim lettore As WGPlayerFormInt = IstanzaAperta
+            If lettore Is Nothing OrElse Not lettore.AscoltoAperto Then Return False
+            If avanti Then
+                lettore.ToccoTracciaSuccessiva()
+            Else
+                lettore.ToccoTracciaPrecedente()
+            End If
+            Return True
+        Catch
+            Return False
+        End Try
+    End Function
+
+    ''' <summary>Il lettore a schermo aperto adesso, Nothing se non c'è.</summary>
+    Public Shared ReadOnly Property IstanzaAperta As WGPlayerFormInt
+        Get
+            Try
+                Dim p As WGPlayerFormInt = _istanzaCorrente
+                If p Is Nothing OrElse p.IsDisposed OrElse p.Disposing Then Return Nothing
+                Return p
+            Catch
+                Return Nothing
+            End Try
+        End Get
+    End Property
+
     Private WithEvents _tastiera As WGTastiera
     Private _isHookActive As Boolean = False
 
@@ -411,6 +452,8 @@ Public Class WGPlayerFormInt
     End Class
     Private _listaOpzioni As New List(Of opzione)
     Private _opzioniEsterne As New List(Of opzione)
+    ' I segnalibri del file che suona (secondi), per le lezioni registrate: si vedono e si ascoltano dal menu delle opzioni.
+    Private _segnalibri As New List(Of Double)()
 
     <DllImport("user32.dll")>
     Private Shared Function GetForegroundWindow() As IntPtr
@@ -429,10 +472,6 @@ Public Class WGPlayerFormInt
 
     Private Function IsYoutubeConBrowser() As Boolean
         Return IsYoutubeCorrente()
-    End Function
-
-    Private Function IsYoutubeConMpv() As Boolean
-        Return False
     End Function
 
     Private Function IsWebRadioCorrente() As Boolean
@@ -736,9 +775,6 @@ Public Class WGPlayerFormInt
             If Not _config.EsisteId("passovelocita") Then _config.SalvaValore("passovelocita", "0.1")
             If Not _config.EsisteId("ultimoVolume") Then _config.SalvaValore("ultimoVolume", "100")
             If Not _config.EsisteId("sogliafinebrano") Then _config.SalvaValore("sogliafinebrano", "10")
-            If Not _config.EsisteId("sponsorblock_abilitato") Then _config.SalvaValore("sponsorblock_abilitato", "false")
-            If Not _config.EsisteId("sponsorblock_annuncio") Then _config.SalvaValore("sponsorblock_annuncio", "false")
-            If Not _config.EsisteId("lettura_capitoli_automatica") Then _config.SalvaValore("lettura_capitoli_automatica", "false")
         Catch ex As Exception
             _logger.ScriviLog(ex.ToString())
         End Try
@@ -1060,7 +1096,15 @@ Public Class WGPlayerFormInt
             If Not LeggiConfigBool("ricordaposizione", False) Then Return
             If currentIndex >= 0 AndAlso currentIndex < elementi.Count Then
                 Dim isYouTube As Boolean = (elementi(currentIndex).tipo = ElementType.YouTube)
-                If Not isYouTube AndAlso _mpv IsNot Nothing Then
+                If isYouTube Then
+                    ' Un video di YouTube si ricorda per identificativo; finito, o lasciato nei primi trenta secondi, ricomincia da capo.
+                    Dim chiave As String = ChiavePosizioneYoutube(elementi(currentIndex).path)
+                    If chiave = "" Then Return
+                    Dim pos As Double = PosizioneCorrente().TotalSeconds
+                    Dim durata As Double = DurataCorrente().TotalSeconds
+                    Dim daCapo As Boolean = pos < 30 OrElse (durata > 0 AndAlso pos > durata - 20)
+                    _config.SalvaValore(chiave, If(daCapo, "0", pos.ToString(Globalization.CultureInfo.InvariantCulture)))
+                ElseIf _mpv IsNot Nothing Then
                     Dim pos = _mpv.PosizioneTemporale.TotalSeconds
                     If pos > 0 Then
                         Dim hash = Math.Abs(elementi(currentIndex).path.GetHashCode()).ToString()
@@ -1073,9 +1117,45 @@ Public Class WGPlayerFormInt
         End Try
     End Sub
 
+    Private Shared Function ChiavePosizioneYoutube(url As String) As String
+        Try
+            Dim m As System.Text.RegularExpressions.Match = System.Text.RegularExpressions.Regex.Match(If(url, ""), "(?:[?&]v=|youtu\.be/|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{6,20})")
+            If m.Success Then Return "pos_yt_" & m.Groups(1).Value
+        Catch
+        End Try
+        Return ""
+    End Function
+
+    ''' <summary>Con "ricorda la posizione", un video di YouTube riparte dal punto in cui era stato lasciato.</summary>
+    Private Sub RipristinaPosizioneYoutube()
+        Try
+            If Not LeggiConfigBool("ricordaposizione", False) Then Return
+            If currentIndex < 0 OrElse currentIndex >= elementi.Count OrElse elementi(currentIndex).tipo <> ElementType.YouTube Then Return
+            Dim chiave As String = ChiavePosizioneYoutube(elementi(currentIndex).path)
+            If chiave = "" Then Return
+            Dim salvata As Double
+            If Not Double.TryParse(_config.LeggiValore(chiave), Globalization.NumberStyles.Any, Globalization.CultureInfo.InvariantCulture, salvata) OrElse salvata <= 0 Then Return
+            If IsYoutubeConBrowser() Then
+                If _ytPlayer IsNot Nothing Then _ytPlayer.ScorriAssoluto(salvata)
+            ElseIf _mpv IsNot Nothing Then
+                _mpv.ScorriAssoluto(salvata)
+            End If
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
     Public Sub ImpostaProviderInterazioni(provider As IInterazioniVideoProvider)
         Try
             _interazioni = provider
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Public Sub ImpostaProviderConsigliati(provider As IConsigliatiProvider)
+        Try
+            _consigliati = provider
         Catch ex As Exception
             _logger.ScriviLog(ex.ToString())
         End Try
@@ -1126,9 +1206,12 @@ Public Class WGPlayerFormInt
                 End If
             End If
 
+            ' Passaggio senza interruzioni: quello che suona adesso (in sottofondo o nel lettore che si sostituisce) non si ferma
+            ' subito, ma solo quando il nuovo ha cominciato a suonare (CompletaPassaggio).
             Try
                 Dim centro As WGCentroDiControllo = WGCentroDiControllo.GetInstance()
-                If centro IsNot Nothing Then centro.TerminaAscoltoAudio()
+                If centro IsNot Nothing Then centro.TerminaAscoltoAudio(False)
+                _mpvDaFermare = True
             Catch exCentro As Exception
                 _logger.ScriviLog(exCentro.ToString())
             End Try
@@ -1140,12 +1223,18 @@ Public Class WGPlayerFormInt
                         contPrecedente.RimuoviControllo(_istanzaCorrente)
                     End If
                     _istanzaCorrente.Visible = False
-                    _istanzaCorrente.Dispose()
+                    If _istanzaCorrente._ytPlayer IsNot Nothing Then
+                        ' Il video di YouTube del lettore precedente continua fino a che parte il nuovo.
+                        RimandaChiusura(_istanzaCorrente)
+                    Else
+                        _istanzaCorrente.Dispose()
+                    End If
                 Catch ex As Exception
                     _logger.ScriviLog(ex.ToString())
                 End Try
                 _istanzaCorrente = Nothing
             End If
+            AvviaTimerPassaggio()
             _istanzaCorrente = Me
 
             Dim contenitore As WGContenitore = WGContenitore.Istanza
@@ -1178,7 +1267,7 @@ Public Class WGPlayerFormInt
 
             CreaBarraTocco()
 
-            If elementi.Count > 0 AndAlso currentIndex = -1 Then
+            If elementi.Count > 0 AndAlso currentIndex = -1 AndAlso Not _playlistAvviataDalPrimo Then
                 RiproduciProssimoElemento(elementi.Count > 1)
             End If
         Catch ex As Exception
@@ -1211,6 +1300,143 @@ Public Class WGPlayerFormInt
 
     Private Shared _ytPlayerSottofondoCorrente As WGYoutubePlayer
 
+#Region "Passaggio senza interruzioni"
+
+    ' Quello che suonava prima di un nuovo avvio: si ferma solo quando il nuovo ha cominciato, così non c'è silenzio in mezzo.
+    Private Shared _ytDaDistruggere As WGYoutubePlayer
+    Private Shared _istanzaDaChiudere As WGPlayerFormInt
+    Private Shared _mpvDaFermare As Boolean
+    Private Shared _timerPassaggio As System.Windows.Forms.Timer
+
+    Private Shared Sub RimandaChiusura(vecchio As WGPlayerFormInt)
+        Try
+            If vecchio Is Nothing Then Return
+            ' Un passaggio ancora aperto si chiude prima di cominciarne un altro.
+            If _istanzaDaChiudere IsNot Nothing AndAlso _istanzaDaChiudere IsNot vecchio Then
+                Try
+                    If Not _istanzaDaChiudere.IsDisposed Then _istanzaDaChiudere.Dispose()
+                Catch
+                End Try
+            End If
+            vecchio.StaccaEventiRimandati()
+            _istanzaDaChiudere = vecchio
+        Catch ex As Exception
+            Dim l As New Logger()
+            l.ScriviLog("RimandaChiusura: " & ex.ToString())
+        End Try
+    End Sub
+
+    ' Il lettore rimandato non deve più reagire a niente: solo suonare fino alla fine del passaggio.
+    Private Sub StaccaEventiRimandati()
+        Try
+            If _ytPlayer IsNot Nothing Then
+                RemoveHandler _ytPlayer.MediaCaricato, AddressOf OnYtMediaCaricato
+                RemoveHandler _ytPlayer.VideoTerminato, AddressOf OnYtVideoTerminato
+                RemoveHandler _ytPlayer.ErroreMedia, AddressOf OnYtErroreMedia
+                RemoveHandler _ytPlayer.VideoNonDisponibile, AddressOf OnYtVideoNonDisponibile
+                RemoveHandler _ytPlayer.altpremuto, AddressOf _ytPlayer_altpremuto
+                RemoveHandler _ytPlayer.escpremuto, AddressOf _ytPlayer_escpremuto
+                RemoveHandler _ytPlayer.tastopremuto, AddressOf _ytPlayer_tastopremuto
+                _ytPlayer.disattivatastiera()
+            End If
+            If _mediaPlayerStateTimer IsNot Nothing Then _mediaPlayerStateTimer.Stop()
+            DisattivaHook()
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Private Shared Sub AvviaTimerPassaggio()
+        Try
+            If _istanzaDaChiudere Is Nothing AndAlso _ytDaDistruggere Is Nothing AndAlso Not _mpvDaFermare Then Return
+            If _timerPassaggio Is Nothing Then
+                _timerPassaggio = New System.Windows.Forms.Timer() With {.Interval = 30000}
+                AddHandler _timerPassaggio.Tick, AddressOf TimerPassaggioTick
+            End If
+            _timerPassaggio.Stop()
+            _timerPassaggio.Start()
+        Catch ex As Exception
+            Dim l As New Logger()
+            l.ScriviLog("AvviaTimerPassaggio: " & ex.ToString())
+        End Try
+    End Sub
+
+    ' Se il nuovo non parte entro mezzo minuto, quello vecchio non resta a suonare per sempre.
+    Private Shared Sub TimerPassaggioTick(sender As Object, e As EventArgs)
+        Try
+            Dim aperto As WGPlayerFormInt = IstanzaAperta
+            CompletaPassaggio(aperto Is Nothing OrElse aperto.IsYoutubeCorrente())
+        Catch ex As Exception
+            Dim l As New Logger()
+            l.ScriviLog("TimerPassaggioTick: " & ex.ToString())
+        End Try
+    End Sub
+
+    ''' <summary>Il nuovo ha cominciato a suonare: si ferma quello di prima. Con fermaMpv si ferma anche il motore audio.</summary>
+    Private Shared Sub CompletaPassaggio(fermaMpv As Boolean)
+        Dim l As New Logger()
+        Try
+            If _timerPassaggio IsNot Nothing Then _timerPassaggio.Stop()
+        Catch
+        End Try
+        Try
+            Dim vecchioYt As WGYoutubePlayer = _ytDaDistruggere
+            _ytDaDistruggere = Nothing
+            If vecchioYt IsNot Nothing AndAlso Not vecchioYt.IsDisposed Then
+                vecchioYt.SganciaDaPannelloVideo()
+                vecchioYt.Dispose()
+            End If
+        Catch ex As Exception
+            l.ScriviLog("CompletaPassaggio yt: " & ex.ToString())
+        End Try
+        Try
+            Dim vecchio As WGPlayerFormInt = _istanzaDaChiudere
+            _istanzaDaChiudere = Nothing
+            If vecchio IsNot Nothing AndAlso Not vecchio.IsDisposed Then vecchio.Dispose()
+        Catch ex As Exception
+            l.ScriviLog("CompletaPassaggio istanza: " & ex.ToString())
+        End Try
+        Try
+            Dim centroAudio As WGCentroDiControllo = WGCentroDiControllo.GetInstance()
+            If centroAudio IsNot Nothing Then centroAudio.FermaAudioRimandato()
+        Catch ex As Exception
+            l.ScriviLog("CompletaPassaggio centro: " & ex.ToString())
+        End Try
+        Try
+            Dim daFermare As Boolean = _mpvDaFermare
+            _mpvDaFermare = False
+            If daFermare AndAlso fermaMpv Then
+                Dim mpv As WGMpv = WGMpv.IstanzaEsistente
+                If mpv IsNot Nothing Then mpv.StopPlayback()
+            End If
+        Catch ex As Exception
+            l.ScriviLog("CompletaPassaggio mpv: " & ex.ToString())
+        End Try
+    End Sub
+
+    ' Il video di YouTube in sottofondo non si distrugge subito: resta finché non parte il nuovo.
+    Private Shared Sub RimandaYoutubeSottofondo()
+        Try
+            Dim vecchio As WGYoutubePlayer = _ytPlayerSottofondoCorrente
+            If vecchio Is Nothing Then Return
+            _ytPlayerSottofondoCorrente = Nothing
+            If _ytDaDistruggere IsNot Nothing AndAlso Not _ytDaDistruggere.IsDisposed Then
+                Try
+                    _ytDaDistruggere.SganciaDaPannelloVideo()
+                    _ytDaDistruggere.Dispose()
+                Catch
+                End Try
+            End If
+            _ytDaDistruggere = vecchio
+            AvviaTimerPassaggio()
+        Catch ex As Exception
+            Dim l As New Logger()
+            l.ScriviLog("RimandaYoutubeSottofondo: " & ex.ToString())
+        End Try
+    End Sub
+
+#End Region
+
     Private Sub DistruggiYoutubeSottofondoPrecedente()
         Try
             If _ytPlayerSottofondoCorrente IsNot Nothing Then
@@ -1232,7 +1458,7 @@ Public Class WGPlayerFormInt
     Private Sub InizializzaYoutube()
         Try
             If _ytPlayer Is Nothing Then
-                DistruggiYoutubeSottofondoPrecedente()
+                RimandaYoutubeSottofondo()
                 _ytPlayer = New WGYoutubePlayer()
                 _ytPlayer.ImpostaVisibilita(False)
                 Me.Controls.Add(_ytPlayer)
@@ -1288,7 +1514,6 @@ Public Class WGPlayerFormInt
                 AddHandler _mpv.ErroreMedia, AddressOf OnMediaFailed
                 AddHandler _mpv.RiconnessioneStream, AddressOf OnRiconnessioneStream
                 AddHandler _mpv.ErroreRadio, AddressOf OnErroreRadioMpv
-                AddHandler _mpv.CambioProprieta, AddressOf OnMpvCambioProprietaCapitoli
             End If
 
             Return True
@@ -1306,7 +1531,6 @@ Public Class WGPlayerFormInt
                 RemoveHandler _mpv.ErroreMedia, AddressOf OnMediaFailed
                 RemoveHandler _mpv.RiconnessioneStream, AddressOf OnRiconnessioneStream
                 RemoveHandler _mpv.ErroreRadio, AddressOf OnErroreRadioMpv
-                RemoveHandler _mpv.CambioProprieta, AddressOf OnMpvCambioProprietaCapitoli
                 _mpv.FermaRiproduzione()
                 _mpv = Nothing
             End If
@@ -1461,6 +1685,9 @@ Public Class WGPlayerFormInt
                     ApplicaVolume(_volumeCorrente)
 
                     LeggiStatoTTS("Video pronto.")
+                    RipristinaPosizioneYoutube()
+                    ' I capitoli si preparano in sottofondo, così il menu Capitoli si apre subito.
+                    If _provider IsNot Nothing AndAlso currentIndex >= 0 AndAlso currentIndex < elementi.Count Then AvviaPrefetchCapitoli(elementi(currentIndex).path)
 
                     If _avvioRinviato Then
                         _mediaProntoInAttesa = True
@@ -1471,6 +1698,13 @@ Public Class WGPlayerFormInt
                     Else
                         AvviaRiproduzioneEffettiva()
                     End If
+
+                    ' Il video nuovo è partito: ora si ferma quello di prima, a parte, senza poter intralciare l'avvio.
+                    Try
+                        Me.BeginInvoke(New Action(Sub() CompletaPassaggio(True)))
+                    Catch exPassaggio As Exception
+                        _logger.ScriviLog("Passaggio: " & exPassaggio.Message)
+                    End Try
                 End If
             End If
         Catch ex As Exception
@@ -1487,6 +1721,12 @@ Public Class WGPlayerFormInt
             End If
 
             If _mpv IsNot Nothing Then
+                ' Il nuovo è partito: ora si ferma quello di prima (video di YouTube in sottofondo), a parte.
+                Try
+                    Me.BeginInvoke(New Action(Sub() CompletaPassaggio(False)))
+                Catch exPassaggio As Exception
+                    _logger.ScriviLog("Passaggio: " & exPassaggio.Message)
+                End Try
                 _totalLength = CLng(_mpv.Durata.TotalMilliseconds)
 
                 If LeggiConfigBool("ricordaposizione", False) AndAlso currentIndex >= 0 AndAlso currentIndex < elementi.Count Then
@@ -1497,6 +1737,8 @@ Public Class WGPlayerFormInt
                         If Not String.IsNullOrEmpty(savedPosStr) AndAlso Double.TryParse(savedPosStr, Globalization.NumberStyles.Any, Globalization.CultureInfo.InvariantCulture, savedPos) Then
                             _mpv.ScorriAssoluto(savedPos)
                         End If
+                    ElseIf elementi(currentIndex).tipo = ElementType.YouTube Then
+                        RipristinaPosizioneYoutube()
                     End If
                 End If
 
@@ -1506,14 +1748,6 @@ Public Class WGPlayerFormInt
                    elementi(currentIndex).tipo = ElementType.YouTube AndAlso Not _youtubeProntoLetto Then
                     _youtubeProntoLetto = True
                     LeggiStatoTTS("Video pronto.")
-                End If
-
-                If currentIndex >= 0 AndAlso currentIndex < elementi.Count AndAlso elementi(currentIndex).tipo = ElementType.YouTube Then
-                    _ultimoIndiceCapitoloAnnunciato = -1
-                    _ultimoSegmentoSponsorSaltato = Nothing
-                    If IsYoutubeConMpv() AndAlso _provider IsNot Nothing Then
-                        AvviaPrefetchCapitoli(elementi(currentIndex).path)
-                    End If
                 End If
 
                 ' Stream TV: non mettere mai in pausa all'avvio (audio e video devono partire subito)
@@ -1577,6 +1811,21 @@ Public Class WGPlayerFormInt
                 Return
             End If
 
+            ' Finito un video di YouTube senza altri elementi: con i consigliati automatici parte il primo consigliato.
+            If _consigliati IsNot Nothing AndAlso IsYoutubeCorrente() AndAlso LeggiConfigBool(CHIAVE_CONSIGLIATI_AUTOMATICI, False) AndAlso Not WGRiproduzione.CiSonoInCoda() Then
+                AvviaConsigliatoAutomatico()
+                Return
+            End If
+
+            ConcludiRiproduzione()
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+            _transizioneInCorso = False
+        End Try
+    End Sub
+
+    Private Sub ConcludiRiproduzione()
+        Try
             FermaPlayerCorrente()
             pausa = True
             _pausaRichiesta = True
@@ -1664,7 +1913,6 @@ Public Class WGPlayerFormInt
             _logger.ScriviLog(ex.ToString())
         End Try
     End Sub
-
 
     Private Sub OnErroreRadioMpv(sender As Object, e As ErroreRadioEventArgs)
         Try
@@ -1815,7 +2063,8 @@ Public Class WGPlayerFormInt
                 Return
             End If
 
-            If pausa Then Return
+            If pausa AndAlso Not IsYoutubeConBrowser() Then Return
+            If ToccoInPausa AndAlso Not IsYoutubeConBrowser() Then Return
 
             If Not IsYoutubeConBrowser() AndAlso _mpv IsNot Nothing Then
                 _totalLength = CLng(_mpv.Durata.TotalMilliseconds)
@@ -1892,20 +2141,50 @@ Public Class WGPlayerFormInt
         End Try
     End Sub
 
+    ' Vero quando un mix è già partito dal suo primo video: né l'apertura del lettore né la fine della lettura dell'elenco devono riavviarlo.
+    Private _playlistAvviataDalPrimo As Boolean
+
     Private Async Sub CaricaPlaylistYoutube(url As String)
         Dim procCorso As WGProcessoInCorso = Nothing
         Try
+            ' Il lettore si aggiunge gli elementi prima di essere mostrato: si aspetta che la finestra esista (fino a 15 secondi), invece di
+            ' uscire subito senza caricare niente e senza dire niente.
+            Dim inizioAttesa As DateTime = DateTime.Now
+            While Not Me.IsDisposed AndAlso Not Me.IsHandleCreated AndAlso (DateTime.Now - inizioAttesa).TotalSeconds < 15
+                Thread.Sleep(50)
+            End While
             If Me.IsDisposed OrElse Not Me.IsHandleCreated Then Return
 
-            procCorso = New WGProcessoInCorso()
-            Me.Invoke(Sub()
-                          AddHandler procCorso.cancella, AddressOf AnnullaCaricamento
-                          procCorso.Avvia("Sto leggendo l'elenco dei video, attendi", False)
-                      End Sub)
+            ' Un mix parte dal video dell'indirizzo: quello si avvia subito e gli altri si leggono in sottofondo, mentre già si ascolta.
+            Dim primoId As String = ""
+            Dim mPrimo As Match = Regex.Match(url, "[?&]v=([A-Za-z0-9_-]{11})")
+            If mPrimo.Success AndAlso Regex.IsMatch(url, "[?&]list=RD", RegexOptions.IgnoreCase) Then primoId = mPrimo.Groups(1).Value
+
+            If primoId <> "" Then
+                Me.Invoke(Sub()
+                              Dim primo As New elemento With {.path = $"https://www.youtube.com/watch?v={primoId}", .tipo = ElementType.YouTube, .nome = String.Empty}
+                              elementi.Add(primo)
+                              _elementiCasualiOriginali.Add(primo)
+                              AvviaRecuperoTitoloYoutube(primo.path)
+                              _playlistAvviataDalPrimo = True
+                              If currentIndex = -1 Then
+                                  _tempoUltimoCambioElemento = DateTime.MinValue
+                                  RiproduciProssimoElemento(False)
+                              End If
+                          End Sub)
+            Else
+                procCorso = New WGProcessoInCorso()
+                Me.Invoke(Sub()
+                              AddHandler procCorso.cancella, AddressOf AnnullaCaricamento
+                              procCorso.Avvia("Sto leggendo l'elenco dei video, attendi", False)
+                          End Sub)
+            End If
 
             Dim psi As New ProcessStartInfo()
             psi.FileName = "yt-dlp"
-            psi.Arguments = $"--flat-playlist --print id -- {UrlPerYtDlp(url)}"
+            ' Un mix di YouTube non finisce mai: leggerlo tutto dà più di mille video e ci mette venti secondi. Ne bastano i primi 50 (tre secondi).
+            Dim limite As String = If(Regex.IsMatch(url, "[?&]list=RD", RegexOptions.IgnoreCase), " --playlist-end 50", "")
+            psi.Arguments = $"--flat-playlist --no-warnings{limite} --print id -- {UrlPerYtDlp(url)}"
             psi.RedirectStandardOutput = True
             psi.UseShellExecute = False
             psi.CreateNoWindow = True
@@ -1913,7 +2192,7 @@ Public Class WGPlayerFormInt
             Dim output As String = Await LeggiUscitaProcessoAsync(psi)
 
             If String.IsNullOrWhiteSpace(output) Then
-                psi.Arguments = $"--flat-playlist --get-id -- {UrlPerYtDlp(url)}"
+                psi.Arguments = $"--flat-playlist --no-warnings{limite} --get-id -- {UrlPerYtDlp(url)}"
                 output = Await LeggiUscitaProcessoAsync(psi)
             End If
 
@@ -1923,7 +2202,7 @@ Public Class WGPlayerFormInt
             If Me.IsDisposed OrElse Not Me.IsHandleCreated Then Return
             Me.Invoke(Sub()
                           For Each id In ids
-                              If Not String.IsNullOrWhiteSpace(id) Then
+                              If Not String.IsNullOrWhiteSpace(id) AndAlso id.Trim() <> primoId Then
                                   Dim ytUrl As String = $"https://www.youtube.com/watch?v={id.Trim()}"
                                   Dim item As New elemento With {.path = ytUrl, .tipo = ElementType.YouTube, .nome = String.Empty}
                                   elementi.Add(item)
@@ -1939,7 +2218,8 @@ Public Class WGPlayerFormInt
                               End If
                           Next
 
-                          If currentIndex = -1 AndAlso elementi.Count > 0 Then
+                          ' Se il primo video è già partito gli altri si aggiungono soltanto: niente nuovo avvio, che lo farebbe ripartire.
+                          If primoId = "" AndAlso currentIndex = -1 AndAlso elementi.Count > 0 Then
                               RiproduciProssimoElemento(elementi.Count > 1)
                           End If
                       End Sub)
@@ -2349,35 +2629,69 @@ Public Class WGPlayerFormInt
         Return """" & pulito & """"
     End Function
 
-    Private Sub RecuperaTitoloYoutubeInterno(url As String)
-        Dim titolo As String = Nothing
+    ''' <summary>
+    ''' Il titolo di un video di YouTube con una sola richiesta veloce (oEmbed, meno di un secondo): yt-dlp per lo stesso titolo ci mette
+    ''' anche sette secondi, perché ogni volta deve avviarsi e analizzare tutta la pagina. Nothing se non lo dà (video privato o altro).
+    ''' </summary>
+    Private Shared Function TitoloVeloce(url As String) As String
         Try
-            Dim psi As New ProcessStartInfo()
-            psi.FileName = "yt-dlp"
-            psi.Arguments = "--no-warnings --skip-download --print ""%(title)s"" -- " & UrlPerYtDlp(url)
-            psi.RedirectStandardOutput = True
-            psi.UseShellExecute = False
-            psi.CreateNoWindow = True
-            psi.StandardOutputEncoding = Encoding.UTF8
-
-            Using p As Process = Process.Start(psi)
-                If p Is Nothing Then Return
-                Dim output As String = p.StandardOutput.ReadToEnd()
-                If Not p.WaitForExit(20000) Then
-                    Try
-                        p.Kill()
-                    Catch exKill As Exception
-                        _logger.ScriviLog(exKill.ToString())
-                    End Try
-                End If
-
-                If Not String.IsNullOrWhiteSpace(output) Then
-                    Dim righe() As String = output.Split({vbCrLf, vbCr, vbLf}, StringSplitOptions.RemoveEmptyEntries)
-                    If righe.Length > 0 Then
-                        titolo = righe(0).Trim()
-                    End If
-                End If
+            Dim m As Match = Regex.Match(If(url, ""), "(?:[?&]v=|youtu\.be/|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})")
+            If Not m.Success Then Return Nothing
+            Try
+                ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol Or SecurityProtocolType.Tls12
+            Catch
+            End Try
+            Dim indirizzo As String = "https://www.youtube.com/oembed?format=json&url=" & Uri.EscapeDataString("https://www.youtube.com/watch?v=" & m.Groups(1).Value)
+            Dim richiesta As HttpWebRequest = CType(WebRequest.Create(indirizzo), HttpWebRequest)
+            richiesta.Timeout = 6000
+            richiesta.ReadWriteTimeout = 6000
+            richiesta.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+            Using risposta As HttpWebResponse = CType(richiesta.GetResponse(), HttpWebResponse)
+                Using lettore As New StreamReader(risposta.GetResponseStream(), Encoding.UTF8)
+                    Dim json As String = lettore.ReadToEnd()
+                    Dim t As Match = Regex.Match(json, """title""\s*:\s*""((?:[^""\\]|\\.)*)""")
+                    If Not t.Success Then Return Nothing
+                    Dim titolo As String = Regex.Unescape(t.Groups(1).Value).Trim()
+                    Return If(titolo = "", Nothing, titolo)
+                End Using
             End Using
+        Catch
+            Return Nothing
+        End Try
+    End Function
+
+    Private Sub RecuperaTitoloYoutubeInterno(url As String)
+        Dim titolo As String = TitoloVeloce(url)
+        Try
+            If String.IsNullOrWhiteSpace(titolo) Then
+                Dim psi As New ProcessStartInfo()
+                psi.FileName = "yt-dlp"
+                ' Un solo video: se l'indirizzo ha anche una playlist o un mix, senza queste opzioni yt-dlp ne leggerebbe tutti i video.
+                psi.Arguments = "--no-warnings --skip-download --no-playlist --playlist-items 1 --print ""%(title)s"" -- " & UrlPerYtDlp(url)
+                psi.RedirectStandardOutput = True
+                psi.UseShellExecute = False
+                psi.CreateNoWindow = True
+                psi.StandardOutputEncoding = Encoding.UTF8
+
+                Using p As Process = Process.Start(psi)
+                    If p Is Nothing Then Return
+                    Dim output As String = p.StandardOutput.ReadToEnd()
+                    If Not p.WaitForExit(20000) Then
+                        Try
+                            p.Kill()
+                        Catch exKill As Exception
+                            _logger.ScriviLog(exKill.ToString())
+                        End Try
+                    End If
+
+                    If Not String.IsNullOrWhiteSpace(output) Then
+                        Dim righe() As String = output.Split({vbCrLf, vbCr, vbLf}, StringSplitOptions.RemoveEmptyEntries)
+                        If righe.Length > 0 Then
+                            titolo = righe(0).Trim()
+                        End If
+                    End If
+                End Using
+            End If
         Catch ex As Exception
             _logger.ScriviLog(ex.ToString())
         Finally
@@ -2810,6 +3124,10 @@ Public Class WGPlayerFormInt
             ' Eravamo in fondo e adesso la posizione e' tornata a zero: file chiuso.
             If _eraVicinoAllaFine AndAlso posizione <= 0.05 AndAlso _tickPosizioneFerma >= 2 Then finito = True
 
+            ' YouTube nel browser: se il lettore è in pausa a ridosso della fine, il video è finito
+            ' anche se il messaggio ended non è arrivato.
+            If IsYoutubeConBrowser() AndAlso vicinoAllaFine AndAlso ToccoInPausa Then finito = True
+
             If Not finito Then Return
 
             _fineGiaGestita = True
@@ -2836,7 +3154,7 @@ Public Class WGPlayerFormInt
             If _transizioneInCorso AndAlso (DateTime.Now - _inizioTransizione).TotalSeconds < 60 Then Return False
 
             Dim minimo As Double = 1500
-            If IsYoutubeConBrowser() Then minimo = 6000
+            If IsYoutubeConBrowser() Then minimo = 2000
 
             If (DateTime.Now - _tempoUltimoAvvioRiproduzione).TotalMilliseconds < minimo Then Return False
 
@@ -2870,7 +3188,7 @@ Public Class WGPlayerFormInt
                 Return
             End If
 
-            Dim autoAvvio As Boolean = LeggiConfigBool("avvioautomatico", True)
+            Dim autoAvvio As Boolean = AvvioForzato OrElse LeggiConfigBool("avvioautomatico", True)
 
             If autoAvvio Then
                 AnnullaVigilanzaPausa()
@@ -3004,7 +3322,8 @@ Public Class WGPlayerFormInt
                         _mpv.PreparaNuovoCaricamento()
                     Else
                         _mpv.ImpostaRadioCorrente("", False)
-                        _mpv.FermaRiproduzione()
+                        ' Senza "stop": il nuovo file prende il posto del vecchio senza silenzio in mezzo.
+                        _mpv.PreparaNuovoCaricamento()
                     End If
                     _mpv.CaricaFile(finalPath)
                 End If
@@ -3029,8 +3348,13 @@ Public Class WGPlayerFormInt
         End Try
     End Sub
 
+    ' L'aggiornamento di yt-dlp si controlla una volta per esecuzione del programma, non a ogni apertura del lettore: ogni controllo avvia
+    ' un altro yt-dlp, che rallenta quelli che cercano i video e può perfino sostituire il file mentre lo usano.
+    Private Shared _ytDlpControllato As Integer
+
     Private Sub AggiornaYtDlpInSottofondo()
         Try
+            If Interlocked.Exchange(_ytDlpControllato, 1) = 1 Then Return
             Task.Run(Sub()
                          Try
                              Dim psi As New ProcessStartInfo()
@@ -3074,7 +3398,17 @@ Public Class WGPlayerFormInt
                 Return
             End If
             FermaAttesaLettore()
-            chiudi(Nothing, Nothing)
+            ' Chiudere l'attesa riporta alla schermata di prima, ma il video si carica lo stesso e parte da solo, in sottofondo.
+            Dim staCaricando As Boolean = (IsYoutubeConBrowser() AndAlso _ytPlayer IsNot Nothing) OrElse (Not IsYoutubeConBrowser() AndAlso _mpv IsNot Nothing)
+            If staCaricando AndAlso Not _chiusuraInCorso Then
+                AnnullaAttesaLettura()
+                AnnullaAttesaTitolo()
+                AnnullaRipristinoPausa()
+                SalvaPosizioneAttuale()
+                RispostaDomandaChiusura(DialogResult.Yes)
+            Else
+                chiudi(Nothing, Nothing)
+            End If
         Catch ex As Exception
             _logger.ScriviLog(ex.ToString())
         End Try
@@ -3546,12 +3880,10 @@ Public Class WGPlayerFormInt
     Private Sub LavoroPrefetchCapitoli(url As String)
         Try
             If _provider Is Nothing Then Return
-            Dim includiSponsor As Boolean = LeggiConfigBool("sponsorblock_abilitato", False)
-            Dim risultato = _provider.GetCapitoli(url, includiSponsor)
+            Dim capitoli As List(Of CapitoloInfo) = _provider.GetCapitoli(url)
 
             SyncLock _lockCapitoli
-                _capitoliPerVideo(url) = risultato.Capitoli
-                _sponsorPerVideo(url) = risultato.Sponsor
+                _capitoliPerVideo(url) = If(capitoli, New List(Of CapitoloInfo)())
             End SyncLock
         Catch ex As Exception
             _logger.ScriviLog(ex.ToString())
@@ -3565,34 +3897,6 @@ Public Class WGPlayerFormInt
             End Try
         End Try
     End Sub
-
-    Private Function OttieniCapitoliVideo(url As String) As List(Of CapitoloInfo)
-        Try
-            SyncLock _lockCapitoli
-                Dim capitoliCache As List(Of CapitoloInfo) = Nothing
-                If _capitoliPerVideo.TryGetValue(url, capitoliCache) Then
-                    Return capitoliCache
-                End If
-            End SyncLock
-
-            If _provider Is Nothing Then Return New List(Of CapitoloInfo)()
-
-            LeggiSempreTTS("Un momento, sto recuperando i capitoli.")
-
-            Dim includiSponsor As Boolean = LeggiConfigBool("sponsorblock_abilitato", False)
-            Dim risultato = _provider.GetCapitoli(url, includiSponsor)
-
-            SyncLock _lockCapitoli
-                _capitoliPerVideo(url) = risultato.Capitoli
-                _sponsorPerVideo(url) = risultato.Sponsor
-            End SyncLock
-
-            Return risultato.Capitoli
-        Catch ex As Exception
-            _logger.ScriviLog(ex.ToString())
-            Return New List(Of CapitoloInfo)()
-        End Try
-    End Function
 
     Private Function FormattaTempoCapitolo(secondi As Double) As String
         Try
@@ -3673,9 +3977,9 @@ Public Class WGPlayerFormInt
         Try
             Dim secondi As Double
             If Double.TryParse(id, Globalization.NumberStyles.Any, Globalization.CultureInfo.InvariantCulture, secondi) Then
-                If _mpv IsNot Nothing Then
-                    _mpv.ScorriAssoluto(secondi)
-                End If
+                ' Si va al capitolo e si torna al video.
+                If _ytPlayer IsNot Nothing Then _ytPlayer.ScorriAssoluto(secondi)
+                ListaCapitoliChiusa(Nothing, EventArgs.Empty)
             End If
         Catch ex As Exception
             _logger.ScriviLog(ex.ToString())
@@ -3848,12 +4152,8 @@ Public Class WGPlayerFormInt
             If Not PreparaMenuSecondario() Then Return
             If _menuSecondario Is Nothing Then Return
 
-            If LeggiConfigBool("leggititolo", True) Then
-                _menuSecondario.aggiungi("Non annunciare il titolo", AddressOf DisattivaAnnuncioTitolo)
-            Else
-                _menuSecondario.aggiungi("Annuncia il titolo di ogni elemento", AddressOf AttivaAnnuncioTitolo)
-            End If
-
+            _menuSecondario.aggiungi(TESTO_ATTIVA, AddressOf AttivaAnnuncioTitolo)
+            _menuSecondario.aggiungi(TESTO_DISATTIVA, AddressOf DisattivaAnnuncioTitolo)
             _menuSecondario.avvia("Annuncio del titolo", True)
         Catch ex As Exception
             _logger.ScriviLog(ex.ToString())
@@ -3874,6 +4174,201 @@ Public Class WGPlayerFormInt
             LeggiStatoTTS(messaggio)
         Catch ex As Exception
             _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    ' ============================================================================================
+    ' VIDEO CONSIGLIATI
+    ' ============================================================================================
+    ' Con un video di YouTube, il menu delle opzioni ha l'elenco dei consigliati (Invio fa partire quello scelto, subito dopo
+    ' quello in ascolto) e l'impostazione dei consigliati automatici: finito un video, se non c'è altro da ascoltare, parte il
+    ' primo consigliato che non è già nell'elenco. I consigliati li dà il provider (WGYoutube).
+
+    Private Const CHIAVE_CONSIGLIATI_AUTOMATICI As String = "consigliatiautomatici"
+    Private Const TESTO_VOCE_CONSIGLIATI As String = "Video consigliati"
+    Private Const TESTO_NOME_AUTOMATICI As String = "Riproduzione automatica"
+    Private Const TESTO_ATTESA_CONSIGLIATI As String = "Caricamento consigliati in corso"
+    Private Const TESTO_ERRORE_CONSIGLIATI As String = "Impossibile leggere i video consigliati."
+    Private Const TESTO_NESSUN_CONSIGLIATO As String = "Nessun video consigliato disponibile."
+    Private Const TESTO_AUTOMATICI_ACCESI As String = "Partenza automatica attivata."
+    Private Const TESTO_AUTOMATICI_SPENTI As String = "Partenza automatica disattivata."
+
+    Private Async Sub ApriConsigliatiMenu(sender As Object, e As System.EventArgs)
+        Try
+            If Me.IsDisposed OrElse Me.Disposing Then Return
+            If _consigliati Is Nothing OrElse Not IsYoutubeCorrente() Then Return
+            Dim url As String = UrlElementoCorrente()
+            Dim provider As IConsigliatiProvider = _consigliati
+            Dim video As List(Of VideoConsigliatoInfo) = Await WGProcessoInCorso.EseguiAsync(TESTO_ATTESA_CONSIGLIATI, Function() Task.Run(Function() provider.GetConsigliati(url)))
+            If Me.IsDisposed OrElse Me.Disposing OrElse _chiusuraInCorso Then Return
+            If video Is Nothing Then
+                LeggiStatoTTS(If(String.IsNullOrWhiteSpace(provider.UltimoErrore), TESTO_ERRORE_CONSIGLIATI, provider.UltimoErrore))
+                Return
+            End If
+            If video.Count = 0 Then
+                LeggiStatoTTS(TESTO_NESSUN_CONSIGLIATO)
+                Return
+            End If
+
+            ChiudiListaConsigliati()
+            NascondiBarraTocco()
+            DisattivaHook()
+            If IsYoutubeConBrowser() AndAlso _ytPlayer IsNot Nothing Then _ytPlayer.disattivatastiera()
+            _listaConsigliati = New WGMenuLista()
+            _listaConsigliati.ciclono = True
+            AddHandler _listaConsigliati.ElementoSelezionato, AddressOf ConsigliatoSelezionato
+            AddHandler _listaConsigliati.escPremuto, AddressOf ListaConsigliatiChiusa
+            _consigliatiMostrati = video
+            _listaConsigliati.impostaTitolo(TESTO_VOCE_CONSIGLIATI)
+            For i As Integer = 0 To video.Count - 1
+                _listaConsigliati.aggiungiElemento(DescriviConsigliato(video(i)), i.ToString())
+            Next
+            _listaConsigliati.avvia()
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Private Shared Function DescriviConsigliato(v As VideoConsigliatoInfo) As String
+        Dim parti As New List(Of String) From {If(v.Titolo, "").Trim()}
+        If Not String.IsNullOrWhiteSpace(v.Canale) Then parti.Add(v.Canale.Trim())
+        If Not String.IsNullOrWhiteSpace(v.Durata) Then parti.Add(v.Durata.Trim())
+        Return String.Join(", ", parti)
+    End Function
+
+    Private Sub ChiudiListaConsigliati()
+        Try
+            If _listaConsigliati IsNot Nothing Then
+                RemoveHandler _listaConsigliati.ElementoSelezionato, AddressOf ConsigliatoSelezionato
+                RemoveHandler _listaConsigliati.escPremuto, AddressOf ListaConsigliatiChiusa
+                _listaConsigliati.abbandona()
+                _listaConsigliati = Nothing
+            End If
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Private Sub RitornaAlLettore()
+        Try
+            If Me.IsDisposed OrElse Me.Disposing OrElse _chiusuraInCorso Then Return
+            If IsYoutubeConBrowser() Then
+                If _ytPlayer IsNot Nothing Then
+                    _ytPlayer.ImpostaVisibilita(True)
+                    _ytPlayer.PortaInPrimoPiano()
+                    _ytPlayer.attivatastiera()
+                End If
+            Else
+                If Me.Visible Then AttivaHook()
+            End If
+            Me.Focus()
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Private Sub ListaConsigliatiChiusa(sender As Object, e As EventArgs)
+        Try
+            ChiudiListaConsigliati()
+            RitornaAlLettore()
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Private Sub ConsigliatoSelezionato(id As String)
+        Try
+            Dim n As Integer
+            If Not Integer.TryParse(id, n) OrElse n < 0 OrElse n >= _consigliatiMostrati.Count Then Return
+            Dim scelto As VideoConsigliatoInfo = _consigliatiMostrati(n)
+            ChiudiListaConsigliati()
+            RitornaAlLettore()
+            RiproduciConsigliato(scelto)
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    ''' <summary>Mette il video subito dopo quello in ascolto e lo fa partire. Sul thread dell'interfaccia.</summary>
+    Private Sub RiproduciConsigliato(v As VideoConsigliatoInfo)
+        Try
+            If v Is Nothing OrElse String.IsNullOrWhiteSpace(v.Url) Then Return
+            Dim el As New elemento()
+            el.path = CleanYouTubeUrl(v.Url)
+            el.tipo = ElementType.YouTube
+            el.nome = If(v.Titolo, "")
+            Dim posizione As Integer = Math.Min(Math.Max(currentIndex + 1, 0), elementi.Count)
+            elementi.Insert(posizione, el)
+
+            AnnullaAttesaLettura()
+            AnnullaAttesaTitolo()
+            AnnullaRipristinoPausa()
+            SalvaPosizioneAttuale()
+            SospendiTuttiIPlayer()
+
+            _tempoUltimoCambioElemento = DateTime.Now
+            _transizioneInCorso = True
+            _inizioTransizione = DateTime.Now
+            currentIndex = posizione
+            RiproduciElementoCorrente(True)
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+            _transizioneInCorso = False
+        End Try
+    End Sub
+
+    Private Sub ImpostaConsigliatiAutomatici(acceso As Boolean)
+        Try
+            If _config IsNot Nothing Then _config.SalvaValore(CHIAVE_CONSIGLIATI_AUTOMATICI, If(acceso, "true", "false"))
+            LeggiStatoTTS(If(acceso, TESTO_AUTOMATICI_ACCESI, TESTO_AUTOMATICI_SPENTI))
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    ''' <summary>Finito l'ultimo video: legge i consigliati in sottofondo e fa partire il primo non ancora in elenco; se non ce ne sono, la riproduzione finisce come sempre.</summary>
+    Private Sub AvviaConsigliatoAutomatico()
+        Try
+            Dim url As String = UrlElementoCorrente()
+            Dim provider As IConsigliatiProvider = _consigliati
+            Dim giaPresenti As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+            For Each el As elemento In elementi
+                If Not String.IsNullOrWhiteSpace(el.path) Then giaPresenti.Add(CleanYouTubeUrl(el.path))
+            Next
+            Task.Run(
+                Sub()
+                    Dim scelto As VideoConsigliatoInfo = Nothing
+                    Try
+                        Dim video As List(Of VideoConsigliatoInfo) = provider.GetConsigliati(url)
+                        If video IsNot Nothing Then
+                            For Each v As VideoConsigliatoInfo In video
+                                If Not String.IsNullOrWhiteSpace(v.Url) AndAlso Not giaPresenti.Contains(CleanYouTubeUrl(v.Url)) Then
+                                    scelto = v
+                                    Exit For
+                                End If
+                            Next
+                        End If
+                    Catch exLettura As Exception
+                        _logger.ScriviLog(exLettura.ToString())
+                    End Try
+                    Try
+                        If Me.IsDisposed OrElse Me.Disposing OrElse Not Me.IsHandleCreated Then Return
+                        Me.BeginInvoke(New Action(
+                            Sub()
+                                If Me.IsDisposed OrElse Me.Disposing OrElse _chiusuraInCorso Then Return
+                                If scelto Is Nothing Then
+                                    ConcludiRiproduzione()
+                                Else
+                                    RiproduciConsigliato(scelto)
+                                End If
+                            End Sub))
+                    Catch exInvio As Exception
+                        _logger.ScriviLog(exInvio.ToString())
+                    End Try
+                End Sub)
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+            ConcludiRiproduzione()
         End Try
     End Sub
 
@@ -4045,7 +4540,9 @@ Public Class WGPlayerFormInt
         End Try
     End Sub
 
-    Private Sub ApriMenuCapitoli(sender As Object, e As System.EventArgs)
+    Private Const TESTO_ATTESA_CAPITOLI As String = "Lettura dei capitoli"
+
+    Private Async Sub ApriMenuCapitoli(sender As Object, e As System.EventArgs)
         Try
             If Me.IsDisposed OrElse Me.Disposing Then Return
             If Me.InvokeRequired Then
@@ -4054,17 +4551,27 @@ Public Class WGPlayerFormInt
             End If
 
             If currentIndex < 0 OrElse currentIndex >= elementi.Count Then Return
-            If Not IsYoutubeConMpv() Then
-                LeggiStatoTTS("I capitoli sono disponibili solo con il lettore interno MPV.")
-                Return
-            End If
+            If Not IsYoutubeCorrente() Then Return
             If _provider Is Nothing Then
                 LeggiStatoTTS("Impossibile recuperare i capitoli in questo momento.")
                 Return
             End If
 
+            ' Se non sono già stati letti, i capitoli si chiedono in sottofondo, con l'attesa, senza bloccare il lettore.
             Dim urlVideoCorrente As String = elementi(currentIndex).path
-            Dim capitoli As List(Of CapitoloInfo) = OttieniCapitoliVideo(urlVideoCorrente)
+            Dim capitoli As List(Of CapitoloInfo) = Nothing
+            SyncLock _lockCapitoli
+                _capitoliPerVideo.TryGetValue(urlVideoCorrente, capitoli)
+            End SyncLock
+            If capitoli Is Nothing Then
+                Dim provider As ICapitoliProvider = _provider
+                Dim letti As List(Of CapitoloInfo) = Await WGProcessoInCorso.EseguiAsync(TESTO_ATTESA_CAPITOLI, Function() Task.Run(Function() provider.GetCapitoli(urlVideoCorrente)))
+                If Me.IsDisposed OrElse Me.Disposing OrElse _chiusuraInCorso Then Return
+                capitoli = If(letti, New List(Of CapitoloInfo)())
+                SyncLock _lockCapitoli
+                    _capitoliPerVideo(urlVideoCorrente) = capitoli
+                End SyncLock
+            End If
 
             If capitoli Is Nothing OrElse capitoli.Count = 0 Then
                 LeggiStatoTTS("Nessun capitolo disponibile per questo video.")
@@ -4080,79 +4587,6 @@ Public Class WGPlayerFormInt
             Next
 
             _listaCapitoli.avvia()
-        Catch ex As Exception
-            _logger.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Private Sub OnMpvCambioProprietaCapitoli(sender As Object, e As PropertyChangedEventArgs)
-        Try
-            If e Is Nothing OrElse e.Nome <> "time-pos" Then Return
-            If Me.IsDisposed OrElse Me.Disposing Then Return
-            If currentIndex < 0 OrElse currentIndex >= elementi.Count Then Return
-            If elementi(currentIndex).tipo <> ElementType.YouTube Then Return
-            If Not IsYoutubeConMpv() Then Return
-
-            Dim posizioneAttuale As Double = 0
-            If e.Valore IsNot Nothing Then posizioneAttuale = CDbl(e.Valore)
-
-            Dim urlVideoCorrente As String = elementi(currentIndex).path
-
-            If LeggiConfigBool("sponsorblock_abilitato", False) Then
-                GestisciSponsorBlock(urlVideoCorrente, posizioneAttuale)
-            End If
-
-            If LeggiConfigBool("lettura_capitoli_automatica", False) Then
-                GestisciLetturaCapitoloAutomatica(urlVideoCorrente, posizioneAttuale)
-            End If
-        Catch ex As Exception
-            _logger.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Private Sub GestisciSponsorBlock(url As String, posizione As Double)
-        Try
-            Dim segmenti As List(Of SponsorSegmentoInfo) = Nothing
-            SyncLock _lockCapitoli
-                _sponsorPerVideo.TryGetValue(url, segmenti)
-            End SyncLock
-            If segmenti Is Nothing OrElse segmenti.Count = 0 Then Return
-
-            For Each segmento In segmenti
-                If posizione >= segmento.StartSeconds AndAlso posizione < segmento.EndSeconds - 0.25 Then
-                    If _ultimoSegmentoSponsorSaltato Is segmento Then Return
-                    _ultimoSegmentoSponsorSaltato = segmento
-                    If _mpv IsNot Nothing Then _mpv.ScorriAssoluto(segmento.EndSeconds)
-                    If LeggiConfigBool("sponsorblock_annuncio", False) Then
-                        LeggiSempreTTS("Sponsor saltato.")
-                    End If
-                    Return
-                End If
-            Next
-        Catch ex As Exception
-            _logger.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Private Sub GestisciLetturaCapitoloAutomatica(url As String, posizione As Double)
-        Try
-            Dim capitoli As List(Of CapitoloInfo) = Nothing
-            SyncLock _lockCapitoli
-                _capitoliPerVideo.TryGetValue(url, capitoli)
-            End SyncLock
-            If capitoli Is Nothing OrElse capitoli.Count = 0 Then Return
-
-            For i As Integer = 0 To capitoli.Count - 1
-                Dim capitolo = capitoli(i)
-                Dim fineCapitolo As Double = If(capitolo.EndSeconds > 0, capitolo.EndSeconds, Double.MaxValue)
-                If posizione >= capitolo.StartSeconds AndAlso posizione < fineCapitolo Then
-                    If i <> _ultimoIndiceCapitoloAnnunciato Then
-                        _ultimoIndiceCapitoloAnnunciato = i
-                        LeggiSempreTTS(capitolo.Title)
-                    End If
-                    Return
-                End If
-            Next
         Catch ex As Exception
             _logger.ScriviLog(ex.ToString())
         End Try
@@ -4310,12 +4744,170 @@ Public Class WGPlayerFormInt
         End Try
     End Sub
 
+    ''' <summary>Vero: l'elemento parte sempre da solo, qualunque sia l'impostazione dell'avvio automatico (per chi apre il lettore a posta per riascoltare qualcosa).</summary>
+    Public Property AvvioForzato As Boolean = False
+
+    ''' <summary>I segnalibri del file che suona, in secondi: nelle opzioni compaiono Segnalibri, Segnalibro precedente e Segnalibro successivo.</summary>
+    Public Sub ImpostaSegnalibri(secondi As IEnumerable(Of Double))
+        Try
+            _segnalibri = If(secondi Is Nothing, New List(Of Double)(), secondi.OrderBy(Function(x) x).ToList())
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Private Shared Function TestoPosizioneSegnalibro(secondi As Double) As String
+        Dim t As Integer = CInt(Math.Floor(secondi))
+        Dim ore As Integer = t \ 3600
+        Dim minuti As Integer = (t Mod 3600) \ 60
+        Dim sec As Integer = t Mod 60
+        Dim parti As New List(Of String)()
+        If ore > 0 Then parti.Add(ore.ToString() & If(ore = 1, " ora", " ore"))
+        If minuti > 0 Then parti.Add(minuti.ToString() & If(minuti = 1, " minuto", " minuti"))
+        If sec > 0 OrElse parti.Count = 0 Then parti.Add(sec.ToString() & If(sec = 1, " secondo", " secondi"))
+        Return String.Join(" e ", parti)
+    End Function
+
+    Private Sub ApriMenuSegnalibri(sender As Object, e As System.EventArgs)
+        Try
+            If Me.IsDisposed OrElse Me.Disposing Then Return
+            If Me.InvokeRequired Then
+                Me.BeginInvoke(New Action(Sub() ApriMenuSegnalibri(sender, e)))
+                Return
+            End If
+            If _segnalibri.Count = 0 Then
+                LeggiStatoTTS("Nessun segnalibro.")
+                Return
+            End If
+            If Not PreparaMenuSecondario() Then Return
+            If _menuSecondario Is Nothing Then Return
+            Dim numero As Integer = 0
+            For Each x As Double In _segnalibri
+                numero += 1
+                Dim n As Integer = numero
+                Dim secondi As Double = x
+                _menuSecondario.aggiungi("Segnalibro " & n.ToString() & ", a " & TestoPosizioneSegnalibro(secondi),
+                    Sub(s, ev)
+                        Try
+                            ChiudiMenuSecondario()
+                            AttivaHook()
+                            SaltaA(secondi)
+                            LeggiStatoTTS("Segnalibro " & n.ToString())
+                        Catch ex As Exception
+                            _logger.ScriviLog(ex.ToString())
+                        End Try
+                    End Sub)
+            Next
+            _menuSecondario.avvia("Segnalibri", True)
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Private Sub SegnalibroPrecedenteMenu(sender As Object, e As System.EventArgs)
+        VaiAlSegnalibro(-1)
+    End Sub
+
+    Private Sub SegnalibroSuccessivoMenu(sender As Object, e As System.EventArgs)
+        VaiAlSegnalibro(1)
+    End Sub
+
+    ' Il segnalibro prima o dopo il punto in cui si è arrivati (il precedente con un margine di due secondi, per poter tornare indietro di più di uno).
+    Private Sub VaiAlSegnalibro(direzione As Integer)
+        Try
+            If Me.IsDisposed OrElse Me.Disposing Then Return
+            If _segnalibri.Count = 0 Then
+                LeggiStatoTTS("Nessun segnalibro.")
+                Return
+            End If
+            Dim adesso As Double = ToccoPosizioneSecondi
+            Dim indice As Integer
+            If direzione > 0 Then
+                indice = _segnalibri.FindIndex(Function(x) x > adesso + 0.5)
+            Else
+                indice = _segnalibri.FindLastIndex(Function(x) x < adesso - 2.0)
+            End If
+            If indice < 0 Then
+                LeggiStatoTTS(If(direzione > 0, "Non ci sono altri segnalibri dopo.", "Non ci sono altri segnalibri prima."))
+                Return
+            End If
+            SaltaA(_segnalibri(indice))
+            LeggiStatoTTS("Segnalibro " & (indice + 1).ToString())
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
     Private Sub VaiInizioMenu(sender As Object, e As EventArgs)
         OnHomePressed()
     End Sub
 
     Private Sub VaiFineMenu(sender As Object, e As EventArgs)
         OnEndPressed()
+    End Sub
+
+    ' ============================================================================================
+    ' IMPOSTAZIONI ATTIVA E DISATTIVA
+    ' ============================================================================================
+    ' Ogni impostazione a due stati è una voce con il suo nome, che apre un menu con "Attiva" e "Disattiva".
+
+    Private Const TESTO_ATTIVA As String = "Attiva"
+    Private Const TESTO_DISATTIVA As String = "Disattiva"
+    Private Const TESTO_NOME_RIPETI_ELEMENTO As String = "Ripetizione del brano"
+    Private Const TESTO_NOME_RIPETI_ELENCO As String = "Ripetizione della scaletta"
+    Private Const TESTO_NOME_CASUALE As String = "Ascolto casuale"
+
+    Private Sub ApriMenuAttivaDisattiva(nome As String, attiva As Action, disattiva As Action)
+        Try
+            If Me.IsDisposed OrElse Me.Disposing Then Return
+            If Me.InvokeRequired Then
+                Me.BeginInvoke(New Action(Sub() ApriMenuAttivaDisattiva(nome, attiva, disattiva)))
+                Return
+            End If
+            If Not PreparaMenuSecondario() Then Return
+            If _menuSecondario Is Nothing Then Return
+            _menuSecondario.aggiungi(TESTO_ATTIVA, Sub(s, a) attiva())
+            _menuSecondario.aggiungi(TESTO_DISATTIVA, Sub(s, a) disattiva())
+            _menuSecondario.avvia(nome, True)
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Private Sub ImpostaRipetiTraccia(valore As Boolean)
+        Try
+            If _ripetiTraccia <> valore Then
+                ToggleRipetiTraccia(Nothing, EventArgs.Empty)
+            Else
+                LeggiStatoTTS(If(valore, "Da ora questo elemento verrà ripetuto in continuazione.", "Questo elemento non verrà più ripetuto."))
+            End If
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Private Sub ImpostaRipetiPlaylist(valore As Boolean)
+        Try
+            If _ripetiPlaylist <> valore Then
+                ToggleRipetiPlaylist(Nothing, EventArgs.Empty)
+            Else
+                LeggiStatoTTS(If(valore, "Da ora l'elenco ricomincerà da capo quando finisce.", "L'elenco non ricomincerà più da capo."))
+            End If
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Private Sub ImpostaRiproduzioneCasuale(valore As Boolean)
+        Try
+            If _riproduzioneCasuale <> valore Then
+                ToggleRiproduzioneCasuale(Nothing, EventArgs.Empty)
+            Else
+                LeggiStatoTTS(If(valore, "Da ora gli elementi verranno riprodotti in ordine casuale.", "Gli elementi tornano nel loro ordine originale."))
+            End If
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
     End Sub
 
     Private Sub ToggleRipetiTraccia(sender As Object, e As System.EventArgs)
@@ -4477,10 +5069,21 @@ Public Class WGPlayerFormInt
                 AggiungiVoceMenu("Tempo trascorso", AddressOf LeggiTempoTrascorsoMenu)
                 AggiungiVoceMenu("Tempo rimanente", AddressOf LeggiTempoRimanenteMenu)
                 AggiungiVoceMenu("Durata totale", AddressOf LeggiDurataTotaleMenu)
+
+                If _segnalibri.Count > 0 Then
+                    AggiungiVoceMenu("Segnalibri", AddressOf ApriMenuSegnalibri)
+                    AggiungiVoceMenu("Segnalibro precedente", AddressOf SegnalibroPrecedenteMenu)
+                    AggiungiVoceMenu("Segnalibro successivo", AddressOf SegnalibroSuccessivoMenu)
+                End If
             End If
 
-            If IsYoutubeConMpv() AndAlso _provider IsNot Nothing Then
+            If IsYoutubeCorrente() AndAlso _provider IsNot Nothing Then
                 AggiungiVoceMenu("Capitoli", AddressOf ApriMenuCapitoli)
+            End If
+
+            If IsYoutubeCorrente() AndAlso _consigliati IsNot Nothing Then
+                AggiungiVoceMenu(TESTO_VOCE_CONSIGLIATI, AddressOf ApriConsigliatiMenu)
+                AggiungiVoceMenu(TESTO_NOME_AUTOMATICI, Sub(s, a) ApriMenuAttivaDisattiva(TESTO_NOME_AUTOMATICI, Sub() ImpostaConsigliatiAutomatici(True), Sub() ImpostaConsigliatiAutomatici(False)))
             End If
 
             If IsYoutubeCorrente() AndAlso _interazioni IsNot Nothing Then
@@ -4499,24 +5102,11 @@ Public Class WGPlayerFormInt
 
             AggiungiVoceMenu("Spegni la musica dopo", AddressOf ApriMenuSpegnimentoAscolto)
 
-            If _ripetiTraccia Then
-                AggiungiVoceMenu("Non ripetere più questo elemento", AddressOf ToggleRipetiTraccia)
-            Else
-                AggiungiVoceMenu("Ripeti sempre questo elemento", AddressOf ToggleRipetiTraccia)
-            End If
+            AggiungiVoceMenu(TESTO_NOME_RIPETI_ELEMENTO, Sub(s, a) ApriMenuAttivaDisattiva(TESTO_NOME_RIPETI_ELEMENTO, Sub() ImpostaRipetiTraccia(True), Sub() ImpostaRipetiTraccia(False)))
 
             If piuElementi Then
-                If _ripetiPlaylist Then
-                    AggiungiVoceMenu("Non ricominciare l'elenco quando finisce", AddressOf ToggleRipetiPlaylist)
-                Else
-                    AggiungiVoceMenu("Ricomincia l'elenco quando finisce", AddressOf ToggleRipetiPlaylist)
-                End If
-
-                If _riproduzioneCasuale Then
-                    AggiungiVoceMenu("Torna all'ordine originale", AddressOf ToggleRiproduzioneCasuale)
-                Else
-                    AggiungiVoceMenu("Riproduci in ordine casuale", AddressOf ToggleRiproduzioneCasuale)
-                End If
+                AggiungiVoceMenu(TESTO_NOME_RIPETI_ELENCO, Sub(s, a) ApriMenuAttivaDisattiva(TESTO_NOME_RIPETI_ELENCO, Sub() ImpostaRipetiPlaylist(True), Sub() ImpostaRipetiPlaylist(False)))
+                AggiungiVoceMenu(TESTO_NOME_CASUALE, Sub(s, a) ApriMenuAttivaDisattiva(TESTO_NOME_CASUALE, Sub() ImpostaRiproduzioneCasuale(True), Sub() ImpostaRiproduzioneCasuale(False)))
             End If
 
             If currentIndex >= 0 AndAlso currentIndex < elementi.Count AndAlso elementi(currentIndex).tipo = ElementType.File Then
@@ -4701,7 +5291,7 @@ Public Class WGPlayerFormInt
             End If
 
             If _wasPlayingBeforeOptions Then
-                Dim richiedeRete As Boolean = IsWebRadioCorrente() OrElse IsStreamTvCorrente() OrElse ytConBrowser OrElse IsYoutubeConMpv()
+                Dim richiedeRete As Boolean = IsWebRadioCorrente() OrElse IsStreamTvCorrente() OrElse ytConBrowser
                 If richiedeRete Then
                     If Not IsNetworkAvailable() Then
                         Dim msgBox As New WGMessaggi()
@@ -4751,11 +5341,7 @@ fine:
             Dim ytConBrowser As Boolean = IsYoutubeConBrowser()
 
             If currentIndex >= 0 AndAlso currentIndex < elementi.Count Then
-                If ytConBrowser Then
-                    If Not pausa Then riproduzioneInCorso = True
-                ElseIf _mpv IsNot Nothing AndAlso Not _mpv.InPausa Then
-                    riproduzioneInCorso = True
-                End If
+                If Not ToccoInPausa Then riproduzioneInCorso = True
             End If
 
             Dim soglia As Integer = LeggiConfigInt("sogliafinebrano", 10)
@@ -4947,6 +5533,7 @@ fine:
 
             RaiseEvent chiudiplayer()
 
+            CompletaPassaggio(True)
             DistruggiMpv()
             DistruggiYoutube()
             WGRiproduzione.SegnalaFine()
@@ -4964,72 +5551,6 @@ fine:
 
             Me.Visible = False
             Me.Dispose()
-        Catch ex As Exception
-            _logger.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Public Sub AvviaAscoltoSottofondo(path As String, Optional tipo As ElementType? = Nothing)
-        Try
-            If String.IsNullOrWhiteSpace(path) Then Return
-
-            InizializzaConfigurazioni()
-
-            Dim finalPath As String = path.Trim()
-            Dim finalType As ElementType
-
-            If tipo.HasValue Then
-                finalType = tipo.Value
-                If finalType = ElementType.YouTube Then
-                    finalPath = CleanYouTubeUrl(finalPath)
-                End If
-            Else
-                If Uri.IsWellFormedUriString(finalPath, UriKind.Absolute) Then
-                    If finalPath.ToLower().Contains("youtube.com/watch?v=") OrElse finalPath.ToLower().Contains("youtu.be/") Then
-                        finalType = ElementType.YouTube
-                        finalPath = CleanYouTubeUrl(finalPath)
-                    Else
-                        finalType = ElementType.WebRadio
-                    End If
-                Else
-                    finalType = ElementType.File
-                End If
-            End If
-
-            elementi.Clear()
-            _elementiCasualiOriginali.Clear()
-            Dim item As New elemento With {.path = finalPath, .tipo = finalType}
-            elementi.Add(item)
-            _elementiCasualiOriginali.Add(item)
-            currentIndex = 0
-
-            If _mpv Is Nothing Then
-                _mpv = WGMpv.GetInstance()
-                If _mpv Is Nothing Then
-                    Return
-                End If
-                AddHandler _mpv.MediaCaricato, AddressOf OnMediaOpened
-                AddHandler _mpv.EndFile, AddressOf OnMediaEnded
-                AddHandler _mpv.ErroreMedia, AddressOf OnMediaFailed
-            End If
-
-            _mpv.ContinuaInSottofondo()
-
-            _avvioRinviato = False
-            _mediaProntoInAttesa = False
-            _transizioneInCorso = False
-
-            ImpostaVolumeIniziale()
-
-            _tempoUltimoAvvioRiproduzione = DateTime.Now
-
-            If finalType = ElementType.YouTube Then
-                _mpv.RiproduciVideoYoutube(finalPath)
-            Else
-                _mpv.CaricaFile(finalPath)
-            End If
-
-            pausa = False
         Catch ex As Exception
             _logger.ScriviLog(ex.ToString())
         End Try
@@ -5285,29 +5806,6 @@ fine:
         End Get
     End Property
 
-    Public ReadOnly Property ToccoPiuElementi As Boolean
-        Get
-            Try
-                Return elementi IsNot Nothing AndAlso elementi.Count > 1
-            Catch ex As Exception
-                _logger.ScriviLog(ex.ToString())
-                Return False
-            End Try
-        End Get
-    End Property
-
-    Public ReadOnly Property ToccoTitoloCorrente As String
-        Get
-            Try
-                If currentIndex < 0 OrElse currentIndex >= elementi.Count Then Return ""
-                Return NomeElementoPerElenco(elementi(currentIndex))
-            Catch ex As Exception
-                _logger.ScriviLog(ex.ToString())
-                Return ""
-            End Try
-        End Get
-    End Property
-
     Public Function ToccoDescriviSecondi(secondi As Integer) As String
         Try
             Return DescriviSecondi(secondi)
@@ -5404,6 +5902,27 @@ fine:
             _logger.ScriviLog(ex.ToString())
         End Try
     End Sub
+
+    ''' <summary>Ferma l'ascolto e chiude il lettore, senza chiedere se continuare in sottofondo.</summary>
+    Public Sub ComandoVocaleFerma()
+        Try
+            InterrompiEChiudi()
+        Catch ex As Exception
+            _logger.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    Public ReadOnly Property AscoltoAperto As Boolean
+        Get
+            Try
+                If Me.IsDisposed OrElse Me.Disposing OrElse _chiusuraInCorso Then Return False
+                If currentIndex < 0 OrElse currentIndex >= elementi.Count Then Return False
+                Return True
+            Catch
+                Return False
+            End Try
+        End Get
+    End Property
 
     Public Sub ToccoCambiaVolume(delta As Integer)
         Try

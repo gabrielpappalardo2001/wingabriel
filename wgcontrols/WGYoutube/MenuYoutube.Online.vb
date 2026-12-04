@@ -1,4 +1,5 @@
-﻿' ============================================================================================
+﻿Imports System.Text.RegularExpressions
+' ============================================================================================
 ' MenuYoutube - iscrizioni e cronologia online, dall'account Google del browser di WinGabriel
 ' ============================================================================================
 '
@@ -76,6 +77,48 @@ Partial Public Class MenuYoutube
         End Try
     End Sub
 
+    Private Const TestoInvia As String = "Invia"
+    Private Const TestoInviaPosta As String = "Posta"
+    Private Const TestoInviaChat As String = "Chat"
+    Private Const TestoInvioNonDisponibile As String = "La funzione non è disponibile al momento."
+
+    ' Manda il video a un contatto: con la posta si apre un messaggio con titolo e indirizzo (il destinatario si sceglie lì),
+    ' con la chat si sceglie il contatto e parte un messaggio con titolo e indirizzo.
+    Private Sub InviaVideo(titolo As String, indirizzo As String)
+        Try
+            If String.IsNullOrWhiteSpace(indirizzo) Then Return
+            Dim nome As String = If(titolo, "").Trim()
+            Dim m As New WGMenu()
+            m.aggiungi(TestoInviaPosta, Sub()
+                                            Try
+                                                Dim posta As Action(Of String, String, String) = WGImpostazioniComuni.GestoreEmailWinGabriel
+                                                If posta Is Nothing Then
+                                                    MessaggioOnline(TestoInvioNonDisponibile)
+                                                    Return
+                                                End If
+                                                posta.Invoke("", nome, If(nome = "", indirizzo, nome & vbCrLf & indirizzo))
+                                            Catch exPosta As Exception
+                                                logger.ScriviLog($"ERRORE [MenuYoutube.InviaVideo posta]: {exPosta.ToString()}")
+                                            End Try
+                                        End Sub)
+            m.aggiungi(TestoInviaChat, Sub()
+                                           Try
+                                               Dim chat As Action(Of String) = WGImpostazioniComuni.GestoreChatWinGabriel
+                                               If chat Is Nothing Then
+                                                   MessaggioOnline(TestoInvioNonDisponibile)
+                                                   Return
+                                               End If
+                                               chat.Invoke(If(nome = "", indirizzo, nome & " " & indirizzo))
+                                           Catch exChat As Exception
+                                               logger.ScriviLog($"ERRORE [MenuYoutube.InviaVideo chat]: {exChat.ToString()}")
+                                           End Try
+                                       End Sub)
+            m.avvia(TestoInvia, True)
+        Catch ex As Exception
+            logger.ScriviLog($"ERRORE [MenuYoutube.InviaVideo]: {ex.ToString()}")
+        End Try
+    End Sub
+
 #Region "Impostazione della fonte"
 
     Private Const ChiaveFonteIscrizioni As String = "youtube_fonte_iscrizioni"
@@ -109,9 +152,9 @@ Partial Public Class MenuYoutube
         Try
             Dim attuale As String = FonteIscrizioni()
             Dim m As New WGMenu()
-            m.aggiungi("Chiedi ogni volta" & If(attuale = "", " [attuale]", ""), Sub() ImpostaFonteIscrizioni(""))
-            m.aggiungi("Online, con l'account di YouTube del browser" & If(attuale = "online", " [attuale]", ""), Sub() ImpostaFonteIscrizioni("online"))
-            m.aggiungi("Offline, quelle salvate su questo computer" & If(attuale = "offline", " [attuale]", ""), Sub() ImpostaFonteIscrizioni("offline"))
+            m.aggiungi("Chiedi ogni volta", Sub() ImpostaFonteIscrizioni(""))
+            m.aggiungi("Online", Sub() ImpostaFonteIscrizioni("online"))
+            m.aggiungi("Offline", Sub() ImpostaFonteIscrizioni("offline"))
             m.posiziona(If(attuale = "online", 1, If(attuale = "offline", 2, 0)))
             m.avvia("Iscrizioni online o offline", True)
         Catch ex As Exception
@@ -362,9 +405,14 @@ Partial Public Class MenuYoutube
         Iscrizioni
         Cronologia
         Playlist
+        Home
+        Mix
     End Enum
 
     Private Const VideoPlaylistOnline As Integer = 500
+    Private Const VideoHomeOnline As Integer = 60
+    Private Const MixOnline As Integer = 60
+    ' Un mix non finisce mai (più di mille video): per ascoltarlo se ne leggono i primi, ma il prelievo li scarica tutti.
 
     Private Sub MostraElencoVideoOnline(iscrizioni As Boolean, video As List(Of YoutubeOnline.VideoOnline))
         MostraElencoVideoOnline(If(iscrizioni, ContestoElenco.Iscrizioni, ContestoElenco.Cronologia), If(iscrizioni, "Iscrizioni online", "Cronologia online"), video, "")
@@ -374,7 +422,7 @@ Partial Public Class MenuYoutube
     ' informazioni sul video, ordinamento, vai al canale, copia indirizzo, mi piace, aggiunta a una playlist, e
     ' secondo l'elenco: i canali e l'annullamento dell'iscrizione (iscrizioni), togliere il video (playlist).
     Private Sub MostraElencoVideoOnline(contesto As ContestoElenco, titoloBase As String, video As List(Of YoutubeOnline.VideoOnline), idPlaylist As String)
-        Dim massimo As Integer = If(contesto = ContestoElenco.Iscrizioni, VideoIscrizioniOnline, If(contesto = ContestoElenco.Cronologia, VideoCronologiaOnline, VideoPlaylistOnline))
+        Dim massimo As Integer = If(contesto = ContestoElenco.Iscrizioni, VideoIscrizioniOnline, If(contesto = ContestoElenco.Cronologia, VideoCronologiaOnline, If(contesto = ContestoElenco.Home, VideoHomeOnline, If(contesto = ContestoElenco.Mix, MixOnline, VideoPlaylistOnline))))
         ' l'ordine scelto l'ultima volta in questo tipo di elenco si ritrova: per le iscrizioni si parte dai più recenti
         Dim ordine As String = OrdineSalvatoOnline(contesto)
         Dim dateComplete As Boolean = video.Any(Function(v) v.PubblicatoIl.HasValue)
@@ -403,6 +451,21 @@ Partial Public Class MenuYoutube
         AddHandler lista.ElementoSelezionato, Sub(id As String) riproduci()
         If contesto = ContestoElenco.Iscrizioni Then lista.aggiungiOpzione("Elenco dei canali a cui sei iscritto", Async Sub(s, e) Await MostraCanaliOnlineAsync())
         lista.aggiungiOpzione("Riproduci il video", Sub(s, e) riproduci())
+        If contesto = ContestoElenco.Home OrElse contesto = ContestoElenco.Mix Then
+            lista.aggiungiOpzione("Elenco dei video del mix", Async Sub(s, e)
+                                                                  Dim v As YoutubeOnline.VideoOnline = scelto()
+                                                                  If v Is Nothing OrElse Not v.Mix Then Return
+                                                                  Await ApriPlaylistDellAccountAsync(v.Id, v.Titolo)
+                                                              End Sub)
+        End If
+        If contesto = ContestoElenco.Home OrElse contesto = ContestoElenco.Mix Then
+            lista.aggiungiOpzione("Scarica", Sub(s, e)
+                                                        Dim v As YoutubeOnline.VideoOnline = scelto()
+                                                        If v Is Nothing OrElse Not v.Mix Then Return
+                                                        ' Il lavoro lo fa il centro di controllo, come per le altre playlist: avanzamento e annullamento lì.
+                                                        PreparaPrelievo(New YoutubeSearchResult() With {.Id = v.Id, .Title = v.Titolo, .Url = v.Url, .ItemType = YoutubeItemType.Playlist}, -1)
+                                                    End Sub)
+        End If
         lista.aggiungiOpzione("Informazioni sul video", Sub(s, e) InformazioniVideoOnline(scelto()))
         lista.aggiungiOpzione("Ordinamento", Sub(s, e)
                                                  SceltaOrdinamentoOnline(ordine, Async Sub(nuovo As String)
@@ -469,6 +532,10 @@ Partial Public Class MenuYoutube
                                                                  Dim v As YoutubeOnline.VideoOnline = scelto()
                                                                  If v IsNot Nothing Then CopiaIndirizzoOnline(v.Url)
                                                              End Sub)
+        lista.aggiungiOpzione(TestoInvia, Sub(s, e)
+                                              Dim v As YoutubeOnline.VideoOnline = scelto()
+                                              If v IsNot Nothing Then InviaVideo(v.Titolo, v.Url)
+                                          End Sub)
         AddHandler lista.escPremuto, Sub(s As Object, e As EventArgs) lista.abbandona()
         lista.avvia()
     End Sub
@@ -527,10 +594,16 @@ Partial Public Class MenuYoutube
             Dim lista As New WGMenuLista()
             lista.multiselezioneConsentita = False
             lista.impostaTitolo("Aggiungi a una playlist")
+            lista.aggiungiElemento(TestoNuovaPlaylist, "nuova")
             For i As Integer = 0 To scelte.Count - 1
                 lista.aggiungiElemento(DescrizionePlaylistOnline(scelte(i)), i.ToString())
             Next
             AddHandler lista.ElementoSelezionato, Async Sub(id As String)
+                                                      If id = "nuova" Then
+                                                          lista.abbandona()
+                                                          ChiediNuovaPlaylist(v.Id)
+                                                          Return
+                                                      End If
                                                       Dim n As Integer
                                                       If Not Integer.TryParse(id, n) OrElse n < 0 OrElse n >= scelte.Count Then Return
                                                       lista.abbandona()
@@ -542,6 +615,59 @@ Partial Public Class MenuYoutube
             logger.ScriviLog($"ERRORE [MenuYoutube.ScegliPlaylistPerVideoOnlineAsync]: {ex.ToString()}")
         End Try
     End Function
+
+    Private Const TestoNuovaPlaylist As String = "Nuova playlist"
+    Private Const TestoNomePlaylist As String = "Nome"
+    Private Const TestoVisibilita As String = "Visibilità"
+    Private Const TestoPrivata As String = "Privata"
+    Private Const TestoNonInElenco As String = "Non in elenco"
+    Private Const TestoPubblica As String = "Pubblica"
+    Private Const TestoAttesaCreazione As String = "Creazione della playlist in corso"
+    Private Const TestoPlaylistCreata As String = "La playlist è stata creata."
+    Private Const TestoPlaylistCreataConVideo As String = "La playlist è stata creata con il video."
+
+    ' Nome e visibilità di una playlist nuova sull'account; con idVideo il video ci finisce dentro subito.
+    Private Sub ChiediNuovaPlaylist(idVideo As String)
+        Try
+            Dim campi As New Campi()
+            campi.Aggiungi(TestoNomePlaylist, "n", True)
+            AddHandler campi.Fine,
+                Sub()
+                    Try
+                        If Not campi.TuttiObbligatoriRiempiti() Then Return
+                        Dim nome As String = campi.RecuperaValore("n").Trim()
+                        If nome = "" Then Return
+                        ScegliVisibilitaNuovaPlaylist(nome, idVideo)
+                    Catch exFine As Exception
+                        logger.ScriviLog($"ERRORE [MenuYoutube.ChiediNuovaPlaylist fine]: {exFine.ToString()}")
+                    End Try
+                End Sub
+            campi.Avvia()
+        Catch ex As Exception
+            logger.ScriviLog($"ERRORE [MenuYoutube.ChiediNuovaPlaylist]: {ex.ToString()}")
+        End Try
+    End Sub
+
+    Private Sub ScegliVisibilitaNuovaPlaylist(nome As String, idVideo As String)
+        Try
+            Dim lista As New WGMenuLista()
+            lista.multiselezioneConsentita = False
+            lista.impostaTitolo(TestoVisibilita)
+            lista.aggiungiElemento(TestoPrivata, "PRIVATE")
+            lista.aggiungiElemento(TestoNonInElenco, "UNLISTED")
+            lista.aggiungiElemento(TestoPubblica, "PUBLIC")
+            AddHandler lista.ElementoSelezionato, Async Sub(id As String)
+                                                      lista.abbandona()
+                                                      Await AzioneAccountAsync(TestoAttesaCreazione,
+                                                                               Function() YoutubeOnline.CreaPlaylistAsync(nome, id, idVideo),
+                                                                               If(String.IsNullOrEmpty(idVideo), TestoPlaylistCreata, TestoPlaylistCreataConVideo))
+                                                  End Sub
+            AddHandler lista.escPremuto, Sub(s As Object, e As EventArgs) lista.abbandona()
+            lista.avvia()
+        Catch ex As Exception
+            logger.ScriviLog($"ERRORE [MenuYoutube.ScegliVisibilitaNuovaPlaylist]: {ex.ToString()}")
+        End Try
+    End Sub
 
     Private Shared Function DescrizionePlaylistOnline(p As YoutubeOnline.PlaylistOnline) As String
         Return p.Titolo & If(String.IsNullOrWhiteSpace(p.Quanti), "", ", " & p.Quanti)
@@ -562,12 +688,107 @@ Partial Public Class MenuYoutube
                 Return
             End If
             Dim m As New WGMenu()
+            m.aggiungi("La tua home", Async Sub(s, e) Await ApriHomeOnlineAsync())
+            m.aggiungi("I tuoi mix", Async Sub(s, e) Await ApriMixOnlineAsync())
             m.aggiungi("Le tue playlist", Async Sub(s, e) Await ApriPlaylistOnlineAsync())
+            m.aggiungi(TestoNuovaPlaylist, Sub(s, e) ChiediNuovaPlaylist(""))
             m.aggiungi("Video che ti piacciono", Async Sub(s, e) Await ApriPlaylistDellAccountAsync("LL", "Video che ti piacciono"))
             m.aggiungi("Guarda più tardi", Async Sub(s, e) Await ApriPlaylistDellAccountAsync("WL", "Guarda più tardi"))
             m.avvia("Il tuo account", True)
         Catch ex As Exception
             logger.ScriviLog($"ERRORE [MenuYoutube.MostraMenuAccount]: {ex.ToString()}")
+        End Try
+    End Sub
+
+    ' La home di YouTube dell'account: video consigliati e mix, nell'ordine di YouTube.
+    Private Async Function ApriHomeOnlineAsync() As Task
+        Try
+            Dim video As List(Of YoutubeOnline.VideoOnline) = Await WGProcessoInCorso.EseguiAsync("Lettura della tua home di YouTube", Function() YoutubeOnline.HomeAsync(VideoHomeOnline))
+            If video Is Nothing Then
+                MessaggioOnline(YoutubeOnline.UltimoErrore)
+                Return
+            End If
+            If video.Count = 0 Then
+                MessaggioOnline("Nella tua home di YouTube non ci sono video.")
+                Return
+            End If
+            MostraElencoVideoOnline(ContestoElenco.Home, "La tua home", video, "")
+        Catch ex As Exception
+            logger.ScriviLog($"ERRORE [MenuYoutube.ApriHomeOnlineAsync]: {ex.ToString()}")
+        End Try
+    End Function
+
+    ' I mix dell'account (il filtro Mix della home): Invio ne riproduce uno, nelle opzioni l'elenco dei suoi video.
+    Private Async Function ApriMixOnlineAsync() As Task
+        Try
+            Dim mix As List(Of YoutubeOnline.VideoOnline) = Await WGProcessoInCorso.EseguiAsync("Lettura dei tuoi mix", Function() YoutubeOnline.MixAsync(MixOnline))
+            If mix Is Nothing Then
+                MessaggioOnline(YoutubeOnline.UltimoErrore)
+                Return
+            End If
+            If mix.Count = 0 Then
+                MessaggioOnline("YouTube non ti propone nessun mix.")
+                Return
+            End If
+            MostraElencoVideoOnline(ContestoElenco.Mix, "I tuoi mix", mix, "")
+        Catch ex As Exception
+            logger.ScriviLog($"ERRORE [MenuYoutube.ApriMixOnlineAsync]: {ex.ToString()}")
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Dall'assistente: uno dei mix dell'account YouTube, scelto a caso tra quelli che YouTube propone, riprodotto per intero (così con
+    ''' "traccia successiva" e "traccia precedente" si passa da un brano all'altro). Senza l'accesso a YouTube nel browser lo dice.
+    ''' </summary>
+    Public Async Sub RiproduciMioMixPerVoce()
+        Try
+            AssicuraInizializzazione()
+            If Not WGPaginaNascosta.Disponibile Then
+                MessaggioOnline("Per usare i tuoi mix serve il browser di WinGabriel, che in questo momento non è disponibile.")
+                Return
+            End If
+            Dim acceso As Boolean = Await WGProcessoInCorso.EseguiAsync("Controllo dell'accesso a YouTube", Function() YoutubeOnline.HaAccessoAsync())
+            If Not acceso Then
+                MessaggioOnline("Nel browser di WinGabriel non hai ancora fatto l'accesso a YouTube. Accedi dal browser e poi riprova.")
+                Return
+            End If
+            Dim mix As List(Of YoutubeOnline.VideoOnline) = Await WGProcessoInCorso.EseguiAsync("Lettura dei tuoi mix", Function() YoutubeOnline.MixAsync(MixOnline))
+            If mix Is Nothing Then
+                MessaggioOnline(YoutubeOnline.UltimoErrore)
+                Return
+            End If
+            If mix.Count = 0 Then
+                MessaggioOnline("YouTube non ti propone nessun mix.")
+                Return
+            End If
+            Dim scelto As YoutubeOnline.VideoOnline = mix(New Random().Next(mix.Count))
+            ' I mix di un video ("RD" e i suoi undici caratteri) partono da quel video: si avvia subito, e il resto del mix si legge in
+            ' sottofondo e si accoda mentre già si ascolta. Gli altri mix (personali) si aspetta di leggerli.
+            Dim primoId As String = If(Regex.IsMatch(scelto.Id, "^RD[A-Za-z0-9_-]{11}$"), scelto.Id.Substring(2), "")
+            Dim primoIndirizzo As String = If(primoId <> "", "https://www.youtube.com/watch?v=" & primoId, "")
+            If primoIndirizzo <> "" Then
+                _ascoltoVocaleInSottofondo = True
+                AvviaPlayer(scelto.Titolo, New List(Of String) From {primoIndirizzo})
+            End If
+            Dim video As List(Of YoutubeOnline.VideoOnline) = If(primoIndirizzo <> "",
+                Await YoutubeOnline.VideoDiPlaylistAsync(scelto.Id, 50),
+                Await WGProcessoInCorso.EseguiAsync("Preparo il mix " & scelto.Titolo, Function() YoutubeOnline.VideoDiPlaylistAsync(scelto.Id, 50)))
+            Dim indirizzi As New List(Of String)()
+            If video IsNot Nothing Then
+                For Each v As YoutubeOnline.VideoOnline In video
+                    If Not String.IsNullOrWhiteSpace(v.Url) Then indirizzi.Add(v.Url)
+                Next
+            End If
+            If primoIndirizzo <> "" Then
+                WGCentroDiControllo.GetInstance().AccodaElementiAudio(indirizzi)
+            Else
+                If indirizzi.Count = 0 Then indirizzi.Add(scelto.Url)
+                _ascoltoVocaleInSottofondo = True
+                AvviaPlayer(scelto.Titolo, indirizzi)
+            End If
+        Catch ex As Exception
+            logger.ScriviLog($"ERRORE [MenuYoutube.RiproduciMioMixPerVoce]: {ex.ToString()}")
+            _ascoltoVocaleInSottofondo = False
         End Try
     End Sub
 
@@ -630,7 +851,7 @@ Partial Public Class MenuYoutube
 
 
     Private Shared Function DescrizioneVideoOnline(v As YoutubeOnline.VideoOnline) As String
-        Return v.Titolo & If(String.IsNullOrEmpty(v.Canale), "", ", " & v.Canale) & If(String.IsNullOrEmpty(v.Durata), "", ", " & v.Durata) & If(String.IsNullOrEmpty(v.Pubblicato), "", ", " & v.Pubblicato)
+        Return If(v.Mix, "Mix, ", "") & v.Titolo & If(String.IsNullOrEmpty(v.Canale), "", ", " & v.Canale) & If(String.IsNullOrEmpty(v.Durata), "", ", " & v.Durata) & If(String.IsNullOrEmpty(v.Pubblicato), "", ", " & v.Pubblicato)
     End Function
 
     ' Le stesse informazioni che si hanno sui video delle altre liste (titolo, canale, durata, descrizione...).
@@ -695,6 +916,8 @@ Partial Public Class MenuYoutube
     ' cronologia e le playlist dall'ordine di YouTube.
     Private Shared Function OrdineSalvatoOnline(contesto As ContestoElenco) As String
         Try
+            ' la home e i mix si leggono nell'ordine che dà YouTube (è quello che suggerisce a te)
+            If contesto = ContestoElenco.Home OrElse contesto = ContestoElenco.Mix Then Return "originale"
             Dim config As New WGConfig()
             Dim chiave As String = ChiaveOrdineOnline(contesto)
             If config.EsisteId(chiave) Then
@@ -709,6 +932,7 @@ Partial Public Class MenuYoutube
 
     Private Shared Sub SalvaOrdineOnline(contesto As ContestoElenco, ordine As String)
         Try
+            If contesto = ContestoElenco.Home OrElse contesto = ContestoElenco.Mix Then Return
             Dim config As New WGConfig()
             config.SalvaValore(ChiaveOrdineOnline(contesto), ordine)
         Catch ex As Exception
@@ -906,11 +1130,72 @@ Partial Public Class MenuYoutube
 #Region "Cronologia"
 
     Private Const VideoCronologiaOnline As Integer = 300
+    Private Const ChiaveFonteCronologia As String = "youtube_fonte_cronologia"
+    Private Const TestoCronologiaSenzaAccesso As String = "Accesso a YouTube non rilevato nel browser interno e impostazione non modificata."
+    Private Const TestoCronologiaOnline As String = "Impostazione aggiornata per la cronologia online di YouTube."
+    Private Const TestoCronologiaOffline As String = "Impostazione aggiornata per la cronologia offline salvata sul computer."
+    Private Const TestoCronologiaChiedi As String = "Attivata la richiesta della modalità della cronologia ad ogni apertura."
+
+    ''' <summary>"online", "offline" oppure "" (chiedi ogni volta, il predefinito).</summary>
+    Public Shared Function FonteCronologia() As String
+        Try
+            Dim valore As String = If(New WGConfig().LeggiValore(ChiaveFonteCronologia), "").Trim().ToLowerInvariant()
+            Return If(valore = "online" OrElse valore = "offline", valore, "")
+        Catch ex As Exception
+            loggerStatico.ScriviLog($"ERRORE [MenuYoutube.FonteCronologia]: {ex.ToString()}")
+            Return ""
+        End Try
+    End Function
+
+    Private Sub UI_MenuFonteCronologia()
+        Try
+            Dim attuale As String = FonteCronologia()
+            Dim m As New WGMenu()
+            m.aggiungi("Chiedi ogni volta", Sub() ImpostaFonteCronologia(""))
+            m.aggiungi("Online", Sub() ImpostaFonteCronologia("online"))
+            m.aggiungi("Offline", Sub() ImpostaFonteCronologia("offline"))
+            m.posiziona(If(attuale = "online", 1, If(attuale = "offline", 2, 0)))
+            m.avvia("Cronologia online o offline", True)
+        Catch ex As Exception
+            logger.ScriviLog($"ERRORE [MenuYoutube.UI_MenuFonteCronologia]: {ex.ToString()}")
+        End Try
+    End Sub
+
+    Private Async Sub ImpostaFonteCronologia(valore As String)
+        Try
+            If valore = "online" Then
+                YoutubeOnline.DimenticaAccesso()
+                Dim acceso As Boolean = WGPaginaNascosta.Disponibile AndAlso Await WGProcessoInCorso.EseguiAsync("Controllo dell'accesso a YouTube", Function() YoutubeOnline.HaAccessoAsync())
+                If Not acceso Then
+                    MessaggioOnline(TestoCronologiaSenzaAccesso)
+                    Return
+                End If
+            End If
+            ScriviConfigurazione(ChiaveFonteCronologia, valore)
+            Select Case valore
+                Case "online" : MessaggioOnline(TestoCronologiaOnline)
+                Case "offline" : MessaggioOnline(TestoCronologiaOffline)
+                Case Else : MessaggioOnline(TestoCronologiaChiedi)
+            End Select
+        Catch ex As Exception
+            logger.ScriviLog($"ERRORE [MenuYoutube.ImpostaFonteCronologia]: {ex.ToString()}")
+        End Try
+    End Sub
 
     Private Async Sub ApriCronologiaScegliendoFonte()
         Try
             AssicuraInizializzazione()
-            If Not Await FonteOnlineAsync("la cronologia online, cioè quella del tuo account", "quella salvata su questo computer") Then
+            ' Con la fonte scelta nelle impostazioni non si chiede niente; con "Chiedi ogni volta" si chiede come prima.
+            Dim fonte As String = FonteCronologia()
+            Dim online As Boolean
+            If fonte = "offline" Then
+                online = False
+            ElseIf fonte = "online" Then
+                online = WGPaginaNascosta.Disponibile AndAlso Await WGProcessoInCorso.EseguiAsync("Controllo dell'accesso a YouTube", Function() YoutubeOnline.HaAccessoAsync())
+            Else
+                online = Await FonteOnlineAsync("la cronologia online, cioè quella del tuo account", "quella salvata su questo computer")
+            End If
+            If Not online Then
                 EseguiSuThreadUI(AddressOf UI_MostraMenuCronologia)
                 Return
             End If

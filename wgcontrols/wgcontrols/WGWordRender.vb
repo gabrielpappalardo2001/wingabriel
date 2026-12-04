@@ -284,7 +284,8 @@ Public Class WGWordRender
             Dim larghezzaDisponibile As Integer = Math.Max(40, w - (para.IndentLevel * CInt(40 * Zoom)))
 
             Dim righe = WGWordLayoutMotore.CalcolaRighe(para, larghezzaDisponibile, Zoom, fontFactorPara)
-            Return WGWordLayoutMotore.AltezzaTotaleParagrafo(righe, spacing)
+            ' Le formule si disegnano sotto le righe del paragrafo: servono altrettanto spazio.
+            Return WGWordLayoutMotore.AltezzaTotaleParagrafo(righe, spacing) + WGMatematicaDisegno.AltezzaAnteprima(para, Zoom, fontFactorPara)
         Catch ex As Exception
             logger.ScriviLog("MeasureParagraphHeight: " & ex.Message)
             Return CInt(20 * Zoom)
@@ -775,6 +776,10 @@ Public Class WGWordRender
                 currentY += CInt(riga.Altezza * spacing)
                 altezzaTotale += CInt(riga.Altezza * spacing)
             Next
+
+            ' Le formule del paragrafo, disegnate come in un libro, sotto le sue righe.
+            Dim altezzaFormule As Integer = WGMatematicaDisegno.DisegnaAnteprima(hdc, para, indentX, currentY, larghezzaDisponibile, Zoom, fontFactorPara)
+            altezzaTotale += altezzaFormule
 
             Return Math.Max(altezzaTotale, CInt(20 * Zoom))
         Catch ex As Exception

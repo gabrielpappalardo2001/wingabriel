@@ -141,6 +141,7 @@
     <Import Include="System.Threading.Tasks" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="IngressoComponente.vb" />
     <Compile Include="ClsMail.Avanzata.vb" />
     <Compile Include="ClsMail.Bozze.vb" />
     <Compile Include="ClsMail.CacheElenco.vb" />

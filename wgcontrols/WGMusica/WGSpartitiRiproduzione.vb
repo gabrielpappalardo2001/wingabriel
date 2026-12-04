@@ -556,14 +556,6 @@ Public NotInheritable Class SessioneSpartito
         CambiaParte(If(corrente < 0, n - 1, corrente - 1))
     End Sub
 
-    Private Sub OpzioneElencoParti(sender As Object, e As EventArgs)
-        Dim t As New StringBuilder()
-        For i As Integer = 0 To _spartito.Parti.Count - 1
-            t.Append(i + 1).Append(": ").Append(_spartito.Parti(i).Nome).Append(If(i < _spartito.Parti.Count - 1, ". ", "."))
-        Next
-        AiutoMusica.Messaggio("Gli strumenti dello spartito. " & t.ToString())
-    End Sub
-
     Private Sub OpzioneInizio(sender As Object, e As EventArgs)
         _riproduttore.Vai(0.0)
         AiutoMusica.Annuncia("Dall'inizio")
@@ -597,29 +589,6 @@ Public NotInheritable Class SessioneSpartito
         _motore.VolumeStrumento = _volume / 100.0F
         ImpostazioniMusica.Scrivi("spartiti_volume", _volume.ToString())
         AiutoMusica.Annuncia("Volume " & _volume.ToString() & " per cento")
-    End Sub
-
-    Private Sub CambiaRiverbero(delta As Integer)
-        _scalaRiverbero = Math.Max(0, Math.Min(150, _scalaRiverbero + delta))
-        _motore.ScalaRiverbero = _scalaRiverbero / 100.0F
-        ImpostazioniMusica.Scrivi("spartiti_riverbero", _scalaRiverbero.ToString())
-        AiutoMusica.Annuncia("Riverbero " & _scalaRiverbero.ToString() & " per cento")
-    End Sub
-
-    Private Sub OpzioneVolumeSu(sender As Object, e As EventArgs)
-        CambiaVolume(10)
-    End Sub
-
-    Private Sub OpzioneVolumeGiu(sender As Object, e As EventArgs)
-        CambiaVolume(-10)
-    End Sub
-
-    Private Sub OpzioneRiverberoSu(sender As Object, e As EventArgs)
-        CambiaRiverbero(25)
-    End Sub
-
-    Private Sub OpzioneRiverberoGiu(sender As Object, e As EventArgs)
-        CambiaRiverbero(-25)
     End Sub
 
     Private Sub OpzioneAiuto(sender As Object, e As EventArgs)
@@ -1146,10 +1115,6 @@ Public NotInheritable Class SessioneSpartito
                                           AiutoMusica.Annuncia("Lo spartito è finito")
                                       End If
                                   End Sub)
-    End Sub
-
-    Private Sub OpzioneCartella(sender As Object, e As EventArgs)
-        ScegliCartella(False)
     End Sub
 
     Private _registraDopoCartella As Boolean

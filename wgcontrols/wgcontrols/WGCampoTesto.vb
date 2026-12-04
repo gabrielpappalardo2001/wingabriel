@@ -13,7 +13,6 @@ Imports System.Threading
 Imports System.Threading.Tasks
 Imports System.Windows.Forms
 Imports wgcontrols
-Imports WGInternet
 
 ' Gestione completa dei campi di testo, inclusi la configurazione della tastiera, la dettatura vocale e i menu di opzioni.
 Partial Public Class WGCampoTesto
@@ -31,14 +30,10 @@ Partial Public Class WGCampoTesto
     Private impostazioniComuni As New WGImpostazioniComuni()
     Private multiriga As Boolean = False
     Private solonumeri As Boolean = False
-    Private tastoGiaPremuto As Boolean = False
-    Private isRunning As Boolean = False
     Private obbligatorio As Boolean = False
     Private isClosing As Boolean = False
     Private _titoloHeight As Integer = 60
-    Private inputAbilitato As Boolean = False
 
-    Private _anchorPoint As Integer = -1
     Private tempoAvvio As DateTime = DateTime.Now
 
     Private _threadMonitorVisibilita As Thread
@@ -89,14 +84,12 @@ Partial Public Class WGCampoTesto
     Private Shared Function EnableWindow(hWnd As IntPtr, bEnable As Boolean) As Boolean
     End Function
 
-    Private Const GWL_STYLE As Integer = -16
-    Private Const SW_MAXIMIZE As Integer = 3
-    Private Const SW_HIDE As Integer = 0
     Private Const SW_SHOW As Integer = 5
 
     Public Event chiusura As EventHandler
 
     Public Sub New()
+        WGDb.WGAccessoNucleo.Richiedi()
         Try
             Me.DoubleBuffered = True
             _tastiera = WGTastiera.GetInstance()
@@ -407,7 +400,6 @@ Partial Public Class WGCampoTesto
                 titolo = titolocampo
             End If
 
-
             If Not String.IsNullOrEmpty(stringa) Then
                 Dim seg As New SegmentoTesto()
                 seg.Testo = stringa
@@ -439,7 +431,6 @@ Partial Public Class WGCampoTesto
             Else
                 titolo = titolocampo
             End If
-
 
             If segmenti IsNot Nothing AndAlso segmenti.Count > 0 Then
                 campo.ImpostaSegmenti(segmenti)
@@ -860,7 +851,6 @@ Partial Public Class WGCampoTesto
         Try
             If Me.DesignMode() Then Exit Sub
 
-
             If campo IsNot Nothing Then
                 campo.Location = New Point(10, _titoloHeight + 10)
                 campo.Width = Me.ClientSize.Width - 20
@@ -880,7 +870,6 @@ Partial Public Class WGCampoTesto
 
                 AddHandler menuopzioni.SelectedIndexChanged, AddressOf menuopzioni_SelectedIndexChanged
                 Me.Controls.Add(menuopzioni)
-
 
                 If campo.SolaLettura Then
                     aggiungiopzione("Stampa", AddressOf StampaCampoTesto)

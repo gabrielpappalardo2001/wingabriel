@@ -427,6 +427,7 @@ Public NotInheritable Class RilascioFirmato
                     Dim v As Dictionary(Of String, Object) = CType(o, Dictionary(Of String, Object))
                     Dim voce As New VoceManifest()
                     voce.Percorso = Testo(v, "p")
+                    If NativaDiAltraArchitettura(voce.Percorso) Then Continue For
                     voce.Dimensione = Numero(v, "s", -1)
                     voce.Impronta = Testo(v, "h").ToLowerInvariant()
                     voce.DataUtc = Testo(v, "m")
@@ -458,6 +459,33 @@ Public NotInheritable Class RilascioFirmato
             errore = ex.Message
             Return Nothing
         End Try
+    End Function
+
+    ''' <summary>
+    ''' Le librerie native di un'altra architettura (runtimes\win-x86, win-x64, win-arm64 di un computer diverso) non servono: i pacchetti
+    ''' di installazione hanno solo quelle della propria, e l'aggiornamento non deve riscaricare le altre.
+    ''' </summary>
+    Private Shared Function NativaDiAltraArchitettura(percorso As String) As Boolean
+        Try
+            Dim r As String = If(percorso, "").Replace("\"c, "/"c).TrimStart("/"c).ToLowerInvariant()
+            If Not r.StartsWith("runtimes/win-", StringComparison.Ordinal) Then Return False
+            Dim parti As String() = r.Split("/"c)
+            If parti.Length < 3 Then Return False
+            Dim propria As String = ArchitetturaPropria()
+            Return parti(1) <> "win-" & propria
+        Catch
+            Return False
+        End Try
+    End Function
+
+    Private Shared Function ArchitetturaPropria() As String
+        Dim nativa As String = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432")
+        If String.IsNullOrEmpty(nativa) Then nativa = Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE")
+        nativa = If(nativa, "").ToUpperInvariant()
+        If nativa = "ARM64" Then Return "arm64"
+        If nativa = "AMD64" Then Return "x64"
+        If nativa = "X86" Then Return "x86"
+        Return If(Environment.Is64BitOperatingSystem, "x64", "x86")
     End Function
 
     ''' <summary>Puntatore e manifest del canale in un colpo solo; Nothing se il sito non ha un rilascio valido.</summary>
@@ -569,23 +597,6 @@ Public NotInheritable Class RilascioFirmato
                 If info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture) <> parti(2) Then Return False
             Next
             Return True
-        Catch
-            Return False
-        End Try
-    End Function
-
-    ''' <summary>
-    ''' Il controllo dell'avvio: il sito ha un rilascio firmato, è già quello applicato e i file sono come nella fotografia. Una sola
-    ''' richiesta breve al sito e pochi millisecondi sul disco. Se è vero non c'è niente da scaricare né da confrontare.
-    ''' </summary>
-    Public Shared Function AggiornatoESano(prodotto As String, canale As String, cartellaCache As String, cartellaBase As String, attesaMs As Integer) As Boolean
-        Try
-            Dim errore As String = ""
-            Dim p As Puntatore = LeggiPuntatore(prodotto, canale, errore, attesaMs)
-            If p Is Nothing Then Return False
-            If PiuVecchioDelloInstallato(cartellaCache, p) Then Return False
-            If Not GiaApplicato(cartellaCache, p) Then Return False
-            Return FotografiaIntegra(cartellaCache, cartellaBase, prodotto)
         Catch
             Return False
         End Try

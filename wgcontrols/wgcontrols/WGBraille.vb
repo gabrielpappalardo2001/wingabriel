@@ -45,6 +45,12 @@ Public Interface IWGBrailleCampoAttributi
     Function BrailleAttributi() As Byte()
 End Interface
 
+''' <summary>Un editor che sa dire se la riga mostrata sulla barra è matematica: allora la riga si legge e si scrive con la tabella per la
+''' matematica (braille computerizzato a una cella per segno, come i codici LaTeX e ASCIIMath di NVDA). Facoltativa.</summary>
+Public Interface IWGBrailleCampoMatematica
+    Function BrailleInMatematica() As Boolean
+End Interface
+
 ''' <summary>Un editor di testo che sa farsi leggere e scrivere dalla barra braille.</summary>
 Public Interface IWGBrailleCampo
     ''' <summary>Vero se si puo' scrivere (altrimenti e' solo lettura).</summary>
@@ -74,6 +80,7 @@ Public NotInheritable Class WGBraille
     Private Const ChiaveAttivo As String = "braille_attivo"
     Private Const ChiaveTabella As String = "braille_tabella"
     Private Const ChiaveTabellaInput As String = "braille_tabella_input"
+    Private Const ChiaveTabellaMatematica As String = "braille_tabella_matematica"
     Private Const ChiaveAttributi As String = "braille_attributi"
     Private Const ChiavePunti As String = "braille_punti"
     Private Const ChiavePorta As String = "braille_porta"
@@ -106,6 +113,8 @@ Public NotInheritable Class WGBraille
     Private Shared _campo As IWGBrailleCampo
     Private Shared _attributiRiga As Byte() = Nothing
     Private Shared _ultimaRiga As String = Nothing
+    ' Vero se la riga mostrata dal campo è matematica: si traduce con la tabella per la matematica.
+    Private Shared _matematica As Boolean = False
     Private Shared _ultimoCursore As Integer = -2
     Private Shared _playerAttivo As Boolean = False
     Private Shared _ultimoTestoPlayer As String = ""
@@ -190,6 +199,30 @@ Public NotInheritable Class WGBraille
         Set(value As String)
             Scrivi(ChiaveTabellaInput, If(value, ""))
         End Set
+    End Property
+
+    ''' <summary>La tabella di liblouis per le righe di matematica, in lettura e in scrittura. Se non è scelta segue i punti per cella: a otto punti il
+    ''' braille computerizzato a otto punti, a sei quello a sei punti.</summary>
+    Public Shared Property TabellaFileMatematica As String
+        Get
+            Dim scelta As String = Leggi(ChiaveTabellaMatematica, "")
+            Dim t As TabellaBraille = TrovaTabella(scelta)
+            If scelta <> "" AndAlso t IsNot Nothing AndAlso t.Punti = Punti Then Return scelta
+            Return If(Punti = 8, TabellaPredefinita8, TabellaPredefinita6)
+        End Get
+        Set(value As String)
+            Scrivi(ChiaveTabellaMatematica, If(value, ""))
+            RicalcolaAttuale()
+        End Set
+    End Property
+
+    ''' <summary>La descrizione della tabella per la matematica.</summary>
+    Public Shared ReadOnly Property DescrizioneTabellaMatematica As String
+        Get
+            Dim t As TabellaBraille = TrovaTabella(TabellaFileMatematica)
+            If t Is Nothing Then Return TabellaFileMatematica
+            Return t.Descrizione
+        End Get
     End Property
 
     ''' <summary>Vero se sulla barra si vedono anche grassetto, corsivo e sottolineato (punti 7 e 8), quando l'editor lo sa dire.</summary>
@@ -313,14 +346,6 @@ Public NotInheritable Class WGBraille
             Dim d As IWGBrailleDisplay = _display
             If d Is Nothing Then Return ""
             Return d.Nome
-        End Get
-    End Property
-
-    Public Shared ReadOnly Property CelleBarra As Integer
-        Get
-            Dim d As IWGBrailleDisplay = _display
-            If d Is Nothing Then Return 0
-            Return d.NumeroCelle
         End Get
     End Property
 
@@ -673,7 +698,7 @@ Public NotInheritable Class WGBraille
             SyncLock _lock
                 Dim celle As Integer() = Nothing
                 Dim pos As Integer() = Nothing
-                WGBrailleLouis.Traduci(_testo, TabellaFile, celle, pos)
+                WGBrailleLouis.Traduci(_testo, If(_matematica, TabellaFileMatematica, TabellaFile), celle, pos)
                 _celle = celle
                 _posInput = pos
                 Dim celleCursore As Integer = -1
@@ -1010,10 +1035,12 @@ Public NotInheritable Class WGBraille
                 ok = campo.BrailleStato(riga, cursore)
             End If
             If Not ok Then Return
+            Dim matematica As Boolean = LeggiMatematicaCampo(campo, ctl)
             Dim cambiato As Boolean
             SyncLock _lock
-                cambiato = Not String.Equals(riga, _ultimaRiga, StringComparison.Ordinal) OrElse cursore <> _ultimoCursore
+                cambiato = Not String.Equals(riga, _ultimaRiga, StringComparison.Ordinal) OrElse cursore <> _ultimoCursore OrElse matematica <> _matematica
                 If cambiato Then
+                    _matematica = matematica
                     _ultimaRiga = riga
                     _ultimoCursore = cursore
                     _testo = riga
@@ -1027,6 +1054,24 @@ Public NotInheritable Class WGBraille
             log.ScriviLog("WGBraille.AggiornaDaCampo: " & ex.Message)
         End Try
     End Sub
+
+    ' Se l'editor dice che la riga è matematica.
+    Private Shared Function LeggiMatematicaCampo(campo As IWGBrailleCampo, ctl As Control) As Boolean
+        Try
+            Dim campoMat As IWGBrailleCampoMatematica = TryCast(campo, IWGBrailleCampoMatematica)
+            If campoMat Is Nothing Then Return False
+            If ctl IsNot Nothing AndAlso ctl.InvokeRequired Then
+                If ctl.IsDisposed OrElse Not ctl.IsHandleCreated Then Return False
+                Dim m As Boolean = False
+                ctl.Invoke(New MethodInvoker(Sub() m = campoMat.BrailleInMatematica()))
+                Return m
+            End If
+            Return campoMat.BrailleInMatematica()
+        Catch ex As Exception
+            log.ScriviLog("WGBraille.LeggiMatematicaCampo: " & ex.Message)
+            Return False
+        End Try
+    End Function
 
     ' Gli attributi (grassetto, corsivo, sottolineato) della riga appena letta, se l'editor li sa dire e l'impostazione e' attiva.
     Private Shared Function LeggiAttributiCampo(campo As IWGBrailleCampo, ctl As Control) As Byte()
@@ -1239,7 +1284,7 @@ Public NotInheritable Class WGBraille
                 Else
                     Dim usabili As Integer = If(WGBraille.Punti = 8, dots, dots And &H3F)
                     If usabili <> 0 Then
-                        Dim c As String = WGBrailleLouis.DaPunti(usabili, TabellaFileInput)
+                        Dim c As String = WGBrailleLouis.DaPunti(usabili, If(_matematica, TabellaFileMatematica, TabellaFileInput))
                         If c <> "" Then Scrivi(c, campo)
                     End If
                     Return

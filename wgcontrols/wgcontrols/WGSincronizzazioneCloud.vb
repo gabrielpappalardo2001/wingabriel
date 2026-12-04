@@ -10,6 +10,7 @@ Imports System.Text
 Imports System.Threading
 Imports System.Threading.Tasks
 Imports GabrielSync.Filen
+Imports wgcontrols
 Imports Newtonsoft.Json
 Imports Newtonsoft.Json.Linq
 
@@ -30,7 +31,7 @@ Public NotInheritable Class WGSincronizzazioneCloud
 
     Public Delegate Function UnioneSezioneCloud(vociRemote As List(Of Dictionary(Of String, Object)), avvisi As List(Of String)) As List(Of Dictionary(Of String, Object))
 
-    Public Delegate Sub ProceduraSincronizzazioneCloud(client As FilenClient, elenco As List(Of FilenClient.FilenFile), ct As CancellationToken, esito As EsitoSincronizzazione)
+    Public Delegate Sub ProceduraSincronizzazioneCloud(client As IClientCloud, idServizio As String, elenco As List(Of FilenClient.FilenFile), ct As CancellationToken, esito As EsitoSincronizzazione)
 
     Private Class SezioneRegistrata
         Public Property Nome As String = ""
@@ -62,6 +63,9 @@ Public NotInheritable Class WGSincronizzazioneCloud
 
     Private Const ChiaveSessione As String = "SincronizzazioneFilenSessione"
     Private Const ChiaveAbilitata As String = "SincronizzazioneFilenAbilitata"
+    Private Const ChiaveFilenSpento As String = "SincronizzazioneFilenSpento"
+    Private Const ChiaveAccountNc As String = "SincronizzazioneAccountNc"
+    Private Const ChiaveServizioBackup As String = "CloudBackupServizio"
     Private Const ChiaveRubrica As String = "SincronizzazioneCloudRubrica"
     Private Const ChiaveAgenda As String = "SincronizzazioneCloudAgenda"
     Private Const ChiaveRadio As String = "SincronizzazioneCloudRadio"
@@ -144,6 +148,9 @@ Public NotInheritable Class WGSincronizzazioneCloud
         End Try
     End Sub
 
+    ''' <summary>Apre l'accesso a un account Filen (lo imposta il programma principale, dove stanno i campi per scrivere email e password).</summary>
+    Public Shared Property RichiestaAccessoFilen As Action
+
     Public Shared Function NuovoClient() As FilenClient
         Try
             Dim sessione As FilenSessione = CaricaSessione()
@@ -214,11 +221,125 @@ Public NotInheritable Class WGSincronizzazioneCloud
         End Set
     End Property
 
-    ''' <summary>Vera solo se l'accesso a Filen è stato eseguito e la sincronizzazione è stata attivata.</summary>
+    ''' <summary>Vero se Filen è collegato e non è stato escluso dalla sincronizzazione.</summary>
+    Public Shared Property FilenInUso As Boolean
+        Get
+            Try
+                Return Collegato AndAlso LeggiImpostazione(ChiaveFilenSpento) <> "1"
+            Catch ex As Exception
+                _log.ScriviLog("WGSincronizzazioneCloud.FilenInUso get: " & ex.ToString())
+                Return False
+            End Try
+        End Get
+        Set(value As Boolean)
+            Try
+                SalvaImpostazione(ChiaveFilenSpento, If(value, "0", "1"))
+                If SincronizzazioneAbilitata Then Avvia()
+            Catch ex As Exception
+                _log.ScriviLog("WGSincronizzazioneCloud.FilenInUso set: " & ex.ToString())
+            End Try
+        End Set
+    End Property
+
+    ''' <summary>Le chiavi degli account di Nextcloud che partecipano alla sincronizzazione (solo quelli che esistono ancora).</summary>
+    Public Shared Function AccountSincronizzati() As List(Of String)
+        Dim risultato As New List(Of String)
+        Try
+            Dim testo As String = LeggiImpostazione(ChiaveAccountNc)
+            If testo.Length = 0 Then Return risultato
+            Dim presenti As New HashSet(Of String)(WGAccountNextcloud.Tutti().Select(Function(a) a.Chiave))
+            For Each chiave As String In JArray.Parse(testo).Select(Function(x) CStr(x))
+                If presenti.Contains(chiave) AndAlso Not risultato.Contains(chiave) Then risultato.Add(chiave)
+            Next
+        Catch ex As Exception
+            _log.ScriviLog("WGSincronizzazioneCloud.AccountSincronizzati: " & ex.ToString())
+        End Try
+        Return risultato
+    End Function
+
+    Public Shared Sub ImpostaAccountSincronizzato(chiave As String, usa As Boolean)
+        Try
+            Dim elenco As List(Of String) = AccountSincronizzati()
+            If usa Then
+                If Not elenco.Contains(chiave) Then elenco.Add(chiave)
+            Else
+                elenco.Remove(chiave)
+            End If
+            SalvaImpostazione(ChiaveAccountNc, New JArray(elenco).ToString(Newtonsoft.Json.Formatting.None))
+            If SincronizzazioneAbilitata Then Avvia()
+        Catch ex As Exception
+            _log.ScriviLog("WGSincronizzazioneCloud.ImpostaAccountSincronizzato: " & ex.ToString())
+        End Try
+    End Sub
+
+    ''' <summary>Vero se almeno un account di Nextcloud partecipa alla sincronizzazione.</summary>
+    Public Shared ReadOnly Property UsaNextcloud As Boolean
+        Get
+            Return AccountSincronizzati().Count > 0
+        End Get
+    End Property
+
+    ''' <summary>Vera se c'è almeno un servizio (Filen o un account di Nextcloud) scelto per la sincronizzazione.</summary>
+    Public Shared ReadOnly Property Pronto As Boolean
+        Get
+            Try
+                Return FilenInUso OrElse UsaNextcloud
+            Catch ex As Exception
+                _log.ScriviLog("WGSincronizzazioneCloud.Pronto: " & ex.ToString())
+                Return False
+            End Try
+        End Get
+    End Property
+
+    ''' <summary>I servizi scelti per la sincronizzazione: Filen (se collegato e non escluso) e gli account di Nextcloud indicati.</summary>
+    Public Shared Function Servizi() As List(Of ServizioCloud)
+        Dim risultato As New List(Of ServizioCloud)
+        Try
+            If FilenInUso Then
+                Dim filen As FilenClient = NuovoClient()
+                If filen IsNot Nothing Then risultato.Add(New ServizioCloud() With {.Id = ServizioCloud.IdFilen, .Descrizione = "Filen", .Client = filen})
+            End If
+            Dim chiavi As List(Of String) = AccountSincronizzati()
+            For Each account As WGAccountNextcloud.AccountNc In WGAccountNextcloud.Tutti()
+                If Not chiavi.Contains(account.Chiave) Then Continue For
+                Dim dav As WGNextcloudDav = WGAccountNextcloud.Dav(account)
+                If dav IsNot Nothing Then risultato.Add(New ServizioCloud() With {.Id = "nc:" & account.Chiave, .Descrizione = "Nextcloud, " & account.Descrizione, .Client = New ClientNextcloudCloud(dav)})
+            Next
+        Catch ex As Exception
+            _log.ScriviLog("WGSincronizzazioneCloud.Servizi: " & ex.ToString())
+        End Try
+        Return risultato
+    End Function
+
+    ''' <summary>Il servizio dove vanno i backup: quello scelto, altrimenti il primo tra quelli della sincronizzazione.</summary>
+    Public Shared Property IdServizioBackup As String
+        Get
+            Return LeggiImpostazione(ChiaveServizioBackup)
+        End Get
+        Set(value As String)
+            SalvaImpostazione(ChiaveServizioBackup, If(value, ""))
+        End Set
+    End Property
+
+    Public Shared Function ServizioBackup() As ServizioCloud
+        Try
+            Dim tutti As List(Of ServizioCloud) = Servizi()
+            Dim scelto As String = IdServizioBackup
+            For Each s As ServizioCloud In tutti
+                If s.Id = scelto Then Return s
+            Next
+            Return tutti.FirstOrDefault()
+        Catch ex As Exception
+            _log.ScriviLog("WGSincronizzazioneCloud.ServizioBackup: " & ex.ToString())
+            Return Nothing
+        End Try
+    End Function
+
+    ''' <summary>Vera solo se c'è un servizio pronto (Filen o Nextcloud) e la sincronizzazione è stata attivata.</summary>
     Public Shared ReadOnly Property Attiva As Boolean
         Get
             Try
-                Return Collegato AndAlso SincronizzazioneAbilitata
+                Return Pronto AndAlso SincronizzazioneAbilitata
             Catch ex As Exception
                 _log.ScriviLog("WGSincronizzazioneCloud.Attiva: " & ex.ToString())
                 Return False
@@ -292,9 +413,13 @@ Public NotInheritable Class WGSincronizzazioneCloud
     ''' <summary>Dimentica l'account su questo computer e ferma la sincronizzazione. I dati su Filen e quelli locali restano.</summary>
     Public Shared Sub Esci()
         Try
-            Ferma()
-            SalvaImpostazione(ChiaveAbilitata, "0")
             SalvaImpostazione(ChiaveSessione, "")
+            If UsaNextcloud Then
+                Avvia()
+            Else
+                Ferma()
+                SalvaImpostazione(ChiaveAbilitata, "0")
+            End If
         Catch ex As Exception
             _log.ScriviLog("WGSincronizzazioneCloud.Esci: " & ex.ToString())
         End Try
@@ -565,10 +690,124 @@ Public NotInheritable Class WGSincronizzazioneCloud
         Return esito
     End Function
 
+    ''' <summary>Sincronizza con tutti i servizi scelti (Filen e gli account di Nextcloud), uno dopo l'altro: i dati di questo computer fanno da punto d'incontro.</summary>
     Private Shared Function EseguiSincronizzazione(ct As CancellationToken) As EsitoSincronizzazione
         Dim esito As New EsitoSincronizzazione()
         Try
             _ultimoErrore = ""
+            If Not SincronizzazioneAbilitata Then
+                esito.Messaggio = "La sincronizzazione non è attiva."
+                Return esito
+            End If
+            Dim elencoServizi As List(Of ServizioCloud) = Servizi()
+            If elencoServizi.Count = 0 Then
+                esito.Messaggio = "Non c'è nessun servizio scelto per la sincronizzazione."
+                Return esito
+            End If
+            Dim riuscite As Integer = 0
+            Dim errori As New List(Of String)
+            For Each servizio As ServizioCloud In elencoServizi
+                If ct.IsCancellationRequested Then Exit For
+                Dim parziale As EsitoSincronizzazione = If(servizio.EFilen, EseguiSincronizzazioneFilen(ct), EseguiSincronizzazioneNextcloud(servizio, ct))
+                If parziale.Riuscita Then riuscite += 1 Else errori.Add(servizio.Descrizione & ": " & parziale.Messaggio)
+                If parziale.FileAggiornato Then esito.FileAggiornato = True
+                For Each avviso As String In parziale.Avvisi
+                    If Not esito.Avvisi.Contains(avviso) Then esito.Avvisi.Add(avviso)
+                Next
+            Next
+            For Each errore As String In errori
+                esito.Avvisi.Add(errore)
+            Next
+            esito.Riuscita = riuscite > 0
+            If riuscite = 0 Then
+                esito.Messaggio = If(errori.Count > 0, errori(0), "Sincronizzazione non riuscita.")
+            ElseIf esito.Avvisi.Count = 0 Then
+                esito.Messaggio = "Sincronizzazione completata."
+            Else
+                esito.Messaggio = "Sincronizzazione completata con alcuni avvisi."
+            End If
+        Catch ex As Exception
+            _log.ScriviLog("WGSincronizzazioneCloud.EseguiSincronizzazione: " & ex.ToString())
+            esito.Riuscita = False
+            esito.Messaggio = "Errore durante la sincronizzazione."
+        End Try
+        Return esito
+    End Function
+
+    ''' <summary>Sincronizza il file dei dati con un account di Nextcloud: lo legge, unisce le sezioni con quelle di questo computer e lo riscrive solo se è cambiato.
+    ''' Poi eseguono le procedure registrate (dati di WinGabriel).</summary>
+    Private Shared Function EseguiSincronizzazioneNextcloud(servizio As ServizioCloud, ct As CancellationToken) As EsitoSincronizzazione
+        Dim esito As New EsitoSincronizzazione()
+        Try
+            Dim client As ClientNextcloudCloud = CType(servizio.Client, ClientNextcloudCloud)
+            Dim dav As WGNextcloudDav = client.Dav
+            Dim percorso As String = client.PercorsoDi(NomeFileSincronizzazione)
+            Task.Run(Function() client.AssicuraCartellaAsync(ct)).GetAwaiter().GetResult()
+            Dim lettura As WGNextcloudDav.RisultatoDav = Task.Run(Function() dav.LeggiAsync(percorso, ct)).GetAwaiter().GetResult()
+            Dim radice As JObject
+            Dim etag As String = ""
+            If lettura.Stato = 404 Then
+                radice = New JObject()
+            ElseIf lettura.Riuscito Then
+                etag = lettura.Etag
+                Dim testo As String = Encoding.UTF8.GetString(lettura.Dati)
+                If String.IsNullOrWhiteSpace(testo) Then
+                    radice = New JObject()
+                Else
+                    Try
+                        radice = JObject.Parse(testo)
+                    Catch exLettura As Exception
+                        _log.ScriviLog("WGSincronizzazioneCloud.EseguiSincronizzazioneNextcloud lettura: " & exLettura.Message)
+                        esito.Messaggio = "Il file di sincronizzazione non è leggibile: non è stata scritta nessuna modifica."
+                        Return esito
+                    End Try
+                End If
+            Else
+                esito.Messaggio = "Nextcloud non ha risposto: non è stata scritta nessuna modifica."
+                Return esito
+            End If
+
+            Dim prima As JObject = CType(radice.DeepClone(), JObject)
+            SincronizzaSezioni(radice, esito)
+            radice("formato") = FormatoFile
+            radice("versione") = VersioneFormato
+            Dim cambiato As Boolean = lettura.Stato = 404 OrElse Not JToken.DeepEquals(SenzaIntestazione(prima), SenzaIntestazione(radice))
+            If cambiato Then
+                radice("aggiornato") = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture)
+                radice("dispositivo") = Environment.MachineName
+                Dim dati As Byte() = Encoding.UTF8.GetBytes(radice.ToString(Newtonsoft.Json.Formatting.Indented))
+                Dim scrittura As WGNextcloudDav.RisultatoDav = Task.Run(Function() dav.ScriviAsync(percorso, dati, ct, etag)).GetAwaiter().GetResult()
+                If scrittura.Conflitto Then
+                    esito.Messaggio = "Il file è stato cambiato da un altro computer nel frattempo: si riprova alla prossima sincronizzazione."
+                    Return esito
+                End If
+                If Not scrittura.Riuscito Then
+                    esito.Messaggio = "Non è stato possibile scrivere il file di sincronizzazione."
+                    Return esito
+                End If
+                esito.FileAggiornato = True
+            End If
+
+            Try
+                Dim elenco As List(Of FilenClient.FilenFile) = Task.Run(Function() client.ElencaAsync(ct)).GetAwaiter().GetResult()
+                EseguiProcedure(client, servizio.Id, elenco, ct, esito)
+            Catch exProcedure As Exception
+                _log.ScriviLog("WGSincronizzazioneCloud.EseguiSincronizzazioneNextcloud procedure: " & exProcedure.ToString())
+                esito.Avvisi.Add("Non è stato possibile sincronizzare i dati di WinGabriel con " & servizio.Descrizione & ".")
+            End Try
+            esito.Riuscita = True
+            Return esito
+        Catch ex As Exception
+            _log.ScriviLog("WGSincronizzazioneCloud.EseguiSincronizzazioneNextcloud: " & ex.ToString())
+            esito.Riuscita = False
+            esito.Messaggio = "Errore durante la sincronizzazione."
+            Return esito
+        End Try
+    End Function
+
+    Private Shared Function EseguiSincronizzazioneFilen(ct As CancellationToken) As EsitoSincronizzazione
+        Dim esito As New EsitoSincronizzazione()
+        Try
             Dim sessione As FilenSessione = CaricaSessione()
             If sessione Is Nothing Then
                 esito.Messaggio = "Non è stato eseguito l'accesso a Filen."
@@ -652,7 +891,7 @@ Public NotInheritable Class WGSincronizzazioneCloud
                 Next
             End If
 
-            EseguiProcedure(client, elenco, ct, esito)
+            EseguiProcedure(client, ServizioCloud.IdFilen, elenco, ct, esito)
 
             If Not String.Equals(radiceCartellaPrima, sessione.CartellaRadice, StringComparison.Ordinal) Then SalvaSessione(sessione)
 
@@ -671,7 +910,7 @@ Public NotInheritable Class WGSincronizzazioneCloud
         End Try
     End Function
 
-    Private Shared Sub EseguiProcedure(client As FilenClient, elenco As List(Of FilenClient.FilenFile), ct As CancellationToken, esito As EsitoSincronizzazione)
+    Private Shared Sub EseguiProcedure(client As IClientCloud, idServizio As String, elenco As List(Of FilenClient.FilenFile), ct As CancellationToken, esito As EsitoSincronizzazione)
         Try
             Dim registrate As New List(Of ProceduraRegistrata)
             SyncLock _lockSezioni
@@ -681,7 +920,7 @@ Public NotInheritable Class WGSincronizzazioneCloud
                 Try
                     If registrata Is Nothing OrElse registrata.Procedura Is Nothing Then Continue For
                     If ct.IsCancellationRequested Then Exit For
-                    registrata.Procedura.Invoke(client, elenco, ct, esito)
+                    registrata.Procedura.Invoke(client, idServizio, elenco, ct, esito)
                 Catch exProcedura As Exception
                     _log.ScriviLog("WGSincronizzazioneCloud.EseguiProcedure (" & registrata.Nome & "): " & exProcedura.ToString())
                     esito.Avvisi.Add("Non è stato possibile completare una parte della sincronizzazione.")
@@ -1310,6 +1549,7 @@ Namespace Global.GabrielSync.Filen
     End Class
 
     Public NotInheritable Class FilenClient
+        Implements IClientCloud
 
         Private Const DimensioneBlocco As Integer = 1024 * 1024
 
@@ -1449,10 +1689,13 @@ Namespace Global.GabrielSync.Filen
             Friend Property Blocchi As Integer
             Friend Property Bucket As String = ""
             Friend Property Regione As String = ""
+            Public Property EraCartella As Boolean = False
+            Public Property Genitore As String = ""
+            Friend Property MetadatiOriginali As JObject = Nothing
         End Class
 
         ''' <summary>Elenca i file della radice, cercandoli per nome: nessuna scelta da parte dell'utente.</summary>
-        Public Async Function ElencaAsync(Optional ct As CancellationToken = Nothing) As Task(Of List(Of FilenFile))
+        Public Async Function ElencaAsync(Optional ct As CancellationToken = Nothing) As Task(Of List(Of FilenFile)) Implements IClientCloud.ElencaAsync
             Dim radice As String = Await RadiceAsync(ct).ConfigureAwait(False)
             Dim corpo As New JObject()
             corpo("uuid") = radice
@@ -1486,7 +1729,7 @@ Namespace Global.GabrielSync.Filen
         End Function
 
         ''' <summary>Scarica e decifra un file come testo UTF-8 (senza BOM).</summary>
-        Public Async Function LeggiTestoAsync(file As FilenFile, Optional ct As CancellationToken = Nothing) As Task(Of String)
+        Public Async Function LeggiTestoAsync(file As FilenFile, Optional ct As CancellationToken = Nothing) As Task(Of String) Implements IClientCloud.LeggiTestoAsync
             Using memoria As New MemoryStream()
                 For i As Integer = 0 To file.Blocchi - 1
                     Dim cifrato As Byte() = Await FilenHttp.ScaricaBloccoAsync(file.Regione, file.Bucket, file.Uuid, i, _sessione.ApiKey, ct).ConfigureAwait(False)
@@ -1513,7 +1756,7 @@ Namespace Global.GabrielSync.Filen
         ''' Poi, se restano copie più vecchie con lo stesso nome, le sposta nel cestino (best effort).
         ''' VERIFICARE: se il server versiona da solo, la pulizia non trova nulla da fare, ed è giusto così.
         ''' </summary>
-        Public Async Function ScriviAsync(nome As String, json As String, Optional ct As CancellationToken = Nothing) As Task
+        Public Async Function ScriviAsync(nome As String, json As String, Optional ct As CancellationToken = Nothing) As Task Implements IClientCloud.ScriviAsync
             Dim dati As Byte() = New UTF8Encoding(False).GetBytes(json)
             If dati.Length = 0 Then
                 Throw New FilenException("vuoto", "Filen non accetta file vuoti.")
@@ -1575,8 +1818,8 @@ Namespace Global.GabrielSync.Filen
             End Try
         End Function
 
-        Public Async Function CaricaFileAsync(nome As String, percorsoFile As String, modificatoUnix As Long, Optional ct As CancellationToken = Nothing) As Task(Of String)
-            Dim radice As String = Await RadiceAsync(ct).ConfigureAwait(False)
+        Public Async Function CaricaFileAsync(nome As String, percorsoFile As String, modificatoUnix As Long, Optional ct As CancellationToken = Nothing, Optional genitore As String = Nothing) As Task(Of String)
+            Dim radice As String = If(String.IsNullOrEmpty(genitore), Await RadiceAsync(ct).ConfigureAwait(False), genitore)
             Dim uuid As String = Guid.NewGuid().ToString()
             Dim chiaveFile As String = FilenCrypto.StringaCasuale(32)
             Dim uploadKey As String = FilenCrypto.StringaCasuale(32)
@@ -1653,7 +1896,7 @@ Namespace Global.GabrielSync.Filen
             If ultimoErrore IsNot Nothing Then Throw ultimoErrore
         End Function
 
-        Public Async Function ScaricaFileAsync(file As FilenFile, percorsoDestinazione As String, Optional ct As CancellationToken = Nothing) As Task
+        Public Async Function ScaricaFileAsync(file As FilenFile, percorsoDestinazione As String, Optional ct As CancellationToken = Nothing) As Task Implements IClientCloud.ScaricaFileAsync
             Using destinazione As New FileStream(percorsoDestinazione, FileMode.Create, FileAccess.Write, FileShare.None, 81920, True)
                 For indice As Integer = 0 To file.Blocchi - 1
                     ct.ThrowIfCancellationRequested()
@@ -1664,12 +1907,152 @@ Namespace Global.GabrielSync.Filen
             End Using
         End Function
 
-        Public Async Function CestinaFileAsync(uuid As String, Optional ct As CancellationToken = Nothing) As Task
+        ' ---------- Gestione file: cartelle, cestino, spostamenti ----------
+
+        ''' <summary>L'identificativo della cartella principale dell'account.</summary>
+        Public Async Function CartellaPrincipaleAsync(Optional ct As CancellationToken = Nothing) As Task(Of String)
+            Return Await RadiceAsync(ct).ConfigureAwait(False)
+        End Function
+
+        Private Function LeggiVoci(risposta As JToken, nonEliminati As Boolean) As List(Of FilenFile)
+            Dim risultato As New List(Of FilenFile)
+            Dim cartelle As JArray = TryCast(FilenJson.Percorso(risposta, "data", "folders"), JArray)
+            If cartelle IsNot Nothing Then
+                For Each elemento As JToken In cartelle
+                    Dim cifrato As String = FilenJson.InTesto(FilenJson.Percorso(elemento, "name"))
+                    If String.IsNullOrEmpty(cifrato) Then Continue For
+                    Dim chiaro As String = DecifraConTutteLeChiavi(cifrato)
+                    If chiaro Is Nothing Then Continue For
+                    Dim nome As String = FilenJson.InTesto(FilenJson.Percorso(FilenJson.Analizza(chiaro), "name"))
+                    If String.IsNullOrEmpty(nome) Then Continue For
+                    Dim cartella As New FilenFile()
+                    cartella.EraCartella = True
+                    cartella.Uuid = If(FilenJson.InTesto(FilenJson.Percorso(elemento, "uuid")), "")
+                    cartella.Genitore = If(FilenJson.InTesto(FilenJson.Percorso(elemento, "parent")), "")
+                    cartella.Nome = nome
+                    cartella.Timestamp = FilenJson.InLungo(FilenJson.Percorso(elemento, "timestamp"), 0)
+                    cartella.Modificato = cartella.Timestamp
+                    risultato.Add(cartella)
+                Next
+            End If
+            Dim caricati As JArray = TryCast(FilenJson.Percorso(risposta, "data", "uploads"), JArray)
+            If caricati IsNot Nothing Then
+                For Each elemento As JToken In caricati
+                    Dim metadati As String = FilenJson.InTesto(FilenJson.Percorso(elemento, "metadata"))
+                    If String.IsNullOrEmpty(metadati) Then Continue For
+                    Dim chiaro As String = DecifraConTutteLeChiavi(metadati)
+                    If chiaro Is Nothing Then Continue For
+                    Dim m As JToken = FilenJson.Analizza(chiaro)
+                    Dim nome As String = FilenJson.InTesto(FilenJson.Percorso(m, "name"))
+                    Dim chiave As String = FilenJson.InTesto(FilenJson.Percorso(m, "key"))
+                    If String.IsNullOrEmpty(nome) OrElse String.IsNullOrEmpty(chiave) Then Continue For
+                    Dim file As New FilenFile()
+                    file.Uuid = If(FilenJson.InTesto(FilenJson.Percorso(elemento, "uuid")), "")
+                    file.Genitore = If(FilenJson.InTesto(FilenJson.Percorso(elemento, "parent")), "")
+                    file.Nome = nome
+                    file.Chiave = chiave
+                    file.Blocchi = FilenJson.InIntero(FilenJson.Percorso(elemento, "chunks"), 1)
+                    file.Bucket = If(FilenJson.InTesto(FilenJson.Percorso(elemento, "bucket")), "")
+                    file.Regione = If(FilenJson.InTesto(FilenJson.Percorso(elemento, "region")), "")
+                    file.Timestamp = FilenJson.InLungo(FilenJson.Percorso(elemento, "timestamp"), 0)
+                    file.Dimensione = FilenJson.InLungo(FilenJson.Percorso(m, "size"), 0)
+                    file.Modificato = FilenJson.InLungo(FilenJson.Percorso(m, "lastModified"), file.Timestamp)
+                    file.MetadatiOriginali = TryCast(m, JObject)
+                    risultato.Add(file)
+                Next
+            End If
+            Return risultato
+        End Function
+
+        ''' <summary>Cartelle e file di una cartella (Nothing o vuoto per quella principale).</summary>
+        Public Async Function ElencaCartellaAsync(cartella As String, Optional ct As CancellationToken = Nothing) As Task(Of List(Of FilenFile))
+            Dim uuid As String = If(String.IsNullOrEmpty(cartella), Await RadiceAsync(ct).ConfigureAwait(False), cartella)
+            Dim corpo As New JObject()
+            corpo("uuid") = uuid
+            Dim risposta As JToken = Await FilenHttp.PostAsync("/v3/dir/content", corpo, _sessione.ApiKey, ct).ConfigureAwait(False)
+            Return LeggiVoci(risposta, True)
+        End Function
+
+        Public Async Function ElencaCestinoAsync(Optional ct As CancellationToken = Nothing) As Task(Of List(Of FilenFile))
+            Dim risposta As JToken = Await FilenHttp.PostAsync("/v3/trash/content", New JObject(), _sessione.ApiKey, ct).ConfigureAwait(False)
+            Return LeggiVoci(risposta, False)
+        End Function
+
+        Public Async Function CreaCartellaAsync(nome As String, genitore As String, Optional ct As CancellationToken = Nothing) As Task(Of String)
+            Dim padre As String = If(String.IsNullOrEmpty(genitore), Await RadiceAsync(ct).ConfigureAwait(False), genitore)
+            Dim uuid As String = Guid.NewGuid().ToString()
+            Dim oggetto As New JObject()
+            oggetto("name") = nome
+            Dim corpo As New JObject()
+            corpo("uuid") = uuid
+            corpo("name") = FilenCrypto.CifraMetadati(oggetto.ToString(Newtonsoft.Json.Formatting.None), ChiavePrincipale)
+            corpo("nameHashed") = HashNome(nome)
+            corpo("parent") = padre
+            Await FilenHttp.PostAsync("/v3/dir/create", corpo, _sessione.ApiKey, ct).ConfigureAwait(False)
+            Return uuid
+        End Function
+
+        Private Async Function ChiamaSuVoceAsync(percorsoFile As String, percorsoCartella As String, voce As FilenFile, ct As CancellationToken) As Task
+            Dim corpo As New JObject()
+            corpo("uuid") = voce.Uuid
+            Await FilenHttp.PostAsync(If(voce.EraCartella, percorsoCartella, percorsoFile), corpo, _sessione.ApiKey, ct).ConfigureAwait(False)
+        End Function
+
+        Public Async Function CestinaVoceAsync(voce As FilenFile, Optional ct As CancellationToken = Nothing) As Task
+            Await ChiamaSuVoceAsync("/v3/file/trash", "/v3/dir/trash", voce, ct).ConfigureAwait(False)
+        End Function
+
+        Public Async Function RipristinaVoceAsync(voce As FilenFile, Optional ct As CancellationToken = Nothing) As Task
+            Await ChiamaSuVoceAsync("/v3/file/restore", "/v3/dir/restore", voce, ct).ConfigureAwait(False)
+        End Function
+
+        Public Async Function EliminaPerSempreAsync(voce As FilenFile, Optional ct As CancellationToken = Nothing) As Task
+            Await ChiamaSuVoceAsync("/v3/file/delete/permanent", "/v3/dir/delete/permanent", voce, ct).ConfigureAwait(False)
+        End Function
+
+        Public Async Function SvuotaCestinoAsync(Optional ct As CancellationToken = Nothing) As Task
+            Await FilenHttp.PostAsync("/v3/trash/empty", New JObject(), _sessione.ApiKey, ct).ConfigureAwait(False)
+        End Function
+
+        Public Async Function SpostaVoceAsync(voce As FilenFile, nuovaCartella As String, Optional ct As CancellationToken = Nothing) As Task
+            Dim destinazione As String = If(String.IsNullOrEmpty(nuovaCartella), Await RadiceAsync(ct).ConfigureAwait(False), nuovaCartella)
+            Dim corpo As New JObject()
+            corpo("uuid") = voce.Uuid
+            corpo("to") = destinazione
+            Await FilenHttp.PostAsync(If(voce.EraCartella, "/v3/dir/move", "/v3/file/move"), corpo, _sessione.ApiKey, ct).ConfigureAwait(False)
+        End Function
+
+        Public Async Function RinominaVoceAsync(voce As FilenFile, nuovoNome As String, Optional ct As CancellationToken = Nothing) As Task
+            Dim corpo As New JObject()
+            corpo("uuid") = voce.Uuid
+            If voce.EraCartella Then
+                Dim oggetto As New JObject()
+                oggetto("name") = nuovoNome
+                corpo("name") = FilenCrypto.CifraMetadati(oggetto.ToString(Newtonsoft.Json.Formatting.None), ChiavePrincipale)
+                corpo("nameHashed") = HashNome(nuovoNome)
+                Await FilenHttp.PostAsync("/v3/dir/rename", corpo, _sessione.ApiKey, ct).ConfigureAwait(False)
+            Else
+                Dim metadati As JObject = If(voce.MetadatiOriginali IsNot Nothing, CType(voce.MetadatiOriginali.DeepClone(), JObject), New JObject())
+                metadati("name") = nuovoNome
+                metadati("key") = voce.Chiave
+                If metadati("size") Is Nothing Then metadati("size") = voce.Dimensione
+                corpo("name") = FilenCrypto.CifraMetadati(nuovoNome, voce.Chiave)
+                corpo("nameHashed") = HashNome(nuovoNome)
+                corpo("metadata") = FilenCrypto.CifraMetadati(metadati.ToString(Newtonsoft.Json.Formatting.None), ChiavePrincipale)
+                Await FilenHttp.PostAsync("/v3/file/rename", corpo, _sessione.ApiKey, ct).ConfigureAwait(False)
+            End If
+        End Function
+
+        Public Function CaricaFileNellaRadiceAsync(nome As String, percorsoFile As String, modificatoUnix As Long, Optional ct As CancellationToken = Nothing) As Task(Of String) Implements IClientCloud.CaricaFileAsync
+            Return CaricaFileAsync(nome, percorsoFile, modificatoUnix, ct, Nothing)
+        End Function
+
+        Public Async Function CestinaFileAsync(uuid As String, Optional ct As CancellationToken = Nothing) As Task Implements IClientCloud.CestinaFileAsync
             Await CestinaUuidAsync(uuid, ct).ConfigureAwait(False)
         End Function
 
         ''' <summary>Sposta nel cestino tutti i file della radice con quel nome (usato per le copie di conflitto già unite).</summary>
-        Public Async Function CestinaAsync(nome As String, Optional ct As CancellationToken = Nothing) As Task
+        Public Async Function CestinaAsync(nome As String, Optional ct As CancellationToken = Nothing) As Task Implements IClientCloud.CestinaAsync
             Dim tutti As List(Of FilenFile) = Await ElencaAsync(ct).ConfigureAwait(False)
             For Each file As FilenFile In tutti.Where(Function(f) String.Equals(f.Nome, nome, StringComparison.Ordinal)).ToList()
                 Await CestinaUuidAsync(file.Uuid, ct).ConfigureAwait(False)
@@ -1680,34 +2063,6 @@ Namespace Global.GabrielSync.Filen
             Dim corpo As New JObject()
             corpo("uuid") = uuid
             Await FilenHttp.PostAsync("/v3/file/trash", corpo, _sessione.ApiKey, ct).ConfigureAwait(False)
-        End Function
-    End Class
-
-    ''' <summary>Controlli locali (nessuna rete): servono a vedere subito se la crittografia gira sul dispositivo.</summary>
-    Public NotInheritable Class FilenAutotest
-
-        Private Sub New()
-        End Sub
-
-        Public Shared Function Esegui() As String
-            Dim esiti As New List(Of String)
-            Try
-                Dim credenziali As (ChiaveMaestra As String, PasswordAccesso As String) = FilenCrypto.DerivaCredenziali("password di prova", "sale-di-prova")
-                esiti.Add(If(credenziali.ChiaveMaestra.Length = 64 AndAlso credenziali.PasswordAccesso.Length = 128, "derivazione OK", "derivazione ANOMALA"))
-
-                Dim metadati As String = FilenCrypto.CifraMetadati("{""a"":1}", credenziali.ChiaveMaestra)
-                esiti.Add(If(FilenCrypto.DecifraMetadati(metadati, credenziali.ChiaveMaestra) = "{""a"":1}", "metadati OK", "metadati ANOMALI"))
-
-                Dim chiaveFile As String = FilenCrypto.StringaCasuale(32)
-                Dim originale As Byte() = Encoding.UTF8.GetBytes("{""prova"":""àèì""}")
-                Dim cifrato As Byte() = FilenCrypto.CifraDati(originale, chiaveFile)
-                Dim decifrato As Byte() = FilenCrypto.DecifraDati(cifrato, chiaveFile)
-                esiti.Add(If(decifrato.SequenceEqual(originale), "dati OK", "dati ANOMALI"))
-            Catch ex As Exception
-                esiti.Add("ERRORE: " & ex.GetType().Name & " " & ex.Message)
-            End Try
-
-            Return String.Join("; ", esiti)
         End Function
     End Class
 

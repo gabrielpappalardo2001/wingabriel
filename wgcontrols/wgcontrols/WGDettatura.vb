@@ -194,7 +194,10 @@ Public Class WGDettatura
             Dim cfg As New WGConfig()
             Dim valoreCifrato As String = cfg.LeggiValore(ChiaveConfigApiGemini)
             If Not String.IsNullOrWhiteSpace(valoreCifrato) Then
-                Return DecifraTesto(valoreCifrato)
+                Dim chiaro As String = DecifraTesto(valoreCifrato)
+                ' Formato vecchio, cifrato con una parola fissa scritta nel codice (pubblico): si riscrive subito con la protezione nativa.
+                If chiaro <> "" AndAlso Not WGDb.WGCifraturaNativa.EProtetto(valoreCifrato) Then SalvaChiaveApiGemini(chiaro)
+                Return chiaro
             End If
 
             Dim valoreVecchioInChiaro As String = cfg.LeggiValore(ChiaveConfigApiGeminiVecchiaInChiaro)
@@ -218,6 +221,8 @@ Public Class WGDettatura
         Try
             Dim cfg As New WGConfig()
             Dim valoreCifrato As String = CifraTesto(chiave)
+            ' Se la protezione non riesce non si scrive niente: la chiave salvata prima resta com'era invece di sparire.
+            If String.IsNullOrEmpty(valoreCifrato) AndAlso Not String.IsNullOrEmpty(chiave) Then Return
             If Not cfg.EsisteId(ChiaveConfigApiGemini) Then
                 cfg.AggiungiValore(ChiaveConfigApiGemini, valoreCifrato)
             Else
@@ -242,7 +247,10 @@ Public Class WGDettatura
             Dim cfg As New WGConfig()
             Dim valoreCifrato As String = cfg.LeggiValore(ChiaveConfigApiGroq)
             If String.IsNullOrWhiteSpace(valoreCifrato) Then Return ""
-            Return DecifraTesto(valoreCifrato)
+            Dim chiaro As String = DecifraTesto(valoreCifrato)
+            ' Formato vecchio, cifrato con una parola fissa scritta nel codice (pubblico): si riscrive subito con la protezione nativa.
+            If chiaro <> "" AndAlso Not WGDb.WGCifraturaNativa.EProtetto(valoreCifrato) Then SalvaChiaveApiGroq(chiaro)
+            Return chiaro
         Catch ex As Exception
             log.ScriviLog($"WGDettatura.LeggiChiaveApiGroq: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
             Return ""
@@ -253,6 +261,8 @@ Public Class WGDettatura
         Try
             Dim cfg As New WGConfig()
             Dim valoreCifrato As String = CifraTesto(chiave)
+            ' Se la protezione non riesce non si scrive niente: la chiave salvata prima resta com'era invece di sparire.
+            If String.IsNullOrEmpty(valoreCifrato) AndAlso Not String.IsNullOrEmpty(chiave) Then Return
             If Not cfg.EsisteId(ChiaveConfigApiGroq) Then
                 cfg.AggiungiValore(ChiaveConfigApiGroq, valoreCifrato)
             Else

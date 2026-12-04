@@ -94,15 +94,16 @@ Public Class GestoreBraniPreferitiERecenti
                 Dim parts = path.Split("|"c)
                 If parts.Length < 3 Then Return False
                 Dim deviceId As String = parts(1)
-                Dim wpdPath As String = parts(2)
+                Dim wpdPath As String = String.Join("|", parts.Skip(2))
 
-                Dim devices = MediaDevice.GetDevices()
+                Dim devices = MediaDevice.GetDevices().ToList()
                 Dim device As MediaDevice = Nothing
 
                 For Each d In devices
-                    If d.DeviceId = deviceId OrElse d.FriendlyName = deviceId Then
+                    If device Is Nothing AndAlso (d.DeviceId = deviceId OrElse d.FriendlyName = deviceId) Then
                         device = d
-                        Exit For
+                    Else
+                        d.Dispose()
                     End If
                 Next
 
@@ -114,12 +115,18 @@ Public Class GestoreBraniPreferitiERecenti
                 Try
                     device.Connect()
                     Dim exists As Boolean = device.FileExists(wpdPath)
-                    device.Disconnect()
                     If Not exists AndAlso mostraErrori Then MostraMessaggio("Il file non esiste sul dispositivo portatile.")
                     Return exists
                 Catch ex As Exception
                     If mostraErrori Then MostraMessaggio("Errore durante l'accesso al dispositivo: " & ex.Message)
                     Return False
+                Finally
+                    Try
+                        If device.IsConnected Then device.Disconnect()
+                    Catch exDisc As Exception
+                        log.ScriviLog(exDisc.ToString())
+                    End Try
+                    device.Dispose()
                 End Try
             Else
                 If Not WGRete.EsisteFile(path, 8000) Then
@@ -140,13 +147,16 @@ Public Class GestoreBraniPreferitiERecenti
             Dim percorsiLocali As List(Of String) = percorsi.Where(Function(p) Not logic.IsWpdPath(p)).ToList()
             Dim percorsiWpd As List(Of String) = percorsi.Where(Function(p) logic.IsWpdPath(p)).ToList()
 
-            For Each p As String In percorsiLocali
-                Try
-                    If WGRete.EsisteFile(p, 8000) Then risultato.Add(p)
-                Catch ex As Exception
-                    log.ScriviLog(ex.ToString())
-                End Try
-            Next
+            ' Su unità di rete ogni controllo può durare fino al timeout: in parallelo l'attesa non si somma.
+            Dim esistenti As List(Of String) = percorsiLocali.AsParallel().AsOrdered().WithDegreeOfParallelism(8).Where(Function(p)
+                                                                                                                              Try
+                                                                                                                                  Return WGRete.EsisteFile(p, 8000)
+                                                                                                                              Catch ex As Exception
+                                                                                                                                  log.ScriviLog(ex.ToString())
+                                                                                                                                  Return False
+                                                                                                                              End Try
+                                                                                                                          End Function).ToList()
+            risultato.AddRange(esistenti)
 
             If percorsiWpd.Count > 0 Then
                 Dim gruppi = percorsiWpd.GroupBy(Function(p) EstraiDeviceIdDaPercorso(p))
@@ -155,8 +165,11 @@ Public Class GestoreBraniPreferitiERecenti
                         Dim deviceId As String = gruppo.Key
                         If String.IsNullOrEmpty(deviceId) Then Continue For
 
-                        Dim devices = MediaDevice.GetDevices()
+                        Dim devices = MediaDevice.GetDevices().ToList()
                         Dim device As MediaDevice = devices.FirstOrDefault(Function(d) d.DeviceId = deviceId OrElse d.FriendlyName = deviceId)
+                        For Each altro In devices
+                            If altro IsNot device Then altro.Dispose()
+                        Next
                         If device Is Nothing Then Continue For
 
                         Try
@@ -165,7 +178,7 @@ Public Class GestoreBraniPreferitiERecenti
                                 Try
                                     Dim parts As String() = p.Split("|"c)
                                     If parts.Length < 3 Then Continue For
-                                    If device.FileExists(parts(2)) Then risultato.Add(p)
+                                    If device.FileExists(String.Join("|", parts.Skip(2))) Then risultato.Add(p)
                                 Catch ex As Exception
                                     log.ScriviLog(ex.ToString())
                                 End Try
@@ -176,6 +189,7 @@ Public Class GestoreBraniPreferitiERecenti
                             Catch ex As Exception
                                 log.ScriviLog(ex.ToString())
                             End Try
+                            device.Dispose()
                         End Try
                     Catch ex As Exception
                         log.ScriviLog(ex.ToString())
@@ -323,7 +337,7 @@ Public Class GestoreBraniPreferitiERecenti
     Private Sub AvviaCampi(titolo As String, valoreDefault As String)
         Try
             campiInput = New Campi()
-            campiInput.Aggiungi(titolo, "c.valore", True)
+            campiInput.Aggiungi(titolo, "c.valore", True, False, valoreDefault)
             AddHandler campiInput.Fine, AddressOf FineCampi
             campiInput.Avvia()
         Catch ex As Exception
@@ -496,7 +510,11 @@ Public Class GestoreBraniPreferitiERecenti
         End Try
     End Function
 
+    Private _cambioPaginaInCorso As Boolean = False
+
     Private Async Sub PaginaSuccessiva()
+        If _cambioPaginaInCorso Then Return
+        _cambioPaginaInCorso = True
         Try
             Dim conta As Long = Await dbBrani.GetContaBraniPreferitiAsync(_filtroCategoriaId, _searchQuery)
             If (_paginaCorrente * _elementiPerPagina) < conta Then
@@ -505,10 +523,14 @@ Public Class GestoreBraniPreferitiERecenti
             End If
         Catch ex As Exception
             log.ScriviLog(ex.ToString())
+        Finally
+            _cambioPaginaInCorso = False
         End Try
     End Sub
 
     Private Async Sub PaginaPrecedente()
+        If _cambioPaginaInCorso Then Return
+        _cambioPaginaInCorso = True
         Try
             If _paginaCorrente > 1 Then
                 _paginaCorrente -= 1
@@ -517,6 +539,8 @@ Public Class GestoreBraniPreferitiERecenti
             End If
         Catch ex As Exception
             log.ScriviLog(ex.ToString())
+        Finally
+            _cambioPaginaInCorso = False
         End Try
     End Sub
 
@@ -565,7 +589,7 @@ Public Class GestoreBraniPreferitiERecenti
             End If
 
             Dim esplicitoStr As String = "No"
-            If Not String.IsNullOrEmpty(info.Explicit) AndAlso (info.Explicit.ToLower().Contains("explicit") OrElse info.Explicit.ToLower() = "yes") Then
+            If Not String.IsNullOrEmpty(info.Explicit) AndAlso (info.Explicit.ToLowerInvariant().Contains("explicit") OrElse info.Explicit.ToLowerInvariant() = "yes") Then
                 esplicitoStr = "Sì"
             End If
             listaInfo.aggiungiElemento("Contenuto Esplicito: " & esplicitoStr)
@@ -717,8 +741,17 @@ Public Class GestoreBraniPreferitiERecenti
         RiproduciBrani(listaBrani.ottieniElementi(), "Nessun brano selezionato è accessibile.")
     End Sub
 
-    Private Sub AzioneRiproduciTutti()
-        RiproduciBrani(listaBrani.ottieniElementi(), "Nessun brano nella lista è accessibile.")
+    Private Async Sub AzioneRiproduciTutti()
+        Try
+            Dim totale As Long = Await dbBrani.GetContaBraniPreferitiAsync(_filtroCategoriaId, _searchQuery)
+            If totale <= 0 Then Return
+            ' Tutti i brani della selezione corrente (categoria o ricerca), non solo quelli evidenziati nella pagina.
+            Dim tutti As List(Of WGDati.Brano) = Await dbBrani.GetPreferitiPaginatiAsync(1, CInt(Math.Min(totale, Integer.MaxValue)), ordineCorrentePreferiti, _filtroCategoriaId, _searchQuery)
+            RiproduciBrani(tutti.Select(Function(b) b.Path).ToList(), "Nessun brano nella lista è accessibile.")
+        Catch ex As Exception
+            log.ScriviLog(ex.ToString())
+            MostraMessaggio("Si è verificato un errore durante l'avvio della riproduzione.")
+        End Try
     End Sub
 
     Private Sub RiproduciBrani(percorsi As List(Of String), messaggioErrore As String)
@@ -821,30 +854,6 @@ Public Class GestoreBraniPreferitiERecenti
         Catch ex As Exception
             log.ScriviLog(ex.ToString())
             MostraMessaggio("Impossibile svuotare la cronologia.")
-        End Try
-    End Sub
-
-    Public Async Sub AggiungiBranoPreferito(percorso As String)
-        Try
-            Await dbBrani.AggiungiBranoPreferitoAsync(percorso)
-        Catch ex As Exception
-            log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Public Async Sub RimuoviBranoPreferito(percorso As String)
-        Try
-            Await dbBrani.RimuoviBranoPreferitoAsync(percorso)
-        Catch ex As Exception
-            log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Public Async Sub AggiungiBranoRecente(percorso As String)
-        Try
-            Await dbBrani.AggiungiBranoRecenteAsync(percorso)
-        Catch ex As Exception
-            log.ScriviLog(ex.ToString())
         End Try
     End Sub
 

@@ -82,7 +82,6 @@ Public Class WGWordGestoreMovimento
     Private Shared Function GetAsyncKeyState(ByVal vKey As Integer) As Short
     End Function
 
-    Private Const VK_RMENU As Integer = &HA5
 
     Public Sub New(word As WGWord)
         Try
@@ -253,6 +252,7 @@ Public Class WGWordGestoreMovimento
 
             If _word IsNot Nothing AndAlso Not _word.IsDisposed AndAlso _word.IsHandleCreated AndAlso _word.ContainsFocus Then
 
+                WGSegni.ContestoMatematico = AddressOf InContestoMatematico
                 Dim isCtrl As Boolean = isCtrlSinistroPremuto OrElse isCtrlDestroPremuto
 
                 If isCtrl Then
@@ -546,7 +546,7 @@ Public Class WGWordGestoreMovimento
             Dim testoDaLeggere As String = testoParaLetto
             Task.Run(Sub()
                          Try
-                             lettura.LeggiTesto(testoDaLeggere, False, "Normale", False)
+                             LeggiTestoM(testoDaLeggere, False, "Normale", False)
                          Catch ex As Exception
                              logger.ScriviLog("LeggiParagrafoCorrente (invio asincrono): " & ex.Message)
                          End Try
@@ -565,7 +565,7 @@ Public Class WGWordGestoreMovimento
             If _word._selectionActive Then
                 _word.SaveUndoState()
                 _word.DeleteSelection()
-                If lettura IsNot Nothing Then lettura.LeggiTesto("selezione cancellata")
+                If lettura IsNot Nothing Then LeggiTestoM("selezione cancellata")
                 _word.ScrollToCaret()
                 _word.Invalidate()
                 _word.UpdateCaretAndNotify(True)
@@ -615,11 +615,11 @@ Public Class WGWordGestoreMovimento
 
                     If lettura IsNot Nothing Then
                         If modalita = 0 Then
-                            lettura.LeggiTesto(WGSegni.Converti(deletedText, True) & " cancellato")
+                            LeggiTestoM(WGSegni.Converti(deletedText, True) & " cancellato")
                         ElseIf modalita = 1 Then
-                            lettura.LeggiTesto(deletedText & " cancellato")
+                            LeggiTestoM(deletedText & " cancellato")
                         Else
-                            lettura.LeggiTesto("frase cancellata")
+                            LeggiTestoM("frase cancellata")
                         End If
                     End If
                     _word.ScrollToCaret()
@@ -639,7 +639,7 @@ Public Class WGWordGestoreMovimento
                     _word._selectionActive = True
                     _word.DeleteSelection()
 
-                    If lettura IsNot Nothing Then lettura.LeggiTesto("riga unita")
+                    If lettura IsNot Nothing Then LeggiTestoM("riga unita")
                     _word.ScrollToCaret()
                     _word.Invalidate()
                     _word.UpdateCaretAndNotify(True)
@@ -667,6 +667,9 @@ Public Class WGWordGestoreMovimento
                 ElseIf r.IsHyperlink OrElse Not String.IsNullOrEmpty(r.LinkUrl) Then
                     sb.Append("link ")
                     If Not String.IsNullOrEmpty(r.Text) Then sb.Append(r.Text).Append(" ")
+                ElseIf r.IsMath Then
+                    ' Una formula si dice con le parole della matematica.
+                    If Not String.IsNullOrEmpty(r.Text) Then sb.Append(" ").Append(WGMatematicaParlato.Parla(r.Text)).Append(" ")
                 Else
                     If Not String.IsNullOrEmpty(r.Text) Then sb.Append(r.Text)
                 End If
@@ -738,9 +741,32 @@ Public Class WGWordGestoreMovimento
         Return ""
     End Function
 
+    Private Function InContestoMatematico() As Boolean
+        Try
+            Return _word IsNot Nothing AndAlso Not _word.IsDisposed AndAlso _word.ContainsFocus AndAlso _word.ContestoMatematico()
+        Catch ex As Exception
+            logger.ScriviLog("InContestoMatematico: " & ex.Message)
+            Return False
+        End Try
+    End Function
+
+    ' Il testo detto dalla sintesi. Nei paragrafi con una formula, o con la modalità matematica accesa, i segni si dicono con le parole
+    ' della matematica (fratto, elevato a, per...). Durante la lettura continua il testo non si tocca: le parole devono restare al loro posto.
+    Private Sub LeggiTestoM(testo As String, Optional sincrono As Boolean = False, Optional priorita As String = "Normale", Optional tracciaParole As Boolean = False, Optional sopprimi500Ms As Boolean = False, Optional escludiPunteggiatura As Boolean = False, Optional origine As String = "")
+        Dim detto As String = testo
+        Try
+            WGSegni.ContestoMatematico = AddressOf InContestoMatematico
+            If Not tracciaParole AndAlso Not inLetturaContinua AndAlso InContestoMatematico() Then detto = WGMatematicaParlato.Trasforma(testo)
+        Catch ex As Exception
+            logger.ScriviLog("LeggiTestoM: " & ex.Message)
+            detto = testo
+        End Try
+        If lettura IsNot Nothing Then lettura.LeggiTesto(detto, sincrono, priorita, tracciaParole, sopprimi500Ms, escludiPunteggiatura, origine)
+    End Sub
+
     Public Sub LeggiTesto(testo As String)
         Try
-            If lettura IsNot Nothing Then lettura.LeggiTesto(testo)
+            If lettura IsNot Nothing Then LeggiTestoM(testo)
         Catch ex As Exception
             logger.ScriviLog(ex.Message)
         End Try
@@ -898,7 +924,7 @@ Public Class WGWordGestoreMovimento
                     If para.IsListItem Then txt = _word.AnnuncioElenco(para, _word._caretIndex) & txt
                 End If
                 If String.IsNullOrWhiteSpace(txt) Then txt = "riga vuota"
-                lettura.LeggiTesto(txt)
+                LeggiTestoM(txt)
             End If
         Catch ex As Exception
             logger.ScriviLog(ex.Message)
@@ -916,7 +942,7 @@ Public Class WGWordGestoreMovimento
                     If r IsNot Nothing Then
                         If r.IsImage AndAlso _word._caretCharIndex = currentPos Then
                             Dim dida As String = If(String.IsNullOrEmpty(r.Text), "Immagine", "Immagine " & r.Text)
-                            lettura.LeggiTesto(dida)
+                            LeggiTestoM(dida)
                             foundImage = True
                             Exit For
                         ElseIf Not r.IsImage Then
@@ -964,11 +990,11 @@ Public Class WGWordGestoreMovimento
                             End If
                         Next
                         If isNotaRef Then
-                            lettura.LeggiTesto(wordToRead & " (" & linkTitle & ")")
+                            LeggiTestoM(wordToRead & " (" & linkTitle & ")")
                         ElseIf isLink Then
-                            lettura.LeggiTesto("link " & linkTitle)
+                            LeggiTestoM("link " & linkTitle)
                         Else
-                            lettura.LeggiTesto(wordToRead)
+                            LeggiTestoM(wordToRead)
                         End If
                     End If
                 End If
@@ -995,7 +1021,7 @@ Public Class WGWordGestoreMovimento
                 Dim runTrovato As DocRun = Nothing
 
                 If para.Runs.Count = 0 Then
-                    lettura.LeggiTesto("Nessuna formattazione")
+                    LeggiTestoM("Nessuna formattazione")
                     Return
                 End If
 
@@ -1003,7 +1029,7 @@ Public Class WGWordGestoreMovimento
                     If r IsNot Nothing Then
                         If r.IsImage Then
                             If charIndex = currentPos Then
-                                lettura.LeggiTesto("Oggetto immagine " & r.Text)
+                                LeggiTestoM("Oggetto immagine " & r.Text)
                                 Return
                             End If
                         Else
@@ -1023,7 +1049,7 @@ Public Class WGWordGestoreMovimento
                         Dim testoNota As String = OttieniTestoNota(runTrovato.LinkUrl)
                         Dim info As String = tipoNota & " " & runTrovato.Text
                         If Not String.IsNullOrEmpty(testoNota) Then info &= ": " & testoNota
-                        lettura.LeggiTesto(info)
+                        LeggiTestoM(info)
                     Else
                         Dim info As String = "Tipo carattere " & runTrovato.FontFamily & " dimensione " & runTrovato.FontSize.ToString()
                         If runTrovato.Bold Then info &= " grassetto"
@@ -1032,7 +1058,7 @@ Public Class WGWordGestoreMovimento
                         If runTrovato.Strikethrough Then info &= " barrato"
                         If Not String.IsNullOrEmpty(runTrovato.LinkUrl) OrElse runTrovato.IsHyperlink Then info &= " link " & runTrovato.Text
                         info &= " colore " & runTrovato.ColorHex
-                        lettura.LeggiTesto(info)
+                        LeggiTestoM(info)
                     End If
                 End If
             End If
@@ -1054,7 +1080,7 @@ Public Class WGWordGestoreMovimento
                     If r.IsImage Then
                         If charIndex = currentPos Then
                             Dim dida As String = If(String.IsNullOrEmpty(r.Text), "Immagine", "Immagine " & r.Text)
-                            lettura.LeggiTesto(dida)
+                            LeggiTestoM(dida)
                         End If
                     Else
                         Dim len As Integer = If(String.IsNullOrEmpty(r.Text), 1, Math.Max(1, r.Text.Length))
@@ -1064,7 +1090,7 @@ Public Class WGWordGestoreMovimento
                                     _ultimoLink = r.LinkUrl
                                     If _word IsNot Nothing AndAlso _word.LeggiNumeroNotaInScorrimento Then
                                         Dim numero As Integer = _word.OttieniNumeroProgressivoNota(r.LinkUrl)
-                                        If numero > 0 Then lettura.LeggiTesto("(" & numero & ")")
+                                        If numero > 0 Then LeggiTestoM("(" & numero & ")")
                                     End If
                                 End If
                                 Exit For
@@ -1072,20 +1098,20 @@ Public Class WGWordGestoreMovimento
                             If annunciaFormattazione Then
                                 If r.Bold <> _ultimoGrassetto Then
                                     _ultimoGrassetto = r.Bold
-                                    If r.Bold Then lettura.LeggiTesto("Grassetto") Else lettura.LeggiTesto("Fine Grassetto")
+                                    If r.Bold Then LeggiTestoM("Grassetto") Else LeggiTestoM("Fine Grassetto")
                                 End If
                                 If r.Italic <> _ultimoCorsivo Then
                                     _ultimoCorsivo = r.Italic
-                                    If r.Italic Then lettura.LeggiTesto("Corsivo") Else lettura.LeggiTesto("Fine Corsivo")
+                                    If r.Italic Then LeggiTestoM("Corsivo") Else LeggiTestoM("Fine Corsivo")
                                 End If
                             End If
                             Dim linkSafe As String = If(r.LinkUrl, "")
                             If linkSafe <> _ultimoLink Then
                                 _ultimoLink = linkSafe
                                 If Not String.IsNullOrEmpty(r.LinkUrl) OrElse r.IsHyperlink Then
-                                    lettura.LeggiTesto("link " & r.Text)
+                                    LeggiTestoM("link " & r.Text)
                                 ElseIf annunciaFormattazione Then
-                                    lettura.LeggiTesto("Fine link")
+                                    LeggiTestoM("Fine link")
                                 End If
                             End If
                             Exit For
@@ -1167,7 +1193,7 @@ Public Class WGWordGestoreMovimento
             If para IsNot Nothing AndAlso lettura IsNot Nothing Then
                 Dim txtLeggibile As String = OttieniTestoLeggibile(para)
                 If String.IsNullOrWhiteSpace(txtLeggibile) Then txtLeggibile = "vuoto"
-                lettura.LeggiTesto(txtLeggibile, escludiPunteggiatura:=True)
+                LeggiTestoM(txtLeggibile, escludiPunteggiatura:=True)
             End If
 
         Catch ex As Exception
@@ -1266,9 +1292,9 @@ Public Class WGWordGestoreMovimento
                     Dim txtConfermatoFine As String = OttieniTestoRigaPerCarattere(paraConfermatoFine, _word._caretCharIndex)
                     If lettura IsNot Nothing Then
                         If String.IsNullOrEmpty(txtConfermatoFine) Then
-                            lettura.LeggiTesto("riga vuota")
+                            LeggiTestoM("riga vuota")
                         Else
-                            lettura.LeggiTesto(txtConfermatoFine, escludiPunteggiatura:=True)
+                            LeggiTestoM(txtConfermatoFine, escludiPunteggiatura:=True)
                         End If
                     End If
                 ElseIf TypeOf currentElUp Is DocTable Then
@@ -1292,7 +1318,7 @@ Public Class WGWordGestoreMovimento
                     If String.IsNullOrWhiteSpace(testoCellaUp) Then testoCellaUp = "vuota"
                     msgRigaUp.Append("Riga ").Append(_word._tblRow + 1).Append(" Colonna ").Append(_word._tblCol + 1).Append(", ").Append(testoCellaUp)
                 End If
-                lettura.LeggiTesto(msgRigaUp.ToString(), escludiPunteggiatura:=True)
+                LeggiTestoM(msgRigaUp.ToString(), escludiPunteggiatura:=True)
                 Return
             End If
 
@@ -1311,7 +1337,7 @@ Public Class WGWordGestoreMovimento
                         _word._selectionActive = False
                         _word.AggiornaCursoreDopoSpostamento()
                         Dim testoRigaUp As String = OttieniTestoRigaPerCarattere(paraUpVis, _word._caretCharIndex)
-                        lettura.LeggiTesto(If(String.IsNullOrEmpty(testoRigaUp), "riga vuota", testoRigaUp), escludiPunteggiatura:=True)
+                        LeggiTestoM(If(String.IsNullOrEmpty(testoRigaUp), "riga vuota", testoRigaUp), escludiPunteggiatura:=True)
                         If _word IsNot Nothing Then _word.ControllaAnnuncioCambioPagina()
                         Return
                     End If
@@ -1332,7 +1358,7 @@ Public Class WGWordGestoreMovimento
                     _confermatoLimiteVerticaleDoc = True
                     _direzioneLimiteVerticaleDoc = -1
                     System.Media.SystemSounds.Beep.Play()
-                    If lettura IsNot Nothing Then lettura.LeggiTesto("inizio documento")
+                    If lettura IsNot Nothing Then LeggiTestoM("inizio documento")
                     Return
                 End If
 
@@ -1360,11 +1386,11 @@ Public Class WGWordGestoreMovimento
                     End If
                     Dim txtLeggibile As String = OttieniTestoRigaPerCarattere(para, _word._caretCharIndex)
                     If txtLeggibile.Length = 0 Then
-                        lettura.LeggiTesto("riga vuota")
+                        LeggiTestoM("riga vuota")
                     ElseIf txtLeggibile = " " Then
-                        lettura.LeggiTesto("spazio")
+                        LeggiTestoM("spazio")
                     Else
-                        lettura.LeggiTesto(txtLeggibile, escludiPunteggiatura:=True)
+                        LeggiTestoM(txtLeggibile, escludiPunteggiatura:=True)
                     End If
                 ElseIf TypeOf prevEl Is DocTable Then
                     Dim tbl As DocTable = DirectCast(prevEl, DocTable)
@@ -1399,7 +1425,7 @@ Public Class WGWordGestoreMovimento
                                 msgOutput.Append("Riga " & (_word._tblRow + 1) & " Colonna " & (_word._tblCol + 1))
                                 If Not String.IsNullOrEmpty(headerText) Then msgOutput.Append(", " & headerText)
                                 msgOutput.Append(". " & cellText)
-                                lettura.LeggiTesto(msgOutput.ToString(), escludiPunteggiatura:=True)
+                                LeggiTestoM(msgOutput.ToString(), escludiPunteggiatura:=True)
                             End If
                         End If
                     End If
@@ -1408,7 +1434,7 @@ Public Class WGWordGestoreMovimento
                 _confermatoLimiteVerticaleDoc = True
                 _direzioneLimiteVerticaleDoc = -1
                 System.Media.SystemSounds.Beep.Play()
-                If lettura IsNot Nothing Then lettura.LeggiTesto("inizio documento")
+                If lettura IsNot Nothing Then LeggiTestoM("inizio documento")
             End If
             If _word IsNot Nothing Then _word.ControllaAnnuncioCambioPagina()
         Catch ex As Exception
@@ -1436,9 +1462,9 @@ Public Class WGWordGestoreMovimento
                     Dim txtConfermatoInizio As String = OttieniTestoRigaPerCarattere(paraConfermatoInizio, _word._caretCharIndex)
                     If lettura IsNot Nothing Then
                         If String.IsNullOrEmpty(txtConfermatoInizio) Then
-                            lettura.LeggiTesto("riga vuota")
+                            LeggiTestoM("riga vuota")
                         Else
-                            lettura.LeggiTesto(txtConfermatoInizio, escludiPunteggiatura:=True)
+                            LeggiTestoM(txtConfermatoInizio, escludiPunteggiatura:=True)
                         End If
                     End If
                 ElseIf TypeOf currentEl Is DocTable Then
@@ -1447,9 +1473,9 @@ Public Class WGWordGestoreMovimento
                     If count <= 0 Then
                         _confermatoLimiteVerticaleDoc = True
                         _direzioneLimiteVerticaleDoc = 1
-                        lettura.LeggiTesto("fine documento")
+                        LeggiTestoM("fine documento")
                     Else
-                        lettura.LeggiTesto("riga vuota")
+                        LeggiTestoM("riga vuota")
                     End If
                 End If
                 Return
@@ -1471,7 +1497,7 @@ Public Class WGWordGestoreMovimento
                         If String.IsNullOrWhiteSpace(testoCellaDown) Then testoCellaDown = "vuota"
                         msgRigaDown.Append("Riga ").Append(_word._tblRow + 1).Append(" Colonna ").Append(_word._tblCol + 1).Append(", ").Append(testoCellaDown)
                     End If
-                    lettura.LeggiTesto(msgRigaDown.ToString(), escludiPunteggiatura:=True)
+                    LeggiTestoM(msgRigaDown.ToString(), escludiPunteggiatura:=True)
                     Return
                 End If
             End If
@@ -1491,7 +1517,7 @@ Public Class WGWordGestoreMovimento
                         _word._selectionActive = False
                         _word.AggiornaCursoreDopoSpostamento()
                         Dim testoRigaDown As String = OttieniTestoRigaPerCarattere(paraDownVis, _word._caretCharIndex)
-                        lettura.LeggiTesto(If(String.IsNullOrEmpty(testoRigaDown), "riga vuota", testoRigaDown), escludiPunteggiatura:=True)
+                        LeggiTestoM(If(String.IsNullOrEmpty(testoRigaDown), "riga vuota", testoRigaDown), escludiPunteggiatura:=True)
                         If _word IsNot Nothing Then _word.ControllaAnnuncioCambioPagina()
                         Return
                     End If
@@ -1516,7 +1542,7 @@ Public Class WGWordGestoreMovimento
                     _confermatoLimiteVerticaleDoc = True
                     _direzioneLimiteVerticaleDoc = 1
                     System.Media.SystemSounds.Beep.Play()
-                    If lettura IsNot Nothing Then lettura.LeggiTesto("fine documento")
+                    If lettura IsNot Nothing Then LeggiTestoM("fine documento")
                     Return
                 End If
 
@@ -1544,11 +1570,11 @@ Public Class WGWordGestoreMovimento
 
                     Dim txtLeggibile As String = OttieniTestoRigaPerCarattere(para, _word._caretCharIndex)
                     If txtLeggibile.Length = 0 Then
-                        lettura.LeggiTesto("riga vuota")
+                        LeggiTestoM("riga vuota")
                     ElseIf txtLeggibile = " " Then
-                        lettura.LeggiTesto("spazio")
+                        LeggiTestoM("spazio")
                     Else
-                        lettura.LeggiTesto(txtLeggibile, escludiPunteggiatura:=True)
+                        LeggiTestoM(txtLeggibile, escludiPunteggiatura:=True)
                     End If
                 ElseIf TypeOf nextEl Is DocTable Then
                     Dim tbl As DocTable = DirectCast(nextEl, DocTable)
@@ -1576,13 +1602,13 @@ Public Class WGWordGestoreMovimento
                         msgOutput.Append("Riga " & (_word._tblRow + 1) & " Colonna " & (_word._tblCol + 1))
                         msgOutput.Append(", " & headerText & ". " & cellText)
                     End If
-                    lettura.LeggiTesto(msgOutput.ToString(), escludiPunteggiatura:=True)
+                    LeggiTestoM(msgOutput.ToString(), escludiPunteggiatura:=True)
                 End If
             Else
                 _confermatoLimiteVerticaleDoc = True
                 _direzioneLimiteVerticaleDoc = 1
                 System.Media.SystemSounds.Beep.Play()
-                If lettura IsNot Nothing Then lettura.LeggiTesto("fine documento")
+                If lettura IsNot Nothing Then LeggiTestoM("fine documento")
             End If
             If _word IsNot Nothing Then _word.ControllaAnnuncioCambioPagina()
         Catch ex As Exception
@@ -1628,7 +1654,7 @@ Public Class WGWordGestoreMovimento
             End If
 
             If isAtStart Then
-                lettura.LeggiTesto("inizio documento")
+                LeggiTestoM("inizio documento")
                 Return
             End If
 
@@ -1704,12 +1730,12 @@ Public Class WGWordGestoreMovimento
             If shift Then
                 Dim distNew As Long = Math.Abs(_word.PosizioneAssoluta(_word._caretIndex, _word.GetPackedTableIndex(), _word._caretCharIndex) - _word.PosizioneAssoluta(_word._selAnchorIndex, _word._selAnchorSubIndex, _word._selAnchorCharIndex))
                 If distNew > distOld Then
-                    lettura.LeggiTesto("Selezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
+                    LeggiTestoM("Selezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
                 Else
-                    lettura.LeggiTesto("Deselezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
+                    LeggiTestoM("Deselezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
                 End If
             Else
-                lettura.LeggiTesto(WGSegni.Converti(charRead, pronunciaSegni))
+                LeggiTestoM(WGSegni.Converti(charRead, pronunciaSegni))
             End If
         Catch ex As Exception
             logger.ScriviLog(ex.Message)
@@ -1783,7 +1809,7 @@ Public Class WGWordGestoreMovimento
             End If
 
             If isAtEnd Then
-                lettura.LeggiTesto("fine documento")
+                LeggiTestoM("fine documento")
                 Return
             End If
 
@@ -1846,12 +1872,12 @@ Public Class WGWordGestoreMovimento
             If shift Then
                 Dim distNew As Long = Math.Abs(_word.PosizioneAssoluta(_word._caretIndex, _word.GetPackedTableIndex(), _word._caretCharIndex) - _word.PosizioneAssoluta(_word._selAnchorIndex, _word._selAnchorSubIndex, _word._selAnchorCharIndex))
                 If distNew > distOld Then
-                    lettura.LeggiTesto("Selezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
+                    LeggiTestoM("Selezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
                 Else
-                    lettura.LeggiTesto("Deselezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
+                    LeggiTestoM("Deselezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
                 End If
             Else
-                If Not String.IsNullOrEmpty(charRead) Then lettura.LeggiTesto(WGSegni.Converti(charRead, pronunciaSegni))
+                If Not String.IsNullOrEmpty(charRead) Then LeggiTestoM(WGSegni.Converti(charRead, pronunciaSegni))
             End If
         Catch ex As Exception
             logger.ScriviLog(ex.Message)
@@ -1891,12 +1917,12 @@ Public Class WGWordGestoreMovimento
                     If shift Then
                         Dim distNew As Long = Math.Abs(_word.PosizioneAssoluta(_word._caretIndex, _word.GetPackedTableIndex(), _word._caretCharIndex) - _word.PosizioneAssoluta(_word._selAnchorIndex, _word._selAnchorSubIndex, _word._selAnchorCharIndex))
                         If distNew > distOld Then
-                            lettura.LeggiTesto("Selezionato " & word, escludiPunteggiatura:=True)
+                            LeggiTestoM("Selezionato " & word, escludiPunteggiatura:=True)
                         Else
-                            lettura.LeggiTesto("Deselezionato " & word, escludiPunteggiatura:=True)
+                            LeggiTestoM("Deselezionato " & word, escludiPunteggiatura:=True)
                         End If
                     Else
-                        lettura.LeggiTesto(word, escludiPunteggiatura:=True)
+                        LeggiTestoM(word, escludiPunteggiatura:=True)
                     End If
                     _word.UpdateCaretAndNotify(False)
                 End If
@@ -1942,12 +1968,12 @@ Public Class WGWordGestoreMovimento
                     If shift Then
                         Dim distNew As Long = Math.Abs(_word.PosizioneAssoluta(_word._caretIndex, _word.GetPackedTableIndex(), _word._caretCharIndex) - _word.PosizioneAssoluta(_word._selAnchorIndex, _word._selAnchorSubIndex, _word._selAnchorCharIndex))
                         If distNew > distOld Then
-                            lettura.LeggiTesto("Selezionato " & word, escludiPunteggiatura:=True)
+                            LeggiTestoM("Selezionato " & word, escludiPunteggiatura:=True)
                         Else
-                            lettura.LeggiTesto("Deselezionato " & word, escludiPunteggiatura:=True)
+                            LeggiTestoM("Deselezionato " & word, escludiPunteggiatura:=True)
                         End If
                     Else
-                        lettura.LeggiTesto(word, escludiPunteggiatura:=True)
+                        LeggiTestoM(word, escludiPunteggiatura:=True)
                     End If
                     _word.UpdateCaretAndNotify(False)
                 End If
@@ -1967,7 +1993,7 @@ Public Class WGWordGestoreMovimento
             End SyncLock
 
             If _word._caretIndex >= count - 1 Then
-                lettura.LeggiTesto("fine documento")
+                LeggiTestoM("fine documento")
                 Return
             End If
 
@@ -1989,17 +2015,17 @@ Public Class WGWordGestoreMovimento
                 If tbl.Rows IsNot Nothing AndAlso tbl.Rows.Count > 0 AndAlso tbl.Rows(0).Cells IsNot Nothing Then
                     If tbl.SavedCol >= 0 AndAlso tbl.SavedCol < tbl.Rows(0).Cells.Count Then _word._tblCol = tbl.SavedCol
                 End If
-                lettura.LeggiTesto("Riga successiva, tabella")
+                LeggiTestoM("Riga successiva, tabella")
             ElseIf TypeOf el Is DocParagraph Then
                 Dim nextPara As DocParagraph = DirectCast(el, DocParagraph)
                 If nextPara.IsPageBreak Then
-                    lettura.LeggiTesto("Interruzione di pagina")
+                    LeggiTestoM("Interruzione di pagina")
                 Else
                     Dim testoNext As String = nextPara.GetText()
                     If String.IsNullOrWhiteSpace(testoNext) Then
-                        lettura.LeggiTesto("Riga successiva, vuota")
+                        LeggiTestoM("Riga successiva, vuota")
                     Else
-                        lettura.LeggiTesto("Riga successiva, " & PrimaParola(testoNext))
+                        LeggiTestoM("Riga successiva, " & PrimaParola(testoNext))
                     End If
                 End If
             End If
@@ -2016,7 +2042,7 @@ Public Class WGWordGestoreMovimento
             If _word Is Nothing OrElse _word.IsDisposed OrElse lettura Is Nothing Then Return
 
             If _word._caretIndex <= 0 Then
-                lettura.LeggiTesto("inizio documento")
+                LeggiTestoM("inizio documento")
                 Return
             End If
 
@@ -2033,18 +2059,18 @@ Public Class WGWordGestoreMovimento
             If TypeOf el Is DocTable Then
                 Dim tbl As DocTable = DirectCast(el, DocTable)
                 _word.LoadTableState(tbl)
-                lettura.LeggiTesto("Riga precedente, tabella")
+                LeggiTestoM("Riga precedente, tabella")
             ElseIf TypeOf el Is DocParagraph Then
                 Dim prevPara As DocParagraph = DirectCast(el, DocParagraph)
                 If prevPara.IsPageBreak Then
-                    lettura.LeggiTesto("Interruzione di pagina")
+                    LeggiTestoM("Interruzione di pagina")
                 Else
                     Dim testoPrev As String = prevPara.GetText()
                     If String.IsNullOrWhiteSpace(testoPrev) Then
-                        lettura.LeggiTesto("Riga precedente, vuota")
+                        LeggiTestoM("Riga precedente, vuota")
                     Else
                         _word._caretCharIndex = testoPrev.Length
-                        lettura.LeggiTesto("Riga precedente, " & UltimaParola(testoPrev))
+                        LeggiTestoM("Riga precedente, " & UltimaParola(testoPrev))
                     End If
                 End If
             End If
@@ -2072,7 +2098,7 @@ Public Class WGWordGestoreMovimento
             End SyncLock
 
             If _word._caretIndex >= numeroElementi - 1 Then
-                lettura.LeggiTesto("fine documento")
+                LeggiTestoM("fine documento")
                 Return
             End If
 
@@ -2100,7 +2126,7 @@ Public Class WGWordGestoreMovimento
             If _word Is Nothing OrElse _word.IsDisposed OrElse lettura Is Nothing Then Return
 
             If _word._caretIndex <= 0 Then
-                lettura.LeggiTesto("inizio documento")
+                LeggiTestoM("inizio documento")
                 Return
             End If
 
@@ -2130,22 +2156,22 @@ Public Class WGWordGestoreMovimento
             If TypeOf elemento Is DocTable Then
                 Dim tabella As DocTable = DirectCast(elemento, DocTable)
                 _word.LoadTableState(tabella)
-                lettura.LeggiTesto("Tabella")
+                LeggiTestoM("Tabella")
                 Return
             End If
 
             If TypeOf elemento Is DocParagraph Then
                 Dim paragrafo As DocParagraph = DirectCast(elemento, DocParagraph)
                 If paragrafo.IsPageBreak Then
-                    lettura.LeggiTesto("Interruzione di pagina")
+                    LeggiTestoM("Interruzione di pagina")
                     Return
                 End If
 
                 Dim testo As String = paragrafo.GetText()
                 If String.IsNullOrWhiteSpace(testo) Then
-                    lettura.LeggiTesto("Paragrafo vuoto")
+                    LeggiTestoM("Paragrafo vuoto")
                 Else
-                    lettura.LeggiTesto(testo)
+                    LeggiTestoM(testo)
                 End If
             End If
         Catch ex As Exception
@@ -2224,12 +2250,12 @@ Public Class WGWordGestoreMovimento
                     If shift Then
                         Dim distNew As Long = Math.Abs(_word.PosizioneAssoluta(_word._caretIndex, _word.GetPackedTableIndex(), _word._caretCharIndex) - _word.PosizioneAssoluta(_word._selAnchorIndex, _word._selAnchorSubIndex, _word._selAnchorCharIndex))
                         If distNew > distOld Then
-                            lettura.LeggiTesto("Selezionato " & word, escludiPunteggiatura:=True)
+                            LeggiTestoM("Selezionato " & word, escludiPunteggiatura:=True)
                         Else
-                            lettura.LeggiTesto("Deselezionato " & word, escludiPunteggiatura:=True)
+                            LeggiTestoM("Deselezionato " & word, escludiPunteggiatura:=True)
                         End If
                     Else
-                        lettura.LeggiTesto(word, escludiPunteggiatura:=True)
+                        LeggiTestoM(word, escludiPunteggiatura:=True)
                     End If
                     _word.UpdateCaretAndNotify(False)
                 End If
@@ -2284,12 +2310,12 @@ Public Class WGWordGestoreMovimento
                     If shift Then
                         Dim distNew As Long = Math.Abs(_word.PosizioneAssoluta(_word._caretIndex, _word.GetPackedTableIndex(), _word._caretCharIndex) - _word.PosizioneAssoluta(_word._selAnchorIndex, _word._selAnchorSubIndex, _word._selAnchorCharIndex))
                         If distNew > distOld Then
-                            lettura.LeggiTesto("Selezionato " & word, escludiPunteggiatura:=True)
+                            LeggiTestoM("Selezionato " & word, escludiPunteggiatura:=True)
                         Else
-                            lettura.LeggiTesto("Deselezionato " & word, escludiPunteggiatura:=True)
+                            LeggiTestoM("Deselezionato " & word, escludiPunteggiatura:=True)
                         End If
                     Else
-                        lettura.LeggiTesto(word, escludiPunteggiatura:=True)
+                        LeggiTestoM(word, escludiPunteggiatura:=True)
                     End If
                     _word.UpdateCaretAndNotify(False)
                 End If
@@ -2343,12 +2369,12 @@ Public Class WGWordGestoreMovimento
                 If shift Then
                     Dim distNew As Long = Math.Abs(_word.PosizioneAssoluta(_word._caretIndex, _word.GetPackedTableIndex(), _word._caretCharIndex) - _word.PosizioneAssoluta(_word._selAnchorIndex, _word._selAnchorSubIndex, _word._selAnchorCharIndex))
                     If distNew > distOld Then
-                        lettura.LeggiTesto("Selezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
+                        LeggiTestoM("Selezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
                     Else
-                        lettura.LeggiTesto("Deselezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
+                        LeggiTestoM("Deselezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
                     End If
                 Else
-                    If Not String.IsNullOrEmpty(charRead) Then lettura.LeggiTesto(WGSegni.Converti(charRead, pronunciaSegni))
+                    If Not String.IsNullOrEmpty(charRead) Then LeggiTestoM(WGSegni.Converti(charRead, pronunciaSegni))
                 End If
             Else
                 If _word._tblPara > 0 Then
@@ -2371,12 +2397,12 @@ Public Class WGWordGestoreMovimento
                     If shift Then
                         Dim distNew As Long = Math.Abs(_word.PosizioneAssoluta(_word._caretIndex, _word.GetPackedTableIndex(), _word._caretCharIndex) - _word.PosizioneAssoluta(_word._selAnchorIndex, _word._selAnchorSubIndex, _word._selAnchorCharIndex))
                         If distNew > distOld Then
-                            lettura.LeggiTesto("Selezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
+                            LeggiTestoM("Selezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
                         Else
-                            lettura.LeggiTesto("Deselezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
+                            LeggiTestoM("Deselezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
                         End If
                     Else
-                        If Not String.IsNullOrEmpty(charRead) Then lettura.LeggiTesto(WGSegni.Converti(charRead, pronunciaSegni))
+                        If Not String.IsNullOrEmpty(charRead) Then LeggiTestoM(WGSegni.Converti(charRead, pronunciaSegni))
                     End If
                 Else
                     _word._tblCol -= 1
@@ -2387,7 +2413,7 @@ Public Class WGWordGestoreMovimento
                             _word._tblCol = 0
 
                             If _word._caretIndex <= 0 Then
-                                lettura.LeggiTesto("inizio documento")
+                                LeggiTestoM("inizio documento")
                                 Return
                             End If
 
@@ -2406,9 +2432,9 @@ Public Class WGWordGestoreMovimento
                                 Dim lunghezzaPrimaTabella As Integer = If(String.IsNullOrEmpty(testoPrimaTabella), 0, testoPrimaTabella.Length)
                                 _word._caretCharIndex = lunghezzaPrimaTabella
                                 If lunghezzaPrimaTabella > 0 Then
-                                    lettura.LeggiTesto(WGSegni.Converti(testoPrimaTabella(lunghezzaPrimaTabella - 1).ToString(), pronunciaSegni))
+                                    LeggiTestoM(WGSegni.Converti(testoPrimaTabella(lunghezzaPrimaTabella - 1).ToString(), pronunciaSegni))
                                 Else
-                                    lettura.LeggiTesto("riga vuota")
+                                    LeggiTestoM("riga vuota")
                                 End If
                             ElseIf TypeOf elPrimaTabella Is DocTable Then
                                 Dim tblPrecedente As DocTable = DirectCast(elPrimaTabella, DocTable)
@@ -2423,7 +2449,7 @@ Public Class WGWordGestoreMovimento
                                     End If
                                     _word._tblPara = 0
                                 End If
-                                lettura.LeggiTesto("tabella")
+                                LeggiTestoM("tabella")
                             End If
 
                             _word.UpdateCaretAndNotify(False)
@@ -2448,7 +2474,7 @@ Public Class WGWordGestoreMovimento
                             End If
                         End If
                     End If
-                    lettura.LeggiTesto("Cella precedente")
+                    LeggiTestoM("Cella precedente")
                 End If
             End If
             _word.UpdateCaretAndNotify(False)
@@ -2473,7 +2499,7 @@ Public Class WGWordGestoreMovimento
             End If
             If String.IsNullOrWhiteSpace(cellText) Then cellText = "vuota"
 
-            lettura.LeggiTesto("Tabella, Riga " & (_word._tblRow + 1) & " Colonna " & (_word._tblCol + 1) & ", " & cellText, escludiPunteggiatura:=True)
+            LeggiTestoM("Tabella, Riga " & (_word._tblRow + 1) & " Colonna " & (_word._tblCol + 1) & ", " & cellText, escludiPunteggiatura:=True)
             _word.UpdateCaretAndNotify(False)
         Catch ex As Exception
             logger.ScriviLog("AnnunciaPosizioneCorrenteTabella Error: " & ex.Message & Environment.NewLine & ex.StackTrace)
@@ -2525,12 +2551,12 @@ Public Class WGWordGestoreMovimento
                 If shift Then
                     Dim distNew As Long = Math.Abs(_word.PosizioneAssoluta(_word._caretIndex, _word.GetPackedTableIndex(), _word._caretCharIndex) - _word.PosizioneAssoluta(_word._selAnchorIndex, _word._selAnchorSubIndex, _word._selAnchorCharIndex))
                     If distNew > distOld Then
-                        lettura.LeggiTesto("Selezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
+                        LeggiTestoM("Selezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
                     Else
-                        lettura.LeggiTesto("Deselezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
+                        LeggiTestoM("Deselezionato " & WGSegni.Converti(charSelected, pronunciaSegni))
                     End If
                 Else
-                    If Not String.IsNullOrEmpty(charRead) Then lettura.LeggiTesto(WGSegni.Converti(charRead, pronunciaSegni))
+                    If Not String.IsNullOrEmpty(charRead) Then LeggiTestoM(WGSegni.Converti(charRead, pronunciaSegni))
                 End If
                 _word.UpdateCaretAndNotify(False)
             Else
@@ -2562,7 +2588,7 @@ Public Class WGWordGestoreMovimento
 
                         If _word._caretIndex + 1 >= countUscita Then
                             System.Media.SystemSounds.Beep.Play()
-                            lettura.LeggiTesto("fine documento")
+                            LeggiTestoM("fine documento")
                             Return
                         End If
 
@@ -2584,12 +2610,12 @@ Public Class WGWordGestoreMovimento
                         If TypeOf elDopoTabella Is DocParagraph Then
                             Dim paraDopoTabella As DocParagraph = DirectCast(elDopoTabella, DocParagraph)
                             Dim testoDopoTabella As String = paraDopoTabella.GetText()
-                            lettura.LeggiTesto(If(String.IsNullOrEmpty(testoDopoTabella), "riga vuota", WGSegni.Converti(testoDopoTabella(0).ToString(), pronunciaSegni)))
+                            LeggiTestoM(If(String.IsNullOrEmpty(testoDopoTabella), "riga vuota", WGSegni.Converti(testoDopoTabella(0).ToString(), pronunciaSegni)))
                         ElseIf TypeOf elDopoTabella Is DocTable Then
                             _word._tblRow = 0
                             _word._tblCol = 0
                             _word._tblPara = 0
-                            lettura.LeggiTesto("tabella")
+                            LeggiTestoM("tabella")
                         End If
 
                         _word.UpdateCaretAndNotify(False)
@@ -2600,7 +2626,7 @@ Public Class WGWordGestoreMovimento
                     _word._tblRow = rigaProssima
                     _word._tblPara = 0
                     _word._caretCharIndex = 0
-                    lettura.LeggiTesto("Cella successiva")
+                    LeggiTestoM("Cella successiva")
                     _word.UpdateCaretAndNotify(False)
                 End If
             End If
@@ -2640,9 +2666,9 @@ Public Class WGWordGestoreMovimento
             Dim fine As Integer = System.Math.Max(_word._tblSelAncora, _word._tblRow)
             Dim numRighe As Integer = fine - inizio + 1
             If numRighe = 1 Then
-                lettura.LeggiTesto("Riga " & (inizio + 1) & " selezionata")
+                LeggiTestoM("Riga " & (inizio + 1) & " selezionata")
             Else
-                lettura.LeggiTesto(numRighe & " righe selezionate, dalla " & (inizio + 1) & " alla " & (fine + 1))
+                LeggiTestoM(numRighe & " righe selezionate, dalla " & (inizio + 1) & " alla " & (fine + 1))
             End If
         Catch ex As Exception
             logger.ScriviLog("EstendiSelezioneRigaTabella: " & ex.Message)
@@ -2681,9 +2707,9 @@ Public Class WGWordGestoreMovimento
             Dim fine As Integer = System.Math.Max(_word._tblSelAncora, _word._tblCol)
             Dim numColonne As Integer = fine - inizio + 1
             If numColonne = 1 Then
-                lettura.LeggiTesto("Colonna " & (inizio + 1) & " selezionata")
+                LeggiTestoM("Colonna " & (inizio + 1) & " selezionata")
             Else
-                lettura.LeggiTesto(numColonne & " colonne selezionate, dalla " & (inizio + 1) & " alla " & (fine + 1))
+                LeggiTestoM(numColonne & " colonne selezionate, dalla " & (inizio + 1) & " alla " & (fine + 1))
             End If
         Catch ex As Exception
             logger.ScriviLog("EstendiSelezioneColonnaTabella: " & ex.Message)
@@ -2738,7 +2764,7 @@ Public Class WGWordGestoreMovimento
                     If cell.Paragraphs IsNot Nothing AndAlso cell.Paragraphs.Count > 0 Then
                         Dim cellText As String = OttieniTestoLeggibile(cell.Paragraphs(0))
                         If String.IsNullOrWhiteSpace(cellText) Then cellText = "vuota"
-                        lettura.LeggiTesto("Riga " & (_word._tblRow + 1) & " Colonna " & (_word._tblCol + 1) & ", " & headerText & ". " & cellText, escludiPunteggiatura:=True)
+                        LeggiTestoM("Riga " & (_word._tblRow + 1) & " Colonna " & (_word._tblCol + 1) & ", " & headerText & ". " & cellText, escludiPunteggiatura:=True)
                     End If
                 End If
                 _word.UpdateCaretAndNotify(False)
@@ -2780,7 +2806,7 @@ Public Class WGWordGestoreMovimento
             _invioConsecutiviUltimaRigaTabella += 1
             If _invioConsecutiviUltimaRigaTabella < 2 Then
                 _word.MostraMessaggioStato("Premi ancora invio per creare una nuova riga sotto la tabella")
-                lettura.LeggiTesto("Premi ancora invio per uscire dalla tabella")
+                LeggiTestoM("Premi ancora invio per uscire dalla tabella")
                 Return
             End If
 
@@ -2814,7 +2840,7 @@ Public Class WGWordGestoreMovimento
 
             _word.UpdateCaretAndNotify(True)
             _word.MostraMessaggioStato("Nuova riga sotto la tabella")
-            If lettura IsNot Nothing Then lettura.LeggiTesto("riga vuota")
+            If lettura IsNot Nothing Then LeggiTestoM("riga vuota")
         Catch ex As Exception
             logger.ScriviLog(ex.Message)
         End Try
@@ -2912,7 +2938,7 @@ Public Class WGWordGestoreMovimento
 
                 If String.IsNullOrWhiteSpace(cellText) Then cellText = "vuota"
 
-                lettura.LeggiTesto("Riga " & (_word._tblRow + 1) & " Colonna " & (_word._tblCol + 1) & ", " & headerText & ". " & cellText, escludiPunteggiatura:=True)
+                LeggiTestoM("Riga " & (_word._tblRow + 1) & " Colonna " & (_word._tblCol + 1) & ", " & headerText & ". " & cellText, escludiPunteggiatura:=True)
                 _word.UpdateCaretAndNotify(rigaAggiunta)
             End If
         Catch ex As Exception
@@ -2984,22 +3010,22 @@ Public Class WGWordGestoreMovimento
                 Dim escludiSpazio As Boolean = (nomeSimboloPrecedente.Length = 0)
 
                 If echoSetting = "1" Then
-                    lettura.LeggiTesto(testoSpazio, escludiPunteggiatura:=escludiSpazio)
+                    LeggiTestoM(testoSpazio, escludiPunteggiatura:=escludiSpazio)
                 ElseIf echoSetting = "2" Then
                     If wordDaLeggere.Length > 0 Then
                         If nomeSimboloPrecedente.Length > 0 Then
-                            lettura.LeggiTesto(wordDaLeggere & " " & nomeSimboloPrecedente)
+                            LeggiTestoM(wordDaLeggere & " " & nomeSimboloPrecedente)
                         Else
-                            lettura.LeggiTesto(wordDaLeggere)
+                            LeggiTestoM(wordDaLeggere)
                         End If
                     Else
-                        lettura.LeggiTesto(testoSpazio, escludiPunteggiatura:=escludiSpazio)
+                        LeggiTestoM(testoSpazio, escludiPunteggiatura:=escludiSpazio)
                     End If
                 Else
                     If wordDaLeggere.Length > 0 Then
-                        lettura.LeggiTesto(wordDaLeggere & " " & testoSpazio, escludiPunteggiatura:=escludiSpazio)
+                        LeggiTestoM(wordDaLeggere & " " & testoSpazio, escludiPunteggiatura:=escludiSpazio)
                     Else
-                        lettura.LeggiTesto(testoSpazio, escludiPunteggiatura:=escludiSpazio)
+                        LeggiTestoM(testoSpazio, escludiPunteggiatura:=escludiSpazio)
                     End If
                 End If
                 Return
@@ -3007,17 +3033,17 @@ Public Class WGWordGestoreMovimento
 
             If echoSetting = "1" Then
                 Dim tradotto As String = WGSegni.Converti(c.ToString(), pronunciaSegni)
-                If Not String.IsNullOrWhiteSpace(tradotto) Then lettura.LeggiTesto(tradotto)
+                If Not String.IsNullOrWhiteSpace(tradotto) Then LeggiTestoM(tradotto)
             ElseIf echoSetting = "2" Then
                 If isFineParola AndAlso wordDaLeggere.Length > 0 Then
                     If Char.IsPunctuation(c) Then
                         If pronunciaSegni Then
-                            lettura.LeggiTesto(wordDaLeggere & " " & WGSegni.Converti(c.ToString(), True))
+                            LeggiTestoM(wordDaLeggere & " " & WGSegni.Converti(c.ToString(), True))
                         Else
-                            lettura.LeggiTesto(wordDaLeggere & c.ToString())
+                            LeggiTestoM(wordDaLeggere & c.ToString())
                         End If
                     Else
-                        lettura.LeggiTesto(wordDaLeggere)
+                        LeggiTestoM(wordDaLeggere)
                     End If
                 End If
             ElseIf echoSetting = "3" Then
@@ -3032,20 +3058,20 @@ Public Class WGWordGestoreMovimento
                 If isFineParolaPerSimboli AndAlso wordDaLeggere.Length > 1 Then
                     If isSimbolo Then
                         If pronunciaSegni Then
-                            lettura.LeggiTesto(wordDaLeggere & " " & nomeSimbolo)
+                            LeggiTestoM(wordDaLeggere & " " & nomeSimbolo)
                         Else
-                            lettura.LeggiTesto(wordDaLeggere)
+                            LeggiTestoM(wordDaLeggere)
                         End If
                     Else
                         If pronunciaSegni Then
-                            lettura.LeggiTesto(wordDaLeggere & " " & WGSegni.Converti(c.ToString(), True))
+                            LeggiTestoM(wordDaLeggere & " " & WGSegni.Converti(c.ToString(), True))
                         Else
-                            lettura.LeggiTesto(wordDaLeggere & c.ToString())
+                            LeggiTestoM(wordDaLeggere & c.ToString())
                         End If
                     End If
                 Else
                     If isSimbolo AndAlso _word.LivelloPunteggiaturaScrittura < WGImpostazioniComuni.LivelloSimboloScrittura(c) Then Return
-                    If Not String.IsNullOrWhiteSpace(nomeSimbolo) Then lettura.LeggiTesto(nomeSimbolo)
+                    If Not String.IsNullOrWhiteSpace(nomeSimbolo) Then LeggiTestoM(nomeSimbolo)
                 End If
             End If
         Catch ex As Exception
@@ -3055,6 +3081,9 @@ Public Class WGWordGestoreMovimento
 End Class
 
 Friend Class WGSegni
+
+    ''' <summary>Dice se il cursore è in matematica: lo imposta l'editor Word mentre ha il fuoco. Chi non lo imposta non cambia niente.</summary>
+    Friend Shared ContestoMatematico As Func(Of Boolean)
     Private Shared _gestoreEmogi As New WGEmogi()
 
     Public Shared Function Converti(testo As String, Optional pronunciaSegni As Boolean = True) As String
@@ -3067,6 +3096,12 @@ Friend Class WGSegni
         End If
 
         If testo.Length = 1 Then
+            ' In matematica i segni hanno il nome della matematica: fratto, elevato a, per.
+            Dim inMatematica As Func(Of Boolean) = ContestoMatematico
+            If inMatematica IsNot Nothing AndAlso inMatematica.Invoke() Then
+                Dim nomeMatematico As String = WGMatematicaParlato.NomeSimbolo(testo(0))
+                If nomeMatematico <> "" Then Return nomeMatematico
+            End If
             If Char.IsLetter(testo(0)) AndAlso Char.IsUpper(testo(0)) Then Return testo & " maiuscola"
             ' Il nome del simbolo copre tutte le tastiere scelte in Impostazioni, non solo l'italiana.
             Dim nome As String = WGTastiera.NomeSimbolo(testo(0))

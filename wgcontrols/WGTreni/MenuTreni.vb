@@ -1,4 +1,4 @@
-Imports System.Text
+﻿Imports System.Text
 Imports System.Threading.Tasks
 Imports wgcontrols
 
@@ -31,7 +31,6 @@ Public Class MenuTreni
     Private Const IdConfigPasseggeri As String = "TreniPasseggeri"
 
     Private Shared ReadOnly _log As New Logger()
-    Private Shared _avvisiMostrati As Boolean
     Private Shared _ricerca As RicercaViaggi
     Private Shared _ricercaDi As OrariTreni
 

@@ -1,0 +1,11 @@
+LIBRARY
+EXPORTS
+    WGV_Versione
+    WGV_Ricampiona
+    WGV_MdxStft
+    WGV_MdxIstft
+    WGV_QuadriRmvpe
+    WGV_MelRmvpe
+    WGV_DecodificaRmvpe
+    WGV_CurvaCorrezione
+    WGV_Intona

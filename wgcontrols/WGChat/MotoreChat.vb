@@ -555,8 +555,23 @@ Public Class MotoreChat
     End Sub
 
     ''' <summary>Scrive un messaggio: si cifra subito e resta in coda finché l'altro non lo riceve.</summary>
+    ''' <summary>Vero se in questa sessione la chat può inviare: no in verifica e in stretta, in scuola solo se l'insegnante ha attivato la voce Chat.</summary>
+    Public Shared Function InvioConsentito() As Boolean
+        Try
+            If Not WGDb.WGScuolaNucleo.Attiva Then Return True
+            If WGDb.WGScuolaNucleo.Ristretta Then Return False
+            Return WGDb.WGScuolaNucleo.VoceMenuConsentita("Chat", False)
+        Catch ex As Exception
+            RegistroErrori.Registra("MotoreChat.InvioConsentito", ex)
+            Return False
+        End Try
+    End Function
+
+    Public Const TestoNonConsentito As String = "Operazione non consentita in modalità scuola."
+
     Public Function Scrivi(cid As String, testo As String) As JObject
         Try
+            If Not InvioConsentito() Then Throw New InvalidOperationException(TestoNonConsentito)
             Dim k As JObject = TrovaContatto(cid)
             If k IsNot Nothing AndAlso New ContattoChat(k).Bloccato Then Throw New InvalidOperationException("Hai bloccato questa persona: sbloccala per scriverle.")
             If k Is Nothing OrElse k("sessione") Is Nothing OrElse k("sessione").Type = JTokenType.Null OrElse k("sessione")("cks") Is Nothing OrElse k("sessione")("cks").Type = JTokenType.Null Then
@@ -593,6 +608,8 @@ Public Class MotoreChat
     Public Async Function InviaCodaAsync() As Task(Of Integer)
         Try
             If _invio Then Return 0
+            ' Quello rimasto in coda da una sessione normale non parte in scuola se la chat non è consentita.
+            If Not InvioConsentito() Then Return 0
             _invio = True
             Try
                 Return Await InviaCodaInternoAsync()

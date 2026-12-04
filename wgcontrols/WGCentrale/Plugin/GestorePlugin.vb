@@ -93,6 +93,7 @@ Friend NotInheritable Class WGGestorePlugin
     Friend Shared RimuoviDalMenuPrincipale As Action(Of String)
 
     Private Sub New()
+        WGDb.WGAccessoNucleo.Richiedi()
     End Sub
 
 #Region "File e firma"
@@ -325,6 +326,8 @@ Friend NotInheritable Class WGGestorePlugin
             Dim saltaTutti As Boolean = False
             Dim colpevole As String = ""
             AvvioSicuroPlugin.Inizia(saltaTutti, colpevole)
+            ' qualunque chiusura ordinata (anche per un aggiornamento) spegne la spia: il plugin che si stava caricando non ha colpa
+            WGUtils.AlleUscita = Sub() AvvioSicuroPlugin.Spegni()
             If colpevole <> "" Then Salva(ChiaveSpento(colpevole), "1")
             Dim elenco As List(Of InfoPlugin) = Elenca()
             For Each info As InfoPlugin In elenco

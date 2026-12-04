@@ -166,23 +166,6 @@ Friend NotInheritable Class LettoreEsterno
         End Try
     End Function
 
-    ''' <summary>Fa installare o togliere il lettore per la schermata di accesso, di blocco e per il controllo account utente. Il lettore chiede la conferma di amministratore. Restituisce il codice di uscita: 0 fatto, 1223 conferma negata.</summary>
-    Friend Shared Function InstallaOTogliServizio(installa As Boolean) As Integer
-        Try
-            Dim eseguibile As String = PercorsoEseguibile()
-            If eseguibile = "" Then Return -1
-            Dim info As New ProcessStartInfo(eseguibile, If(installa, "/installa", "/disinstalla"))
-            info.UseShellExecute = False
-            info.WorkingDirectory = Path.GetDirectoryName(eseguibile)
-            Using processo As Process = Process.Start(info)
-                processo.WaitForExit()
-                Return processo.ExitCode
-            End Using
-        Catch
-            Return -1
-        End Try
-    End Function
-
     Friend Shared Sub Ricarica()
         Invia("RICARICA")
     End Sub

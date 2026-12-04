@@ -28,6 +28,7 @@ Partial Public Class WGSchedaBrowser
     ''' <summary>Control Shift U e menu delle opzioni: traduce la pagina o torna all'originale.</summary>
     Friend Sub CommutaTraduzione()
         Try
+            If Not WGTraduttore.FunzioniAttive Then Return
             If _cursore Is Nothing Then Return
             If TraduzioneAttiva Then
                 _cursore.FermaTraduzione()
@@ -115,6 +116,7 @@ Partial Public Class WGSchedaBrowser
     Private Async Function DecidiTraduzioneAsync() As Task(Of Integer)
         Try
             Dim host As String = HostPagina
+            If Not WGTraduttore.FunzioniAttive Then Return DecisioneNessuna
             If _cursore Is Nothing OrElse host = "" OrElse Not WGArchivioBrowser.IndirizzoRegistrabile(_indirizzo) Then Return DecisioneNessuna
             If WGImpostazioniBrowser.SitoNonTradotto(host) Then Return DecisioneNessuna
             If _cursore.TraduzioneAttiva Then Return DecisioneNessuna

@@ -1,91 +1,15 @@
-﻿Imports System.Diagnostics
-Imports System.IO
-Imports System.Runtime.InteropServices
-Imports System.Security.Principal
+﻿Imports System.IO
 Imports System.Text
-Imports System.Threading ' Necessario per accedere al thread corrente
 Imports System.Windows.Forms ' Necessario per il controllo del thread della GUI
 Imports Ude
 Imports wgcontrols
 
-' Gestione di basso livello per i file dell'editor, inclusi rilevamento della codifica, conversione dei caratteri e gestione di
-' formati speciali come RTF.
+' Gestione di basso livello per i file dell'editor: lettura con rilevamento della codifica e scrittura sicura.
 Friend Class EditorSystem
     Private Shared log As New wgcontrols.Logger()
 
-    <DllImport("kernel32.dll", SetLastError:=True, CharSet:=CharSet.Auto)>
-    Private Shared Function CreateFile(
-        ByVal lpFileName As String,
-        ByVal dwDesiredAccess As UInteger,
-        ByVal dwShareMode As UInteger,
-        ByVal lpSecurityAttributes As IntPtr,
-        ByVal dwCreationDisposition As UInteger,
-        ByVal dwFlagsAndAttributes As UInteger,
-        ByVal hTemplateFile As IntPtr) As IntPtr
-    End Function
-
-    <DllImport("kernel32.dll", SetLastError:=True)>
-    Private Shared Function ReadFile(
-        ByVal hFile As IntPtr,
-        ByVal lpBuffer As IntPtr,
-        ByVal nNumberOfBytesToRead As UInteger,
-        ByRef lpNumberOfBytesRead As UInteger,
-        ByVal lpOverlapped As IntPtr) As Boolean
-    End Function
-
-    <DllImport("kernel32.dll", SetLastError:=True)>
-    Private Shared Function WriteFile(
-        ByVal hFile As IntPtr,
-        ByVal lpBuffer As IntPtr,
-        ByVal nNumberOfBytesToWrite As UInteger,
-        ByRef lpNumberOfBytesWritten As UInteger,
-        ByVal lpOverlapped As IntPtr) As Boolean
-    End Function
-
-    <DllImport("kernel32.dll", SetLastError:=True)>
-    Private Shared Function CloseHandle(ByVal hObject As IntPtr) As Boolean
-    End Function
-
-    <DllImport("kernel32.dll", SetLastError:=True)>
-    Private Shared Function MultiByteToWideChar(
-        ByVal CodePage As UInteger,
-        ByVal dwFlags As UInteger,
-        ByVal lpMultiByteStr As IntPtr,
-        ByVal cbMultiByte As Integer,
-        ByVal lpWideCharStr As IntPtr,
-        ByVal cchWideChar As Integer) As Integer
-    End Function
-
-    <DllImport("kernel32.dll", SetLastError:=True)>
-    Private Shared Function WideCharToMultiByte(
-        ByVal CodePage As UInteger,
-        ByVal dwFlags As UInteger,
-        ByVal lpWideCharStr As IntPtr,
-        ByVal cchWideChar As Integer,
-        ByVal lpMultiByteStr As IntPtr,
-        ByVal cbMultiByte As Integer,
-        ByVal lpDefaultChar As IntPtr,
-        ByVal lpUsedDefaultChar As IntPtr) As Integer
-    End Function
-
-    <DllImport("kernel32.dll", SetLastError:=True)>
-    Private Shared Function GetFileSize(
-        ByVal hFile As IntPtr,
-        ByRef lpFileSizeHigh As UInteger) As UInteger
-    End Function
-
-    Private Const GENERIC_READ As UInteger = &H80000000UI
-    Private Const GENERIC_WRITE As UInteger = &H40000000UI
-    Private Const OPEN_EXISTING As UInteger = 3
-    Private Const CREATE_ALWAYS As UInteger = 2
-    Private Const FILE_SHARE_READ As UInteger = &H1
-    Private Const FILE_SHARE_WRITE As UInteger = &H2
-    Private Const CP_UTF8 As UInteger = 65001
-    Private Const CP_ACP As UInteger = 0
-    Private Const TRUNCATE_EXISTING As UInteger = 5
-
-    Private Const WIN_GABRIEL_BASE_DIR As String = "C:\WinGabriel\"
-    Private Const WIN_GABRIEL_TEMP_SUBDIR As String = "temp\"
+    ' Oltre questa dimensione il file non si carica in memoria nell'editor.
+    Private Const DIMENSIONE_MASSIMA As Long = 256L * 1024L * 1024L
 
     Private Sub MostraMessaggioErroreGUI(ByVal messaggioErrore As String)
         If Application.OpenForms.Count > 0 Then
@@ -93,61 +17,63 @@ Friend Class EditorSystem
             If mainForm.InvokeRequired Then
                 mainForm.Invoke(Sub()
                                     Dim messaggio As New WGMessaggi()
-                                    messaggio.messaggio(messaggioErrore)
+                                    messaggio.Messaggio(messaggioErrore)
                                     messaggio.ShowDialog()
                                 End Sub)
             Else
                 Dim messaggio As New WGMessaggi()
-                messaggio.messaggio(messaggioErrore)
+                messaggio.Messaggio(messaggioErrore)
                 messaggio.ShowDialog()
             End If
         Else
             Dim messaggio As New WGMessaggi()
-            messaggio.messaggio(messaggioErrore)
+            messaggio.Messaggio(messaggioErrore)
             messaggio.ShowDialog()
         End If
     End Sub
 
-    Private Function DetectEncoding(ByVal buffer As Byte(), ByVal bytesRead As Integer) As UInteger
+    ' Ordine: BOM, UTF-8 rigoroso, rilevamento automatico (Ude), Windows-1252.
+    ' L'UTF-8 valido va provato per primo: un testo italiano con poche lettere accentate viene spesso scambiato da Ude
+    ' per una codifica ANSI e letto con caratteri sbagliati, che poi il salvataggio renderebbe permanenti.
+    Private Function DecodificaTesto(ByVal byteArray As Byte(), ByVal percorso As String) As String
+        If byteArray.Length >= 3 AndAlso byteArray(0) = &HEF AndAlso byteArray(1) = &HBB AndAlso byteArray(2) = &HBF Then
+            Return Encoding.UTF8.GetString(byteArray, 3, byteArray.Length - 3)
+        End If
+        If byteArray.Length >= 4 AndAlso byteArray(0) = &HFF AndAlso byteArray(1) = &HFE AndAlso byteArray(2) = 0 AndAlso byteArray(3) = 0 Then
+            Return New UTF32Encoding(False, True).GetString(byteArray, 4, byteArray.Length - 4)
+        End If
+        If byteArray.Length >= 4 AndAlso byteArray(0) = 0 AndAlso byteArray(1) = 0 AndAlso byteArray(2) = &HFE AndAlso byteArray(3) = &HFF Then
+            Return New UTF32Encoding(True, True).GetString(byteArray, 4, byteArray.Length - 4)
+        End If
+        If byteArray.Length >= 2 AndAlso byteArray(0) = &HFF AndAlso byteArray(1) = &HFE Then
+            Return Encoding.Unicode.GetString(byteArray, 2, byteArray.Length - 2)
+        End If
+        If byteArray.Length >= 2 AndAlso byteArray(0) = &HFE AndAlso byteArray(1) = &HFF Then
+            Return Encoding.BigEndianUnicode.GetString(byteArray, 2, byteArray.Length - 2)
+        End If
+
         Try
-            If bytesRead >= 3 AndAlso buffer(0) = &HEF AndAlso buffer(1) = &HBB AndAlso buffer(2) = &HBF Then
-                Return CP_UTF8
-            ElseIf bytesRead >= 2 AndAlso buffer(0) = &HFF AndAlso buffer(1) = &HFE Then
-                Return 1200
-            ElseIf bytesRead >= 2 AndAlso buffer(0) = &HFE AndAlso buffer(1) = &HFF Then
-                Return 1201
-            ElseIf bytesRead >= 4 AndAlso buffer(0) = 0 AndAlso buffer(1) = 0 AndAlso buffer(2) = &HFE AndAlso buffer(3) = &HFF Then
-                Return 12001
-            ElseIf bytesRead >= 4 AndAlso buffer(0) = &HFF AndAlso buffer(1) = &HFE AndAlso buffer(2) = 0 AndAlso buffer(3) = 0 Then
-                Return 12000
-            Else
-                Return CP_ACP
-            End If
-        Catch ex As ArgumentNullException
-            log.ScriviLog($"EditorSystem.DetectEncoding - Errore (ArgumentNullException): {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore nella rilevazione della codifica: {ex.Message}")
-            Return CP_ACP
-        Catch ex As ArgumentOutOfRangeException
-            log.ScriviLog($"EditorSystem.DetectEncoding - Errore (ArgumentOutOfRangeException): {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore nella rilevazione della codifica: {ex.Message}")
-            Return CP_ACP
+            Return New UTF8Encoding(False, True).GetString(byteArray)
         Catch ex As ArgumentException
-            log.ScriviLog($"EditorSystem.DetectEncoding - Errore (ArgumentException): {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore nella rilevazione della codifica: {ex.Message}")
-            Return CP_ACP
-        Catch ex As IndexOutOfRangeException
-            log.ScriviLog($"EditorSystem.DetectEncoding - Errore (IndexOutOfRangeException): {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore nella rilevazione della codifica: {ex.Message}")
-            Return CP_ACP
-        Catch ex As Exception
-            log.ScriviLog($"EditorSystem.DetectEncoding - Errore generico: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore nella rilevazione della codifica: {ex.Message}")
-            Return CP_ACP
+            ' Non è UTF-8 valido: si prosegue con il rilevamento.
         End Try
+
+        Dim codifica As Encoding = Nothing
+        Try
+            Dim detector As New Ude.CharsetDetector()
+            detector.Feed(byteArray, 0, byteArray.Length)
+            detector.DataEnd()
+            If detector.Charset IsNot Nothing Then codifica = Encoding.GetEncoding(detector.Charset)
+        Catch ex As Exception
+            log.ScriviLog($"EditorSystem.DecodificaTesto - Rilevamento codifica non riuscito per '{percorso}': {ex.Message}")
+            codifica = Nothing
+        End Try
+
+        If codifica Is Nothing Then codifica = Encoding.GetEncoding(1252)
+        Return codifica.GetString(byteArray)
     End Function
 
     Public Function LeggiFile(ByVal percorso As String, ByRef contenuto As String) As Boolean
-        Dim hFile As IntPtr = IntPtr.Zero
         contenuto = String.Empty
         Try
             If Not WGRete.EsisteFile(percorso, 8000) Then
@@ -155,564 +81,297 @@ Friend Class EditorSystem
                 Return False
             End If
 
-            hFile = CreateFile(percorso, GENERIC_READ, FILE_SHARE_READ Or FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero)
-            If hFile = New IntPtr(-1) Then hFile = IntPtr.Zero
-            If hFile = IntPtr.Zero Then
-                Dim win32Error As Integer = Marshal.GetLastWin32Error()
-                Dim errorMessage As String = New System.ComponentModel.Win32Exception(win32Error).Message
-                MostraMessaggioErroreGUI($"Impossibile aprire il file '{percorso}'. Errore: {errorMessage}")
-                Return False
-            End If
+            Dim byteArray As Byte()
+            ' FileShare.ReadWrite e Delete: si può leggere anche un file tenuto aperto da un altro programma.
+            Using fs As New FileStream(percorso, FileMode.Open, FileAccess.Read, FileShare.ReadWrite Or FileShare.Delete)
+                If fs.Length > DIMENSIONE_MASSIMA Then
+                    MostraMessaggioErroreGUI($"Il file '{percorso}' è troppo grande per essere aperto nell'editor.")
+                    Return False
+                End If
+                If fs.Length = 0 Then Return True
+                ' Lettura completa in ciclo: una singola lettura può restituire meno byte del previsto (soprattutto in rete)
+                ' e un testo troncato, una volta salvato, cancellerebbe la parte mancante.
+                byteArray = New Byte(CInt(fs.Length) - 1) {}
+                Dim letti As Integer = 0
+                While letti < byteArray.Length
+                    Dim n As Integer = fs.Read(byteArray, letti, byteArray.Length - letti)
+                    If n <= 0 Then Exit While
+                    letti += n
+                End While
+                If letti < byteArray.Length Then Array.Resize(byteArray, letti)
+            End Using
 
-            Dim fileSizeHigh As UInteger
-            Dim fileSizeLow As UInteger = GetFileSize(hFile, fileSizeHigh)
-            If fileSizeLow = &HFFFFFFFFUI AndAlso Marshal.GetLastWin32Error() <> 0 Then
-                Dim win32Error As Integer = Marshal.GetLastWin32Error()
-                Dim errorMessage As String = New System.ComponentModel.Win32Exception(win32Error).Message
-                MostraMessaggioErroreGUI($"Impossibile determinare la dimensione del file '{percorso}'. Errore: {errorMessage}")
-                Return False
-            End If
-
-            Dim fileSize As Long = CLng(fileSizeHigh) << 32 Or fileSizeLow
-            If fileSize = 0 Then
-                Return True
-            End If
-
-            Dim buffer As IntPtr = Marshal.AllocHGlobal(CInt(fileSize))
-            Dim bytesRead As UInteger
-
-            If Not ReadFile(hFile, buffer, CUInt(fileSize), bytesRead, IntPtr.Zero) Then
-                Dim win32Error As Integer = Marshal.GetLastWin32Error()
-                Dim errorMessage As String = New System.ComponentModel.Win32Exception(win32Error).Message
-                Marshal.FreeHGlobal(buffer)
-                MostraMessaggioErroreGUI($"Impossibile leggere il contenuto del file '{percorso}'. Errore: {errorMessage}")
-                Return False
-            End If
-
-            Dim byteArray(bytesRead - 1) As Byte
-            Marshal.Copy(buffer, byteArray, 0, CInt(bytesRead))
-            Marshal.FreeHGlobal(buffer)
-
-            Dim encoding As Encoding = Nothing
-            Dim detector As New Ude.CharsetDetector()
-            detector.Feed(byteArray, 0, byteArray.Length)
-            detector.DataEnd()
-
-            If detector.Charset IsNot Nothing Then
-                Try
-                    encoding = Encoding.GetEncoding(detector.Charset)
-                Catch ex As ArgumentException
-                    log.ScriviLog($"EditorSystem.LeggiFile - Charset '{detector.Charset}' non supportato. Fallback su UTF8. Errore: {ex.Message} (HResult: {ex.HResult})")
-                    MostraMessaggioErroreGUI($"Charset '{detector.Charset}' non supportato per il file '{percorso}'. Verrà usato UTF8 come fallback. Errore: {ex.Message}")
-                    encoding = Nothing
-                Catch ex As Exception
-                    log.ScriviLog($"EditorSystem.LeggiFile - Errore nel recupero dell'encoding dal CharsetDetector: {ex.Message} (HResult: {ex.HResult})")
-                    MostraMessaggioErroreGUI($"Errore nel rilevare l'encoding del file '{percorso}'. Errore: {ex.Message}")
-                    encoding = Nothing
-                End Try
-            End If
-
-            If encoding Is Nothing Then
-                Dim fallbackEncodings As Encoding() = New Encoding() {
-                    Encoding.GetEncoding(1252),
-                    Encoding.Default,
-                    Encoding.UTF8,
-                    Encoding.ASCII
-                }
-
-                For Each enc As Encoding In fallbackEncodings
-                    Try
-                        Dim test As String = enc.GetString(byteArray)
-                        If test.Length > 0 AndAlso Not String.IsNullOrWhiteSpace(test) Then
-                            encoding = enc
-                            Exit For
-                        End If
-                    Catch ex As Exception
-                    End Try
-                Next
-            End If
-
-            If encoding Is Nothing Then
-                encoding = Encoding.UTF8
-            End If
-
-            contenuto = encoding.GetString(byteArray)
+            contenuto = DecodificaTesto(byteArray, percorso)
             Return True
         Catch ex As FileNotFoundException
             log.ScriviLog($"EditorSystem.LeggiFile - File non trovato: '{percorso}'. Errore: {ex.Message} (HResult: {ex.HResult})")
             MostraMessaggioErroreGUI($"File non trovato: '{percorso}'. Errore: {ex.Message}")
-            Return False
         Catch ex As DirectoryNotFoundException
             log.ScriviLog($"EditorSystem.LeggiFile - Directory non trovata per il percorso: '{percorso}'. Errore: {ex.Message} (HResult: {ex.HResult})")
             MostraMessaggioErroreGUI($"Directory non trovata per il percorso: '{percorso}'. Errore: {ex.Message}")
-            Return False
         Catch ex As UnauthorizedAccessException
             log.ScriviLog($"EditorSystem.LeggiFile - Accesso negato al file '{percorso}'. Errore: {ex.Message} (HResult: {ex.HResult})")
             MostraMessaggioErroreGUI($"Accesso negato al file '{percorso}'. Errore: {ex.Message}")
-            Return False
         Catch ex As PathTooLongException
             log.ScriviLog($"EditorSystem.LeggiFile - Il percorso del file è troppo lungo: '{percorso}'. Errore: {ex.Message} (HResult: {ex.HResult})")
             MostraMessaggioErroreGUI($"Il percorso del file è troppo lungo: '{percorso}'. Errore: {ex.Message}")
-            Return False
-        Catch ex As NotSupportedException
-            log.ScriviLog($"EditorSystem.LeggiFile - Operazione non supportata per il percorso: '{percorso}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Operazione non supportata per il percorso: '{percorso}'. Errore: {ex.Message}")
-            Return False
-        Catch ex As Security.SecurityException
-            log.ScriviLog($"EditorSystem.LeggiFile - Errore di sicurezza durante l'accesso al file '{percorso}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore di sicurezza durante l'accesso al file '{percorso}'. Errore: {ex.Message}")
-            Return False
-        Catch ex As ArgumentException
-            log.ScriviLog($"EditorSystem.LeggiFile - Argomento non valido per il percorso: '{percorso}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Argomento non valido per il percorso: '{percorso}'. Errore: {ex.Message}")
-            Return False
-        Catch ex As System.ComponentModel.Win32Exception
-            log.ScriviLog($"EditorSystem.LeggiFile - Errore Win32 durante la lettura del file '{percorso}': {ex.Message} (Codice: {ex.NativeErrorCode})")
-            MostraMessaggioErroreGUI($"Errore Win32 durante la lettura del file '{percorso}': {ex.Message} (Codice: {ex.NativeErrorCode})")
-            Return False
         Catch ex As OutOfMemoryException
             log.ScriviLog($"EditorSystem.LeggiFile - Memoria insufficiente durante la lettura del file '{percorso}'. Errore: {ex.Message} (HResult: {ex.HResult})")
             MostraMessaggioErroreGUI($"Memoria insufficiente durante la lettura del file '{percorso}'. Errore: {ex.Message}")
-            Return False
         Catch ex As IOException
             log.ScriviLog($"EditorSystem.LeggiFile - Errore I/O durante la lettura del file '{percorso}'. Errore: {ex.Message} (HResult: {ex.HResult})")
             MostraMessaggioErroreGUI($"Errore I/O durante la lettura del file '{percorso}'. Errore: {ex.Message}")
-            Return False
         Catch ex As Exception
             log.ScriviLog($"EditorSystem.LeggiFile - Errore generico durante la lettura del file '{percorso}': {ex.Message} (HResult: {ex.HResult})")
             MostraMessaggioErroreGUI($"Errore generico durante la lettura del file '{percorso}': {ex.Message}")
-            Return False
-        Finally
-            If hFile <> IntPtr.Zero Then
-                CloseHandle(hFile)
-            End If
         End Try
+        contenuto = String.Empty
+        Return False
     End Function
 
+    ' Scrittura sicura: i dati vanno prima in un file temporaneo nella stessa cartella e solo a scrittura riuscita
+    ' sostituiscono l'originale. Prima il file veniva svuotato e poi riempito: con il disco pieno o un errore a metà
+    ' il contenuto precedente andava perso.
     Public Function ScriviFile(ByVal percorso As String, ByVal contenuto As String) As Boolean
-        Dim success As Boolean = False
         Dim lastException As Exception = Nothing
-        Dim currentAttemptDescription As String = ""
-
         Try
-            currentAttemptDescription = "Scrittura tramite API Win32"
-            Dim hFile As IntPtr = IntPtr.Zero
+            If String.IsNullOrWhiteSpace(percorso) Then Return False
+            Dim byteDaScrivere As Byte() = New UTF8Encoding(False).GetBytes(If(contenuto, String.Empty))
+            Dim cartella As String = Path.GetDirectoryName(Path.GetFullPath(percorso))
+            Dim temporaneo As String = Path.Combine(cartella, "." & Path.GetFileName(percorso) & "." & Guid.NewGuid().ToString("N") & ".tmp")
+            Dim sostituito As Boolean = False
+
             Try
-                If Not WGRete.EsisteFile(percorso, 8000) Then
-                    hFile = CreateFile(percorso, GENERIC_WRITE, FILE_SHARE_WRITE, IntPtr.Zero, CREATE_ALWAYS, 0, IntPtr.Zero)
-                Else
-                    hFile = CreateFile(percorso, GENERIC_WRITE, FILE_SHARE_WRITE, IntPtr.Zero, TRUNCATE_EXISTING, 0, IntPtr.Zero)
-                    If hFile = New IntPtr(-1) Then hFile = IntPtr.Zero
-                    If hFile = IntPtr.Zero Then
-                        hFile = CreateFile(percorso, GENERIC_WRITE, FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero)
-                    End If
-                End If
-                If hFile = New IntPtr(-1) Then hFile = IntPtr.Zero
-
-                If hFile = IntPtr.Zero Then
-                    Dim win32Error As Integer = Marshal.GetLastWin32Error()
-                    Dim errorMessage As String = New System.ComponentModel.Win32Exception(win32Error).Message
-                    Throw New System.ComponentModel.Win32Exception(win32Error, $"CreateFile API ha fallito: {errorMessage}")
-                End If
-
-                Dim wideCharBuffer As IntPtr = Marshal.StringToHGlobalUni(contenuto)
-                Dim byteBuffer As IntPtr = IntPtr.Zero
-
-                Try
-                    Dim byteLength As Integer = WideCharToMultiByte(CP_UTF8, 0, wideCharBuffer, -1, IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero)
-                    If byteLength = 0 Then Throw New System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "WideCharToMultiByte (ottenimento dimensione) ha fallito.")
-
-                    byteBuffer = Marshal.AllocHGlobal(byteLength)
-                    Dim actualByteLength As Integer = WideCharToMultiByte(CP_UTF8, 0, wideCharBuffer, -1, byteBuffer, byteLength, IntPtr.Zero, IntPtr.Zero)
-                    If actualByteLength = 0 Then Throw New System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "WideCharToMultiByte (conversione) ha fallito.")
-
-                    Dim bytesWritten As UInteger
-                    Dim byteDaScrivere As Integer = actualByteLength - 1
-                    If byteDaScrivere > 0 Then
-                        If Not WriteFile(hFile, byteBuffer, CUInt(byteDaScrivere), bytesWritten, IntPtr.Zero) Then
-                            Throw New System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "WriteFile API ha fallito.")
-                        End If
-                    End If
-                    success = True
-                Finally
-                    If wideCharBuffer <> IntPtr.Zero Then Marshal.FreeHGlobal(wideCharBuffer)
-                    If byteBuffer <> IntPtr.Zero Then Marshal.FreeHGlobal(byteBuffer)
-                End Try
-            Finally
-                If hFile <> IntPtr.Zero Then CloseHandle(hFile)
-            End Try
-        Catch ex As UnauthorizedAccessException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Accesso negato: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As PathTooLongException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Percorso troppo lungo: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As DirectoryNotFoundException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Directory non trovata: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As IOException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore I/O: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As System.ComponentModel.Win32Exception
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore Win32: {ex.Message} (Codice: {ex.NativeErrorCode})")
-        Catch ex As Security.SecurityException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore di sicurezza: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As ArgumentException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Argomento non valido: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As OutOfMemoryException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Memoria insufficiente: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As Exception
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore generico: {ex.Message} (HResult: {ex.HResult})")
-        End Try
-
-        If success Then Return True
-
-        Try
-            currentAttemptDescription = "Scrittura tramite StreamWriter"
-            Using sw As New StreamWriter(percorso, False, Encoding.UTF8)
-                sw.Write(contenuto)
-            End Using
-            success = True
-        Catch ex As UnauthorizedAccessException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Accesso negato: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As PathTooLongException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Percorso troppo lungo: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As DirectoryNotFoundException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Directory non trovata: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As IOException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore I/O: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As Security.SecurityException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore di sicurezza: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As ArgumentException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Argomento non valido: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As OutOfMemoryException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Memoria insufficiente: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As Exception
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore generico: {ex.Message} (HResult: {ex.HResult})")
-        End Try
-
-        If success Then Return True
-
-        Try
-            currentAttemptDescription = "Scrittura tramite My.Computer.FileSystem.WriteAllText"
-            My.Computer.FileSystem.WriteAllText(percorso, contenuto, False, Encoding.UTF8)
-            success = True
-        Catch ex As UnauthorizedAccessException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Accesso negato: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As PathTooLongException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Percorso troppo lungo: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As DirectoryNotFoundException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Directory non trovata: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As IOException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore I/O: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As Security.SecurityException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore di sicurezza: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As ArgumentException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Argomento non valido: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As OutOfMemoryException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Memoria insufficiente: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As Exception
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore generico: {ex.Message} (HResult: {ex.HResult})")
-        End Try
-
-        If success Then Return True
-
-        Try
-            currentAttemptDescription = "Scrittura tramite File.WriteAllText o File.Open"
-            If Not WGRete.EsisteFile(percorso, 8000) Then
-                File.WriteAllText(percorso, contenuto, Encoding.UTF8)
-            Else
-                Using fs As FileStream = File.Open(percorso, FileMode.Truncate, FileAccess.Write)
-                    Using sw As New StreamWriter(fs, Encoding.UTF8)
-                        sw.Write(contenuto)
-                    End Using
+                Using fs As New FileStream(temporaneo, FileMode.CreateNew, FileAccess.Write, FileShare.None)
+                    fs.Write(byteDaScrivere, 0, byteDaScrivere.Length)
+                    fs.Flush(True)
                 End Using
-            End If
-            success = True
-        Catch ex As UnauthorizedAccessException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Accesso negato: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As PathTooLongException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Percorso troppo lungo: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As DirectoryNotFoundException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Directory non trovata: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As IOException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore I/O: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As Security.SecurityException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore di sicurezza: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As ArgumentException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Argomento non valido: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As OutOfMemoryException
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Memoria insufficiente: {ex.Message} (HResult: {ex.HResult})")
-        Catch ex As Exception
-            lastException = ex
-            log.ScriviLog($"EditorSystem.ScriviFile - Tentativo fallito: {currentAttemptDescription}. Errore generico: {ex.Message} (HResult: {ex.HResult})")
-        End Try
-
-        If success Then Return True
-
-        If Not success Then
-            Dim dettaglio As String = If(lastException IsNot Nothing, lastException.Message, "sconosciuto")
-            If TypeOf lastException Is UnauthorizedAccessException OrElse TypeOf lastException Is Security.SecurityException Then
-                MostraMessaggioErroreGUI($"Il file '{percorso}' è protetto e WinGabriel non ha il permesso di modificarlo. Per salvarlo avvia WinGabriel come amministratore.")
-            Else
-                MostraMessaggioErroreGUI($"Errore fatale: Impossibile scrivere il file '{percorso}'. Ultimo errore: {dettaglio}")
-            End If
-        End If
-        Return success
-    End Function
-
-    Private Function DetectEncodingFromFile(ByVal filePath As String, ByRef detectedEncoding As Encoding) As Boolean
-        detectedEncoding = Nothing
-        Try
-            If Not WGRete.EsisteFile(filePath, 8000) Then
-                MostraMessaggioErroreGUI($"File non trovato per la rilevazione della codifica: '{filePath}'.")
-                detectedEncoding = Encoding.UTF8
-                Return False
-            End If
-
-            Dim detector As New CharsetDetector()
-            Using fs As FileStream = File.OpenRead(filePath)
-                detector.Feed(fs)
-                detector.DataEnd()
-            End Using
-
-            If detector.Charset IsNot Nothing Then
-                Try
-                    detectedEncoding = Encoding.GetEncoding(detector.Charset)
-                    Return True
-                Catch ex As ArgumentException
-                    log.ScriviLog($"EditorSystem.DetectEncodingFromFile - Charset '{detector.Charset}' non supportato. Fallback su UTF8. Errore: {ex.Message} (HResult: {ex.HResult})")
-                    MostraMessaggioErroreGUI($"Charset '{detector.Charset}' non supportato per il file '{filePath}'. Verrà usato UTF8 come fallback. Errore: {ex.Message}")
-                    detectedEncoding = Encoding.UTF8
-                    Return False
-                Catch ex As Exception
-                    log.ScriviLog($"EditorSystem.DetectEncodingFromFile - Errore nel recupero dell'encoding dal CharsetDetector: {ex.Message} (HResult: {ex.HResult})")
-                    MostraMessaggioErroreGUI($"Errore nel rilevare l'encoding dal file '{filePath}'. Errore: {ex.Message}")
-                    detectedEncoding = Encoding.UTF8
-                    Return False
-                End Try
-            Else
-                detectedEncoding = Encoding.UTF8
-                Return False
-            End If
-        Catch ex As FileNotFoundException
-            log.ScriviLog($"EditorSystem.DetectEncodingFromFile - File non trovato: '{filePath}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"File non trovato per la rilevazione della codifica: '{filePath}'. Errore: {ex.Message}")
-            detectedEncoding = Encoding.UTF8
-            Return False
-        Catch ex As DirectoryNotFoundException
-            log.ScriviLog($"EditorSystem.DetectEncodingFromFile - Directory non trovata per il percorso: '{filePath}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Directory non trovata per il percorso: '{filePath}'. Errore: {ex.Message}")
-            detectedEncoding = Encoding.UTF8
-            Return False
-        Catch ex As UnauthorizedAccessException
-            log.ScriviLog($"EditorSystem.DetectEncodingFromFile - Accesso negato al file '{filePath}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Accesso negato al file '{filePath}'. Errore: {ex.Message}")
-            detectedEncoding = Encoding.UTF8
-            Return False
-        Catch ex As PathTooLongException
-            log.ScriviLog($"EditorSystem.DetectEncodingFromFile - Il percorso del file è troppo lungo: '{filePath}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Il percorso del file è troppo lungo: '{filePath}'. Errore: {ex.Message}")
-            detectedEncoding = Encoding.UTF8
-            Return False
-        Catch ex As NotSupportedException
-            log.ScriviLog($"EditorSystem.DetectEncodingFromFile - Operazione non supportata per il percorso: '{filePath}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Operazione non supportata per il percorso: '{filePath}'. Errore: {ex.Message}")
-            detectedEncoding = Encoding.UTF8
-            Return False
-        Catch ex As Security.SecurityException
-            log.ScriviLog($"EditorSystem.DetectEncodingFromFile - Errore di sicurezza durante l'accesso al file '{filePath}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore di sicurezza durante l'accesso al file '{filePath}'. Errore: {ex.Message}")
-            detectedEncoding = Encoding.UTF8
-            Return False
-        Catch ex As ArgumentException
-            log.ScriviLog($"EditorSystem.DetectEncodingFromFile - Argomento non valido per il percorso: '{filePath}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Argomento non valido per il percorso: '{filePath}'. Errore: {ex.Message}")
-            detectedEncoding = Encoding.UTF8
-            Return False
-        Catch ex As IOException
-            log.ScriviLog($"EditorSystem.DetectEncodingFromFile - Errore I/O durante il rilevamento encoding del file '{filePath}'. Errore: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore I/O durante il rilevamento encoding del file '{filePath}'. Errore: {ex.Message}")
-            detectedEncoding = Encoding.UTF8
-            Return False
-        Catch ex As Exception
-            log.ScriviLog($"EditorSystem.DetectEncodingFromFile - Errore generico durante il rilevamento encoding del file '{filePath}': {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore generico durante il rilevamento encoding del file '{filePath}': {ex.Message}")
-            detectedEncoding = Encoding.UTF8
-            Return False
-        End Try
-    End Function
-
-    Private Function ConvertToUtf16(ByVal text As String, ByVal encoding As Encoding, ByRef convertedText As String) As Boolean
-        convertedText = text
-        Try
-            If encoding Is Encoding.Unicode Then
-                Return True
-            End If
-            Dim bytes As Byte() = encoding.GetBytes(text)
-            convertedText = Encoding.Unicode.GetString(Encoding.Convert(encoding, Encoding.Unicode, bytes))
-            Return True
-        Catch ex As ArgumentNullException
-            log.ScriviLog($"EditorSystem.ConvertToUtf16 - Errore (ArgumentNullException): {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione a UTF-16: {ex.Message}")
-            Return False
-        Catch ex As ArgumentException
-            log.ScriviLog($"EditorSystem.ConvertToUtf16 - Errore (ArgumentException) durante la conversione a UTF-16: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione a UTF-16: {ex.Message}")
-            Return False
-        Catch ex As NotSupportedException
-            log.ScriviLog($"EditorSystem.ConvertToUtf16 - Errore (NotSupportedException) durante la conversione a UTF-16: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione a UTF-16: {ex.Message}")
-            Return False
-        Catch ex As Exception
-            log.ScriviLog($"EditorSystem.ConvertToUtf16 - Errore generico durante la conversione a UTF-16: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione a UTF-16: {ex.Message}")
-            Return False
-        End Try
-    End Function
-
-    Private Function ConvertUtf8ToUtf16(ByVal utf8Text As String, ByRef convertedText As String) As Boolean
-        convertedText = utf8Text
-        Try
-            Dim utf8Bytes As Byte() = Encoding.UTF8.GetBytes(utf8Text)
-            convertedText = Encoding.Unicode.GetString(Encoding.Convert(Encoding.UTF8, Encoding.Unicode, utf8Bytes))
-            Return True
-        Catch ex As ArgumentNullException
-            log.ScriviLog($"EditorSystem.ConvertUtf8ToUtf16 - Errore (ArgumentNullException): {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione da UTF8 a UTF-16: {ex.Message}")
-            Return False
-        Catch ex As ArgumentException
-            log.ScriviLog($"EditorSystem.ConvertUtf8ToUtf16 - Errore (ArgumentException) durante la conversione da UTF8 a UTF-16: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione da UTF8 a UTF-16: {ex.Message}")
-            Return False
-        Catch ex As NotSupportedException
-            log.ScriviLog($"EditorSystem.ConvertUtf8ToUtf16 - Errore (NotSupportedException) durante la conversione da UTF8 a UTF-16: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione da UTF8 a UTF-16: {ex.Message}")
-            Return False
-        Catch ex As Exception
-            log.ScriviLog($"EditorSystem.ConvertUtf8ToUtf16 - Errore generico durante la conversione da UTF8 a UTF-16: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione da UTF8 a UTF-16: {ex.Message}")
-            Return False
-        End Try
-    End Function
-
-    Private Function ConvertToRtf(ByVal text As String, ByRef rtfText As String) As Boolean
-        rtfText = ""
-        Try
-            Dim utf16Text As String = ""
-            If Not ConvertUtf8ToUtf16(text, utf16Text) Then
-                MostraMessaggioErroreGUI("Impossibile convertire il testo in UTF-16 per la conversione RTF.")
-                Return False
-            End If
-
-            Dim sb As New StringBuilder()
-            sb.Append("{\rtf1\ansi ")
-            For Each c As Char In utf16Text
-                If AscW(c) <= &H7F Then
-                    sb.Append(c)
+                If WGRete.EsisteFile(percorso, 8000) Then
+                    File.Replace(temporaneo, percorso, Nothing)
                 Else
-                    sb.Append("\u" & Convert.ToUInt32(c) & "?")
+                    File.Move(temporaneo, percorso)
+                End If
+                sostituito = True
+            Catch ex As Exception
+                lastException = ex
+                log.ScriviLog($"EditorSystem.ScriviFile - Scrittura con file temporaneo non riuscita per '{percorso}': {ex.Message} (HResult: {ex.HResult})")
+            Finally
+                Try
+                    If Not sostituito AndAlso File.Exists(temporaneo) Then File.Delete(temporaneo)
+                Catch
+                End Try
+            End Try
+            If sostituito Then Return True
+
+            ' Ultima possibilità (cartella in cui non si possono creare file ma il file è modificabile, alcune unità di rete):
+            ' scrittura diretta. A questo punto l'originale non è stato ancora toccato.
+            Try
+                Using fs As New FileStream(percorso, FileMode.Create, FileAccess.Write, FileShare.Read)
+                    fs.Write(byteDaScrivere, 0, byteDaScrivere.Length)
+                    fs.Flush(True)
+                End Using
+                Return True
+            Catch ex As Exception
+                lastException = ex
+                log.ScriviLog($"EditorSystem.ScriviFile - Scrittura diretta non riuscita per '{percorso}': {ex.GetType().Name}: {ex.Message} (HResult: {ex.HResult})")
+            End Try
+        Catch ex As Exception
+            lastException = ex
+            log.ScriviLog($"EditorSystem.ScriviFile - Errore generico per '{percorso}': {ex.Message} (HResult: {ex.HResult})")
+        End Try
+
+        Dim dettaglio As String = If(lastException IsNot Nothing, lastException.Message, "sconosciuto")
+        If TypeOf lastException Is UnauthorizedAccessException OrElse TypeOf lastException Is Security.SecurityException Then
+            MostraMessaggioErroreGUI($"Il file '{percorso}' è protetto e WinGabriel non ha il permesso di modificarlo. Per salvarlo avvia WinGabriel come amministratore.")
+        Else
+            MostraMessaggioErroreGUI($"Errore fatale: Impossibile scrivere il file '{percorso}'. Ultimo errore: {dettaglio}")
+        End If
+        Return False
+    End Function
+
+    ' ---------------------------------------------------------------------------------------------
+    ' Riconoscimento degli elementi RTF che un testo semplice non può conservare.
+    ' Il campo dell'editor è sempre un controllo RTF, anche quando l'utente scrive testo normale (o codice HTML):
+    ' l'avviso "si perderà la formattazione" ha senso solo se nel contenuto ci sono davvero tabelle, elenchi,
+    ' grassetto, immagini, collegamenti ecc. Un RTF che contiene solo testo non perde nulla.
+    ' ---------------------------------------------------------------------------------------------
+    Private Shared ReadOnly DestinazioniIntestazioneRtf As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+        "fonttbl", "colortbl", "stylesheet", "info", "listtable", "listoverridetable", "rsidtbl", "generator",
+        "themedata", "colorschememapping", "datastore", "latentstyles", "xmlnstbl", "pgptbl", "revtbl", "filetbl",
+        "mmathpr", "userprops", "wgrffmtfilter", "fchars", "lchars"}
+
+    ' Parole che indicano una formattazione quando compaiono senza parametro o con parametro diverso da 0 (\b attiva, \b0 disattiva).
+    Private Shared ReadOnly ParoleAttivaDisattivaRtf As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+        "b", "i", "ul", "uld", "uldb", "ulw", "ulth", "ulwave", "strike", "striked", "scaps", "caps", "outl", "shad", "embo", "impr"}
+
+    ' Parole che indicano sempre un elemento che il testo semplice non ha: tabelle, elenchi, immagini e oggetti,
+    ' campi (collegamenti), apice e pedice, allineamento al centro, a destra o giustificato, riquadri.
+    Private Shared ReadOnly ParoleSempreFormattazioneRtf As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase) From {
+        "trowd", "intbl", "pntext", "listtext", "pict", "objdata", "object", "shppict", "field",
+        "super", "sub", "qc", "qr", "qj", "box"}
+
+    Private Shared Function EsLetteraAscii(ByVal c As Char) As Boolean
+        Return (c >= "a"c AndAlso c <= "z"c) OrElse (c >= "A"c AndAlso c <= "Z"c)
+    End Function
+
+    Private Shared Function EsCifra(ByVal c As Char) As Boolean
+        Return c >= "0"c AndAlso c <= "9"c
+    End Function
+
+    ' Legge le lettere di una parola di controllo RTF a partire da "inizio" (dopo la barra rovesciata).
+    Private Shared Function ParolaRtf(ByVal rtf As String, ByVal inizio As Integer) As String
+        Dim fine As Integer = inizio
+        While fine < rtf.Length AndAlso EsLetteraAscii(rtf(fine))
+            fine += 1
+        End While
+        If fine = inizio Then Return String.Empty
+        Return rtf.Substring(inizio, fine - inizio)
+    End Function
+
+    ' Indici della tabella colori che non sono il colore automatico né il nero (\cf0 e il nero non sono formattazione).
+    Private Shared Function ColoriRtfNonPredefiniti(ByVal rtf As String) As HashSet(Of Integer)
+        Dim risultato As New HashSet(Of Integer)()
+        Try
+            Dim m As System.Text.RegularExpressions.Match = System.Text.RegularExpressions.Regex.Match(rtf, "\{\\colortbl([^}]*)\}")
+            If Not m.Success Then Return risultato
+            Dim parti As String() = m.Groups(1).Value.Split(";"c)
+            Dim quanti As Integer = If(parti.Length > 1, parti.Length - 1, parti.Length)
+            For indice As Integer = 0 To quanti - 1
+                Dim r As Integer = 0, g As Integer = 0, b As Integer = 0
+                Dim mr As System.Text.RegularExpressions.Match = System.Text.RegularExpressions.Regex.Match(parti(indice), "\\red(\d+)")
+                Dim mg As System.Text.RegularExpressions.Match = System.Text.RegularExpressions.Regex.Match(parti(indice), "\\green(\d+)")
+                Dim mb As System.Text.RegularExpressions.Match = System.Text.RegularExpressions.Regex.Match(parti(indice), "\\blue(\d+)")
+                If mr.Success AndAlso mg.Success AndAlso mb.Success Then
+                    Integer.TryParse(mr.Groups(1).Value, r)
+                    Integer.TryParse(mg.Groups(1).Value, g)
+                    Integer.TryParse(mb.Groups(1).Value, b)
+                    If r <> 0 OrElse g <> 0 OrElse b <> 0 Then risultato.Add(indice)
                 End If
             Next
-            sb.Append("}")
-            rtfText = sb.ToString()
-            Return True
-        Catch ex As ArgumentNullException
-            log.ScriviLog($"EditorSystem.ConvertToRtf - Errore (ArgumentNullException): {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione a RTF: {ex.Message}")
-            Return False
-        Catch ex As OutOfMemoryException
-            log.ScriviLog($"EditorSystem.ConvertToRtf - Errore (OutOfMemoryException) durante la conversione a RTF: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione a RTF: {ex.Message}")
-            Return False
         Catch ex As Exception
-            log.ScriviLog($"EditorSystem.ConvertToRtf - Errore generico durante la conversione a RTF: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione a RTF: {ex.Message}")
-            Return False
+            log.ScriviLog($"EditorSystem.ColoriRtfNonPredefiniti - {ex.Message}")
         End Try
+        Return risultato
     End Function
 
-    Private Function ConvertFromRtf(ByVal rtf As String, ByRef plainText As String) As Boolean
-        plainText = ""
+    ''' <summary>True se il testo RTF contiene elementi che un file di testo semplice non può conservare.
+    ''' Font e dimensione contano solo se cambiano all'interno del documento: il font e la dimensione di base
+    ''' che il controllo scrive sempre non sono una formattazione dell'utente. Se il contenuto non è RTF
+    ''' o non si riesce ad analizzarlo restituisce False (nessun elemento riconosciuto).</summary>
+    Friend Shared Function RtfHaElementiNonTestuali(ByVal rtf As String) As Boolean
         Try
-            Dim sb As New StringBuilder()
-            Dim inControlWord As Boolean = False
-            Dim unicodeValue As Integer = 0
-            Dim controlWord As String = ""
+            If String.IsNullOrEmpty(rtf) Then Return False
+            If Not rtf.TrimStart().StartsWith("{\rtf", StringComparison.Ordinal) Then Return False
 
-            Dim i As Integer
-            For i = 0 To rtf.Length - 1
+            Dim colori As HashSet(Of Integer) = ColoriRtfNonPredefiniti(rtf)
+            Dim n As Integer = rtf.Length
+            Dim i As Integer = 0
+            Dim profondita As Integer = 0
+            Dim saltaDa As Integer = 0
+            Dim fontBase As Integer = Integer.MinValue
+            Dim dimensioneBase As Integer = Integer.MinValue
+
+            While i < n
                 Dim c As Char = rtf(i)
-                If c = "\"c Then
-                    inControlWord = True
-                    unicodeValue = 0
-                    controlWord = ""
-                ElseIf inControlWord Then
-                    If Char.IsLetterOrDigit(c) OrElse c = "-"c Then
-                        controlWord &= c
-                    Else
-                        inControlWord = False
-                        If controlWord.StartsWith("u") Then
-                            If Integer.TryParse(controlWord.Substring(1), unicodeValue) Then
-                                sb.Append(ChrW(unicodeValue))
-                            Else
-                                sb.Append("\" & controlWord & c)
+
+                If c = "{"c Then
+                    profondita += 1
+                    If saltaDa = 0 AndAlso i + 2 < n AndAlso rtf(i + 1) = "\"c Then
+                        If rtf(i + 2) = "*"c Then
+                            ' Gruppo di destinazione facoltativa: si ignora, tranne le immagini.
+                            If i + 3 < n AndAlso rtf(i + 3) = "\"c Then
+                                Dim nomeDestinazione As String = ParolaRtf(rtf, i + 4)
+                                If String.Equals(nomeDestinazione, "shppict", StringComparison.OrdinalIgnoreCase) OrElse String.Equals(nomeDestinazione, "objdata", StringComparison.OrdinalIgnoreCase) Then Return True
                             End If
+                            saltaDa = profondita
                         Else
-                            sb.Append("\" & controlWord & c)
+                            If DestinazioniIntestazioneRtf.Contains(ParolaRtf(rtf, i + 2)) Then saltaDa = profondita
                         End If
                     End If
-                Else
-                    sb.Append(c)
+                    i += 1
+                    Continue While
                 End If
-            Next
-            plainText = sb.ToString()
-            Return True
-        Catch ex As ArgumentNullException
-            log.ScriviLog($"EditorSystem.ConvertFromRtf - Errore (ArgumentNullException): {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione da RTF: {ex.Message}")
-            Return False
-        Catch ex As FormatException
-            log.ScriviLog($"EditorSystem.ConvertFromRtf - Errore (FormatException) durante la conversione da RTF: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione da RTF: {ex.Message}")
-            Return False
-        Catch ex As OverflowException
-            log.ScriviLog($"EditorSystem.ConvertFromRtf - Errore (OverflowException) durante la conversione da RTF: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione da RTF: {ex.Message}")
+
+                If c = "}"c Then
+                    If profondita = saltaDa Then saltaDa = 0
+                    profondita -= 1
+                    i += 1
+                    Continue While
+                End If
+
+                If c <> "\"c Then
+                    i += 1
+                    Continue While
+                End If
+
+                If i + 1 >= n Then Exit While
+                Dim successivo As Char = rtf(i + 1)
+                If successivo = "\"c OrElse successivo = "{"c OrElse successivo = "}"c Then
+                    i += 2
+                    Continue While
+                End If
+                If successivo = "'"c Then
+                    i += 4
+                    Continue While
+                End If
+                If Not EsLetteraAscii(successivo) Then
+                    i += 2
+                    Continue While
+                End If
+
+                Dim parola As String = ParolaRtf(rtf, i + 1)
+                Dim k As Integer = i + 1 + parola.Length
+                Dim haParametro As Boolean = False
+                Dim parametro As Integer = 0
+                If k < n AndAlso (rtf(k) = "-"c OrElse EsCifra(rtf(k))) Then
+                    Dim inizioNumero As Integer = k
+                    If rtf(k) = "-"c Then k += 1
+                    While k < n AndAlso EsCifra(rtf(k))
+                        k += 1
+                    End While
+                    haParametro = Integer.TryParse(rtf.Substring(inizioNumero, k - inizioNumero), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, parametro)
+                End If
+                If k < n AndAlso rtf(k) = " "c Then k += 1
+                i = k
+
+                If saltaDa <> 0 Then Continue While
+
+                If ParoleSempreFormattazioneRtf.Contains(parola) Then Return True
+                If parola.StartsWith("brdr", StringComparison.OrdinalIgnoreCase) Then Return True
+                If String.Equals(parola, "ls", StringComparison.OrdinalIgnoreCase) AndAlso haParametro Then Return True
+                If ParoleAttivaDisattivaRtf.Contains(parola) AndAlso Not (haParametro AndAlso parametro = 0) Then Return True
+
+                Select Case parola.ToLowerInvariant()
+                    Case "highlight", "cbpat", "chcbpat", "cb", "shading"
+                        If haParametro AndAlso parametro > 0 Then Return True
+                    Case "up", "dn"
+                        If haParametro AndAlso parametro <> 0 Then Return True
+                    Case "cf"
+                        If haParametro AndAlso colori.Contains(parametro) Then Return True
+                    Case "li", "ri", "fi", "lin", "rin"
+                        If haParametro AndAlso parametro <> 0 Then Return True
+                    Case "f"
+                        If haParametro Then
+                            If fontBase = Integer.MinValue Then
+                                fontBase = parametro
+                            ElseIf fontBase <> parametro Then
+                                Return True
+                            End If
+                        End If
+                    Case "fs"
+                        If haParametro Then
+                            If dimensioneBase = Integer.MinValue Then
+                                dimensioneBase = parametro
+                            ElseIf dimensioneBase <> parametro Then
+                                Return True
+                            End If
+                        End If
+                End Select
+            End While
             Return False
         Catch ex As Exception
-            log.ScriviLog($"EditorSystem.ConvertFromRtf - Errore generico durante la conversione da RTF: {ex.Message} (HResult: {ex.HResult})")
-            MostraMessaggioErroreGUI($"Errore durante la conversione da RTF: {ex.Message}")
+            log.ScriviLog($"EditorSystem.RtfHaElementiNonTestuali - {ex.Message}")
             Return False
         End Try
     End Function
-
 End Class

@@ -246,6 +246,86 @@ Public Interface IWGGrigliaPlugin
 End Interface
 
 ''' <summary>
+''' Il pennello con cui un plugin disegna sullo schermo GDI. WinGabriel lo passa ad AlDisegno a ogni ridisegno.
+''' I colori sono rosso, verde e blu da 0 a 255. Il plugin non usa System.Drawing: disegna solo con queste funzioni.
+''' </summary>
+Public Interface IWGPennelloGdi
+
+    ''' <summary>La larghezza dello schermo, in pixel.</summary>
+    ReadOnly Property Larghezza As Integer
+
+    ''' <summary>L'altezza dello schermo, in pixel.</summary>
+    ReadOnly Property Altezza As Integer
+
+    ''' <summary>Riempie tutto lo schermo con il colore dato.</summary>
+    Sub Sfondo(rosso As Integer, verde As Integer, blu As Integer)
+
+    ''' <summary>Un rettangolo pieno. Con i tre colori di bordo (da 0 a 255) si disegna anche il contorno; con -1 il contorno è dello stesso colore.</summary>
+    Sub Rettangolo(x As Integer, y As Integer, larghezza As Integer, altezza As Integer, rosso As Integer, verde As Integer, blu As Integer, Optional bordoRosso As Integer = -1, Optional bordoVerde As Integer = -1, Optional bordoBlu As Integer = -1)
+
+    ''' <summary>Un cerchio pieno, centro e raggio in pixel.</summary>
+    Sub Cerchio(cx As Integer, cy As Integer, raggio As Integer, rosso As Integer, verde As Integer, blu As Integer, Optional bordoRosso As Integer = -1, Optional bordoVerde As Integer = -1, Optional bordoBlu As Integer = -1)
+
+    ''' <summary>Una linea dallo spessore dato (almeno 1 pixel).</summary>
+    Sub Linea(x1 As Integer, y1 As Integer, x2 As Integer, y2 As Integer, rosso As Integer, verde As Integer, blu As Integer, Optional spessore As Integer = 1)
+
+    ''' <summary>Scrive un testo nel rettangolo dato. Con centra il testo sta in mezzo.</summary>
+    Sub Testo(contenuto As String, x As Integer, y As Integer, larghezza As Integer, altezza As Integer, rosso As Integer, verde As Integer, blu As Integer, Optional centra As Boolean = False)
+
+    ''' <summary>Un poligono pieno. x e y hanno lo stesso numero di punti, almeno tre.</summary>
+    Sub Poligono(x As Integer(), y As Integer(), rosso As Integer, verde As Integer, blu As Integer, Optional bordoRosso As Integer = -1, Optional bordoVerde As Integer = -1, Optional bordoBlu As Integer = -1)
+
+End Interface
+
+''' <summary>
+''' Uno schermo disegnato a mano con GDI. Il plugin lo crea con NuovoSchermoGdi, registra
+''' AlDisegno, AlTasto e AlPasso, poi chiama Mostra. La voce legge gli annunci (ParlaAnnuncio). Alt apre le opzioni
+''' aggiunte con AggiungiOpzione, oppure chiama AlOpzioni se è stata impostata.
+''' </summary>
+Public Interface IWGSchermoGdiPlugin
+
+    ''' <summary>Chiamata a ogni ridisegno, con il pennello GDI. Qui si disegna la mappa o il tavolo di gioco.</summary>
+    Property AlDisegno As Action(Of IWGPennelloGdi)
+
+    ''' <summary>
+    ''' Chiamata a ogni tasto. codice è il tasto virtuale di Windows (lo stesso numero di System.Windows.Forms.Keys),
+    ''' premuto è vero in discesa e falso al rilascio. Restituire vero se il plugin ha usato il tasto.
+    ''' </summary>
+    Property AlTasto As Func(Of Integer, Boolean, Boolean)
+
+    ''' <summary>Chiamata a ogni passo del ciclo, con i secondi trascorsi dall'ultimo. Il mondo del gioco avanza qui.</summary>
+    Property AlPasso As Action(Of Double)
+
+    ''' <summary>Chiamata quando si preme Alt. Se manca, si apre il menu delle opzioni aggiunte con AggiungiOpzione.</summary>
+    Property AlOpzioni As Action
+
+    ''' <summary>Chiamata quando lo schermo si chiude.</summary>
+    Property AllaChiusura As Action
+
+    ''' <summary>Vero: il mondo non avanza (un menu è aperto). I tasti non arrivano ad AlTasto.</summary>
+    Property InPausa As Boolean
+
+    ''' <summary>Vero se quel tasto virtuale è tenuto premuto adesso.</summary>
+    Function TastoTenuto(codice As Integer) As Boolean
+
+    ''' <summary>Chiede un ridisegno allo schermo.</summary>
+    Sub Aggiorna()
+
+    ''' <summary>
+    ''' Dice un annuncio con la voce, nella coda dello schermo (gli urgenti tagliano quelli in attesa).
+    ''' Non conta nel limite di Parla dei servizi: serve al ciclo di un gioco.
+    ''' </summary>
+    Sub ParlaAnnuncio(testo As String, Optional urgente As Boolean = False)
+
+    ''' <summary>Aggiunge un'opzione al menu che si apre con Alt, se AlOpzioni non è impostata.</summary>
+    Sub AggiungiOpzione(testo As String, azione As Action)
+
+    Sub Mostra()
+    Sub Chiudi()
+
+End Interface
+
+''' <summary>
 ''' Quello che WinGabriel mette a disposizione di un plugin. Ogni plugin riceve un'istanza sua, in Avvia.
 ''' Le interfacce visive (elenchi, domande, messaggi, campi di testo) sono quelle di WinGabriel, già accessibili: un plugin non deve
 ''' aprire finestre proprie, perché non sarebbero lette dalla voce.
@@ -346,6 +426,12 @@ Public Interface IWGServiziPlugin
 
     ''' <summary>Crea una griglia di elementi (WGGriglia). Non si vede finché non si chiama Mostra.</summary>
     Function NuovaGriglia(titolo As String, voci As IList(Of String)) As IWGGrigliaPlugin
+
+    ''' <summary>
+    ''' Crea uno schermo disegnato a mano con GDI. Non si vede finché non si chiama Mostra. Il plugin disegna con
+    ''' AlDisegno, riceve i tasti con AlTasto e fa avanzare il mondo con AlPasso.
+    ''' </summary>
+    Function NuovoSchermoGdi(titolo As String) As IWGSchermoGdiPlugin
 
     ''' <summary>
     ''' Aggiunge una voce a un qualsiasi menu di WinGabriel, riconosciuto dal titolo (per esempio "Multimedia", "Menu Impostazioni",
@@ -466,6 +552,21 @@ Public Interface IWGServiziPlugin
 
     ''' <summary>Quanto manca allo spegnimento programmato; zero se non ce n'è nessuno.</summary>
     Function SpegnimentoRimanente() As TimeSpan
+
+    ' ---- Suoni ----------------------------------------------------------------------------------------------------------------
+    ' I file WAV stanno nella cartella dei plugin, in suoni\<id del plugin>\ (nome.wav e, se ci sono, nome_2.wav, nome_3.wav...).
+    ' Il plugin non apre i file: li fa suonare WinGabriel. Se un file non c'è, la chiamata non fa niente.
+
+    ''' <summary>
+    ''' Riproduce una volta un suono breve del plugin (per esempio la saliva). Se il nome ha più varianti, ne sceglie una a caso.
+    ''' </summary>
+    Sub Suona(nome As String)
+
+    ''' <summary>
+    ''' Accende o spegne un suono che si ripete (per esempio le ruote della sedia a rotelle mentre viene spinta). Con attivo vero
+    ''' parte, o continua se è già quello; con attivo falso si ferma. Non ricomincia da capo se lo stesso nome è già acceso.
+    ''' </summary>
+    Sub SuonaContinuo(nome As String, attivo As Boolean)
 
 End Interface
 

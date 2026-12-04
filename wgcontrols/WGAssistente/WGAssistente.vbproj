@@ -221,6 +221,11 @@
   <ItemGroup>
     <Compile Include="Voce\AssistenteVocale.vb" />
     <Compile Include="Voce\ComandoVocale.vb" />
+    <Compile Include="Voce\AmbienteRegistrazioneVoce.vb" />
+    <EmbeddedResource Include="Voce\comuni-italiani.db" />
+    <Compile Include="Voce\ImprontaVoce.vb" />
+    <Compile Include="Voce\TestiRegistrazioneVoce.vb" />
+    <Compile Include="Voce\SchermoRegistrazioneVoce.vb" />
     <Compile Include="Voce\InterpreteComandiVocali.vb" />
     <Compile Include="Voce\PreElaborazioneVoce.vb" />
     <Compile Include="Voce\RiduttoreRumore.vb" />
@@ -228,6 +233,14 @@
     <Compile Include="Voce\RilevatoreVoce.vb" />
     <Compile Include="Voce\ScaricamentoModelloLocale.vb" />
     <Compile Include="Voce\TipoComandoVocale.vb" />
+    <Compile Include="Visione\DescrittoreLocale.vb" />
+    <Compile Include="Visione\DescrittoreQwen.vb" />
+    <Compile Include="Visione\DescrizioneAmbiente.vb" />
+    <Compile Include="Visione\FotoAmbiente.vb" />
+    <Compile Include="Visione\ImpostazioniVisione.vb" />
+    <Compile Include="Visione\ModelliVisione.vb" />
+    <Compile Include="Visione\TestiVisione.vb" />
+    <Compile Include="Visione\TokenizzatoreVisione.vb" />
     <Compile Include="My Project\AssemblyInfo.vb" />
   </ItemGroup>
   <ItemGroup>

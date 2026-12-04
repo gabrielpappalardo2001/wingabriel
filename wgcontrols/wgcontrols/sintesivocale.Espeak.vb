@@ -210,7 +210,11 @@ Partial Public Class sintesivocale
     ' Il giro Task.Run più coda comandi aggiungeva il ritardo prima della prima sillaba.
     Private Sub ParlaSubitoEspeak(testo As String, tracciaParole As Boolean)
         Dim motore As WGMotoreEspeak = _motoreEspeak
-        If motore Is Nothing OrElse String.IsNullOrWhiteSpace(testo) Then Return
+        If motore Is Nothing OrElse String.IsNullOrWhiteSpace(testo) Then
+            ' Nessun audio è partito: si spegne il flag, altrimenti il gioco aspetta una voce che non c'è.
+            AzzeraParlato()
+            Return
+        End If
         Dim myMsgId As Integer
         SyncLock _bloccoEspeakComandi
             myMsgId = Interlocked.Increment(currentSapiTestoId)
@@ -240,6 +244,7 @@ Partial Public Class sintesivocale
                          End If
                      Catch ex As Exception
                          log.ScriviLog("ParlaSubitoEspeak: " & ex.Message)
+                         If currentSapiTestoId = myMsgId Then AzzeraParlato()
                      End Try
                  End Sub, masterCts.Token)
     End Sub

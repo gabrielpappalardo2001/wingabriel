@@ -84,6 +84,7 @@
     <Import Include="System.Threading.Tasks" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="IngressoComponente.vb" />
     <Compile Include="MenuNelQuotidiano.vb" />
     <Compile Include="NelQuotidianoApi.vb" />
     <Compile Include="NelQuotidianoAvvisi.vb" />

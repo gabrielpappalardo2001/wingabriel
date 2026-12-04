@@ -235,9 +235,9 @@ final class BattagliaNavale
                 foreach ($da as $l) {
                     $messa = false;
                     for ($t = 0; $t < 300 && !$messa; $t++) {
-                        $o = mt_rand(0, 1) === 1;
-                        $r = mt_rand(0, self::RIGHE - 1);
-                        $c = mt_rand(0, self::COLONNE - 1);
+                        $o = random_int(0, 1) === 1;
+                        $r = random_int(0, self::RIGHE - 1);
+                        $c = random_int(0, self::COLONNE - 1);
                         if (self::puoPosizionare($navi, $distanza, $l, $r, $c, $o)) {
                             $navi[] = ['l' => $l, 'celle' => self::cellePerNave($l, $r, $c, $o), 'colpite' => 0];
                             $messa = true;
@@ -324,7 +324,7 @@ final class BattagliaNavale
             $ev[] = ['per' => null, 'testo' => $st['nomi'][$posto] . ' è pronto.'];
             if ($st['pronto'][0] && $st['pronto'][1]) {
                 $st['fase'] = 'battaglia';
-                $st['turno'] = mt_rand(0, 1);
+                $st['turno'] = random_int(0, 1);
                 $ev[] = ['per' => null, 'testo' => 'La battaglia comincia. Tocca a ' . $st['nomi'][$st['turno']] . '.'];
             }
         } catch (Throwable $e) {

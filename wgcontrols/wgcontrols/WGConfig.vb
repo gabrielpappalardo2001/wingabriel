@@ -20,7 +20,9 @@ Public Class WGConfig
         Private ReadOnly _configFilePath As String
         Private ReadOnly _configFileTmpPath As String
         Private ReadOnly _configFileBakPath As String
-        Private ReadOnly _fileLock As New Object()
+        Private ReadOnly _fileLock As Object
+        ' Vero per l'istanza che lavora sull'archivio cifrato della scuola invece che su un file config.xml.
+        Private ReadOnly _archivio As Boolean
         Private _ultimaModificaFile As DateTime = DateTime.MinValue
         Private _ultimoControllo As Integer
 
@@ -37,7 +39,30 @@ Public Class WGConfig
             End Get
         End Property
 
+        Private Shared _istanzaArchivio As GestoreCondivisoXml
+
+        ''' <summary>Le impostazioni della scuola che non sono di voce o di avvio: stanno nell'archivio cifrato (WGScuolaArchivio).</summary>
+        Public Shared ReadOnly Property Archivio As GestoreCondivisoXml
+            Get
+                If _istanzaArchivio Is Nothing Then
+                    SyncLock _syncRoot
+                        If _istanzaArchivio Is Nothing Then
+                            _istanzaArchivio = New GestoreCondivisoXml(True)
+                        End If
+                    End SyncLock
+                End If
+                Return _istanzaArchivio
+            End Get
+        End Property
+
+        Private Sub New(archivio As Boolean)
+            _archivio = archivio
+            _fileLock = WGDb.WGScuolaArchivio.Blocco
+            _xmlDoc = WGDb.WGScuolaArchivio.Documento()
+        End Sub
+
         Private Sub New()
+            _fileLock = New Object()
             Try
                 Dim baseDir As String = AppDomain.CurrentDomain.BaseDirectory
                 _configFilePath = RisolviPercorsoConfig(baseDir)
@@ -88,6 +113,8 @@ Public Class WGConfig
         Private Shared Function RisolviPercorsoConfig(baseDir As String) As String
             ' la configurazione sta fuori dai dati: nei dati locali dell'utente se il programma è installato, accanto al programma se è portatile
             Dim propria As String = WGDb.WGPercorsiApplicazione.PercorsoConfig()
+            ' In modalità scuola la configurazione è solo quella della scuola: non si segue né si cambia il puntatore del registro.
+            If WGDb.WGScuolaNucleo.Attiva Then Return propria
             Try
                 Dim condiviso As String = ""
                 Using chiave As Microsoft.Win32.RegistryKey = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Software\WinGabriel")
@@ -157,6 +184,10 @@ Public Class WGConfig
         ''' </summary>
         Public Sub RicaricaSeCambiato()
             Try
+                If _archivio Then
+                    WGDb.WGScuolaArchivio.RicaricaSeCambiato()
+                    Return
+                End If
                 Dim adesso As Integer = Environment.TickCount
                 If Math.Abs(adesso - _ultimoControllo) < 300 Then Return
                 _ultimoControllo = adesso
@@ -204,6 +235,10 @@ Public Class WGConfig
 
         Private Sub SalvaAtomico()
             SyncLock _fileLock
+                If _archivio Then
+                    WGDb.WGScuolaArchivio.Salva()
+                    Return
+                End If
                 Try
                     AssicuraRoot()
                     _xmlDoc.Save(_configFileTmpPath)
@@ -432,7 +467,7 @@ Public Class WGConfig
 
         Public Function LeggiValori(id As String) As List(Of String)
             Try
-                Return GestoreCondivisoXml.Istanza.LeggiValoriMultipli(id)
+                Return LeggiValoriMultipli(id)
             Catch ex As Exception
                 log.ScriviLog(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") & Environment.NewLine & "Errore in LeggiValori: " & ex.Message & Environment.NewLine & ex.StackTrace)
                 Return New List(Of String)()
@@ -555,6 +590,8 @@ Public Class WGConfig
         End Function
 
         Public Sub SalvaConfigurazioneEsterna()
+            ' L'archivio cifrato non si esporta in chiaro.
+            If _archivio Then Return
             SyncLock _fileLock
                 Try
                     Dim percorso As String = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "wingabriel", "config", "config.xml")
@@ -572,8 +609,14 @@ Public Class WGConfig
 
     End Class
 
-    Private Shared Function Gestore() As GestoreCondivisoXml
-        Dim g As GestoreCondivisoXml = GestoreCondivisoXml.Istanza
+    ' In modalità scuola le impostazioni diverse da quelle della voce e dell'avvio vanno nell'archivio cifrato; le altre nel config.xml.
+    Private Shared Function Gestore(Optional id As String = Nothing) As GestoreCondivisoXml
+        Dim g As GestoreCondivisoXml
+        If id IsNot Nothing AndAlso WGDb.WGScuolaNucleo.Attiva AndAlso Not WGDb.WGScuolaNucleo.IdInChiaro(id) Then
+            g = GestoreCondivisoXml.Archivio
+        Else
+            g = GestoreCondivisoXml.Istanza
+        End If
         g.RicaricaSeCambiato()
         Return g
     End Function
@@ -583,51 +626,51 @@ Public Class WGConfig
     End Sub
 
     Public Function AggiungiValore(id As String, valore As String) As Boolean
-        Return Gestore().AggiungiValore(id, valore)
+        Return Gestore(id).AggiungiValore(id, valore)
     End Function
 
     Public Function AggiungiValoreMultiplo(id As String, valore As String) As String
-        Return Gestore().AggiungiValoreMultiplo(id, valore)
+        Return Gestore(id).AggiungiValoreMultiplo(id, valore)
     End Function
 
     Public Function AggiungiValori(id As String, ParamArray valori() As String) As List(Of String)
-        Return Gestore().AggiungiValori(id, valori)
+        Return Gestore(id).AggiungiValori(id, valori)
     End Function
 
     Public Function LeggiValoriMultipli(id As String) As List(Of String)
-        Return Gestore().LeggiValoriMultipli(id)
+        Return Gestore(id).LeggiValoriMultipli(id)
     End Function
 
     Public Function LeggiValori(id As String) As List(Of String)
-        Return Gestore().LeggiValori(id)
+        Return Gestore(id).LeggiValori(id)
     End Function
 
     Public Function LeggiValore(id As String, Optional indice As Integer = 0) As String
-        Return Gestore().LeggiValore(id, indice)
+        Return Gestore(id).LeggiValore(id, indice)
     End Function
 
     Public Function SalvaValore(id As String, valore As String) As Boolean
-        Return Gestore().AggiungiValore(id, valore)
+        Return Gestore(id).AggiungiValore(id, valore)
     End Function
 
     Public Sub EliminaValore(id As String)
-        Gestore().EliminaValore(id)
+        Gestore(id).EliminaValore(id)
     End Sub
 
     Public Sub EliminaValoreMultiplo(id As String, valore As String)
-        Gestore().EliminaValoreMultiplo(id, valore)
+        Gestore(id).EliminaValoreMultiplo(id, valore)
     End Sub
 
     Public Sub EliminaValorePerIdAutogenerato(id As String, idAutogenerato As String)
-        Gestore().EliminaValorePerIdAutogenerato(id, idAutogenerato)
+        Gestore(id).EliminaValorePerIdAutogenerato(id, idAutogenerato)
     End Sub
 
     Public Sub ModificaValore(id As String, nuovoValore As String)
-        Gestore().ModificaValore(id, nuovoValore)
+        Gestore(id).ModificaValore(id, nuovoValore)
     End Sub
 
     Public Function EsisteId(id As String) As Boolean
-        Return Gestore().EsisteId(id)
+        Return Gestore(id).EsisteId(id)
     End Function
 
     Public Sub SalvaConfigurazione()

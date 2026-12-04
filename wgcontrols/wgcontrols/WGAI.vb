@@ -89,7 +89,7 @@ Public Class WGAi
         Return Math.Min(CInt(Math.Pow(2, tentativo)), AttesaMassimaTraTentativiSecondi)
     End Function
 
-    Private Shared Sub AttendiLimiteRichiesteTts(coda As Queue(Of DateTime), lockOggetto As Object)
+    Private Shared Async Function AttendiLimiteRichiesteTts(coda As Queue(Of DateTime), lockOggetto As Object) As Task
         Try
             Do
                 Dim daAttendere As TimeSpan = TimeSpan.Zero
@@ -104,12 +104,12 @@ Public Class WGAi
                     End If
                     daAttendere = TimeSpan.FromSeconds(60) - (adesso - coda.Peek())
                 End SyncLock
-                If daAttendere > TimeSpan.Zero Then Thread.Sleep(daAttendere)
+                If daAttendere > TimeSpan.Zero Then Await Task.Delay(daAttendere)
             Loop
         Catch ex As Exception
             log.ScriviLog($"WGAi.AttendiLimiteRichiesteTts: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
         End Try
-    End Sub
+    End Function
 
     Private Const ChiaveConfigDataRichiesteGemini As String = "gemini_richieste_data"
     Private Const ChiaveConfigConteggioRichiesteGemini As String = "gemini_richieste_conteggio"
@@ -327,9 +327,12 @@ Public Class WGAi
 
     Private Shared Function LeggiChiaveApiGemini() As String
         Try
+            If Not WGDb.WGScuolaNucleo.IaConsentita Then Return ""
             Dim cfg As New WGConfig()
             Dim valoreCifrato As String = cfg.LeggiValore(ChiaveConfigApiGemini)
             If String.IsNullOrWhiteSpace(valoreCifrato) Then Return ""
+            ' Formato vecchio: WGDettatura la legge e la riscrive con la protezione nativa.
+            If Not WGDb.WGCifraturaNativa.EProtetto(valoreCifrato) Then Return WGDettatura.LeggiChiaveApiGemini()
             Return DecifraChiaveApi(valoreCifrato)
         Catch ex As Exception
             log.ScriviLog($"WGAi.LeggiChiaveApiGemini: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
@@ -339,9 +342,12 @@ Public Class WGAi
 
     Private Shared Function LeggiChiaveApiGroq() As String
         Try
+            If Not WGDb.WGScuolaNucleo.IaConsentita Then Return ""
             Dim cfg As New WGConfig()
             Dim valoreCifrato As String = cfg.LeggiValore(ChiaveConfigApiGroq)
             If String.IsNullOrWhiteSpace(valoreCifrato) Then Return ""
+            ' Formato vecchio: WGDettatura la legge e la riscrive con la protezione nativa.
+            If Not WGDb.WGCifraturaNativa.EProtetto(valoreCifrato) Then Return WGDettatura.LeggiChiaveApiGroq()
             Return DecifraChiaveApi(valoreCifrato)
         Catch ex As Exception
             log.ScriviLog($"WGAi.LeggiChiaveApiGroq: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
@@ -351,6 +357,10 @@ Public Class WGAi
 
     Public Shared Function ChiaveApiConfigurata(provider As ProviderAi) As Boolean
         Try
+            ' In modalità scuola l'IA è spenta, salvo permesso dell'insegnante: per tutto il programma è come se non fosse configurata.
+            If Not WGDb.WGScuolaNucleo.IaConsentita Then Return False
+            ' Nel programma della scuola il modello è sempre quello di OVHcloud, che non richiede nessuna chiave.
+            If WGDb.WGScuolaNucleo.ProgrammaScuola Then Return provider = ProviderAi.Ovh
             If provider = ProviderAi.Ovh Then Return WGDettatura.ChiaveApiOvhConfigurata()
             If provider = ProviderAi.Horde Then Return WGDettatura.ChiaveApiHordeConfigurata()
             If provider = ProviderAi.Groq Then Return Not String.IsNullOrWhiteSpace(LeggiChiaveApiGroq())
@@ -363,6 +373,8 @@ Public Class WGAi
 
     Public Shared Function AlmenoUnProviderConfigurato() As Boolean
         Try
+            If Not WGDb.WGScuolaNucleo.IaConsentita Then Return False
+            If WGDb.WGScuolaNucleo.ProgrammaScuola Then Return True
             Return Not String.IsNullOrWhiteSpace(LeggiChiaveApiGemini()) OrElse Not String.IsNullOrWhiteSpace(LeggiChiaveApiGroq()) OrElse WGDettatura.ChiaveApiOvhConfigurata() OrElse WGDettatura.ChiaveApiHordeConfigurata()
         Catch ex As Exception
             log.ScriviLog($"WGAi.AlmenoUnProviderConfigurato: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
@@ -372,6 +384,7 @@ Public Class WGAi
 
     Public Shared Function LeggiProviderPreferito() As ProviderAi
         Try
+            If WGDb.WGScuolaNucleo.ProgrammaScuola Then Return ProviderAi.Ovh
             Dim cfg As New WGConfig()
             Dim valore As String = cfg.LeggiValore(ChiaveConfigProviderPreferito)
             If String.Equals(valore, "groq", StringComparison.OrdinalIgnoreCase) Then Return ProviderAi.Groq
@@ -505,7 +518,7 @@ Public Class WGAi
             Dim paroleBlocco As Integer = 0
 
             For Each frase As String In frasi
-                Dim paroleFrase As Integer = frase.Split({" "c}, StringSplitOptions.RemoveEmptyEntries).Length
+                Dim paroleFrase As Integer = frase.Split({" "c, ControlChars.Lf, ControlChars.Cr, ControlChars.Tab}, StringSplitOptions.RemoveEmptyEntries).Length
 
                 If paroleBlocco > 0 AndAlso paroleBlocco + paroleFrase > maxParoleBlocco Then
                     blocchi.Add(blocco.ToString().Trim())
@@ -1020,23 +1033,15 @@ Public Class WGAi
                 End If
             End If
 
-            Dim groqConsentito As Boolean = ChiaveApiConfigurata(ProviderAi.Groq) AndAlso (Not providerSovrascritto.HasValue OrElse providerSovrascritto.Value = ProviderAi.Groq)
-            If groqConsentito AndAlso (esitoGemini Is Nothing OrElse String.IsNullOrEmpty(esitoGemini.Testo)) Then
+            Dim ultimoRisultato As Tuple(Of String, String) = Nothing
+            For Each motore As ProviderAi In New ProviderAi() {ProviderAi.Groq, ProviderAi.Ovh, ProviderAi.Horde}
+                If Not ChiaveApiConfigurata(motore) Then Continue For
+                If providerSovrascritto.HasValue AndAlso providerSovrascritto.Value <> motore Then Continue For
                 If String.IsNullOrWhiteSpace(testoEstratto) Then testoEstratto = EstraiSoloTestoDaFile(percorsoFile)
-                Return Await InviaGroqRiassuntoTestoAsync(testoEstratto, promptCorto)
-            End If
-
-            Dim ovhConsentito As Boolean = ChiaveApiConfigurata(ProviderAi.Ovh) AndAlso (Not providerSovrascritto.HasValue OrElse providerSovrascritto.Value = ProviderAi.Ovh)
-            If ovhConsentito AndAlso (esitoGemini Is Nothing OrElse String.IsNullOrEmpty(esitoGemini.Testo)) Then
-                If String.IsNullOrWhiteSpace(testoEstratto) Then testoEstratto = EstraiSoloTestoDaFile(percorsoFile)
-                Return Await InviaGroqRiassuntoTestoAsync(testoEstratto, promptCorto, ProviderAi.Ovh)
-            End If
-
-            Dim hordeConsentito As Boolean = ChiaveApiConfigurata(ProviderAi.Horde) AndAlso (Not providerSovrascritto.HasValue OrElse providerSovrascritto.Value = ProviderAi.Horde)
-            If hordeConsentito AndAlso (esitoGemini Is Nothing OrElse String.IsNullOrEmpty(esitoGemini.Testo)) Then
-                If String.IsNullOrWhiteSpace(testoEstratto) Then testoEstratto = EstraiSoloTestoDaFile(percorsoFile)
-                Return Await InviaGroqRiassuntoTestoAsync(testoEstratto, promptCorto, ProviderAi.Horde)
-            End If
+                ultimoRisultato = Await InviaGroqRiassuntoTestoAsync(testoEstratto, promptCorto, motore)
+                If RisultatoValido(ultimoRisultato) Then Return ultimoRisultato
+            Next
+            If ultimoRisultato IsNot Nothing Then Return ultimoRisultato
 
             If esitoGemini IsNot Nothing Then Return esitoGemini.ComeTupla()
             Return New Tuple(Of String, String)(Nothing, "Impossibile ottenere il riassunto")
@@ -1087,6 +1092,8 @@ Public Class WGAi
                         Dim xmlDocumento As String = lettore.ReadToEnd()
                         If String.IsNullOrWhiteSpace(xmlDocumento) Then Return ""
                         Dim testo As String = Regex.Replace(xmlDocumento, "<w:tab[^/]*/>", " ")
+                        testo = Regex.Replace(testo, "<w:(?:br|cr)\b[^>]*/>", Environment.NewLine)
+                        testo = Regex.Replace(testo, "</w:tc>", " ")
                         testo = Regex.Replace(testo, "</w:p>", Environment.NewLine)
                         testo = Regex.Replace(testo, "<[^>]+>", "")
                         testo = System.Net.WebUtility.HtmlDecode(testo)
@@ -1522,14 +1529,15 @@ Public Class WGAi
                     Continue For
                 End If
 
-                contenuto = Regex.Replace(contenuto, "^#{1,6}\s+", "")
+                contenuto = Regex.Replace(contenuto, "^(?:#{2,}[ \t]*|#[ \t]+)", "")
                 contenuto = Regex.Replace(contenuto, "^>\s?", "")
                 contenuto = Regex.Replace(contenuto, "^[\-\*\+]\s+", "")
                 righe(i) = spazioIniziale & contenuto
             Next
             risultato = String.Join(Environment.NewLine, righe)
 
-            risultato = risultato.Replace("*", "").Replace("#", "")
+            risultato = risultato.Replace("*", "")
+            risultato = Regex.Replace(risultato, "#{2,}|(?<!\w)#(?!\w)", "")
             risultato = AggiungiACapoDopoPunto(risultato)
 
             Return risultato
@@ -1539,7 +1547,7 @@ Public Class WGAi
         End Try
     End Function
 
-    Private Shared ReadOnly EspressionePuntoFineFrase As New Regex("(?<!\.)(?<!^[ \t]*\d{1,3})(?<!\b(?:sig|sigg|dott|prof|ing|avv|ecc|pag|pagg|es|nr|tel|art|artt|vol|fig|geom|rag|arch|sen|mons|cfr|etc|ca|ss))\.(?!\.)[ \t]*(?=[^\s\d""'»)\]])", RegexOptions.IgnoreCase Or RegexOptions.Multiline Or RegexOptions.Compiled)
+    Private Shared ReadOnly EspressionePuntoFineFrase As New Regex("(?<!\.)(?<!^[ \t]*\d{1,3})(?<!\b(?:sig|sigg|dott|prof|ing|avv|ecc|pag|pagg|es|nr|tel|art|artt|vol|fig|geom|rag|arch|sen|mons|cfr|etc|ca|ss))\.(?!\.)[ \t]+(?=[^\s\d""'»)\]])", RegexOptions.IgnoreCase Or RegexOptions.Multiline Or RegexOptions.Compiled)
 
     Public Shared Function AggiungiACapoDopoPunto(testo As String) As String
         Try
@@ -2218,7 +2226,7 @@ Public Class WGAi
                     Dim eTemporaneo As Boolean = False
                     Dim messaggioErroreTentativo As String = Nothing
 
-                    AttendiLimiteRichiesteTts(_tempiRichiesteTtsGemini, _lockLimiteTtsGemini)
+                    Await AttendiLimiteRichiesteTts(_tempiRichiesteTtsGemini, _lockLimiteTtsGemini)
 
                     Try
                         Using richiesta As New HttpRequestMessage(HttpMethod.Post, url)
@@ -2334,6 +2342,7 @@ Public Class WGAi
             End Using
         Catch ex As Exception
             log.ScriviLog($"WGAi.ScriviFileWav: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
+            Throw
         End Try
     End Sub
 
@@ -2655,9 +2664,9 @@ Public Class WGAi
         Try
             If String.IsNullOrWhiteSpace(testo) Then Return ""
             If Not Regex.IsMatch(testo, "<[a-zA-Z/!][^>]*>") Then Return testo
-            Dim risultato As String = Regex.Replace(testo, "<(script|style|head)[^>]*>.*?</\1>", " ", RegexOptions.IgnoreCase Or RegexOptions.Singleline)
+            Dim risultato As String = Regex.Replace(testo, "<(script|style|head)\b[^>]*>.*?</\1>", " ", RegexOptions.IgnoreCase Or RegexOptions.Singleline)
             risultato = Regex.Replace(risultato, "<!--.*?-->", " ", RegexOptions.Singleline)
-            risultato = Regex.Replace(risultato, "<(br|/p|/div|/h[1-6]|/li|/tr)[^>]*>", vbLf, RegexOptions.IgnoreCase)
+            risultato = Regex.Replace(risultato, "<(br|/p|/div|/h[1-6]|/li|/tr)\b[^>]*>", vbLf, RegexOptions.IgnoreCase)
             risultato = Regex.Replace(risultato, "<[^>]+>", " ")
             risultato = System.Net.WebUtility.HtmlDecode(risultato)
             risultato = Regex.Replace(risultato, "[ \t\u00A0]+", " ")

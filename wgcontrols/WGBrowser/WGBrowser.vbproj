@@ -98,6 +98,7 @@
     <Import Include="System.Threading.Tasks" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="IngressoComponente.vb" />
     <Compile Include="WGAlberoAccessibilita.vb" />
     <Compile Include="WGAriaMonitor.vb" />
     <Compile Include="WGBrowser.vb">
@@ -112,6 +113,7 @@
     <Compile Include="WGLayoutPagina.vb" />
     <Compile Include="WGNavigatoreDOM.vb" />
     <Compile Include="WGPaginaWeb.vb" />
+    <Compile Include="WGEditorNascostoHost.vb" />
     <Compile Include="WGPagineNascoste.vb" />
     <Compile Include="WGSchedaBrowser.vb" />
     <Compile Include="WGSchedaBrowser.WordPress.vb" />
@@ -121,7 +123,6 @@
     <Compile Include="WGSchedaBrowser.Contenuti.vb">
       <DependentUpon>WGSchedaBrowser.vb</DependentUpon>
     </Compile>
-    <Compile Include="WGFormule.vb" />
     <Compile Include="WGSchedaBrowser.Traduzione.vb">
       <DependentUpon>WGSchedaBrowser.vb</DependentUpon>
     </Compile>
@@ -155,6 +156,12 @@
   <ItemGroup>
     <EmbeddedResource Include="WGBrowserAgente.js">
       <LogicalName>WGBrowser.WGBrowserAgente.js</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="WGEditorMotore.js">
+      <LogicalName>WGBrowser.WGEditorMotore.js</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="WGEditorPlugin.html">
+      <LogicalName>WGBrowser.WGEditorPlugin.html</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="My Project\Resources.resx">
       <Generator>VbMyResourcesResXFileCodeGenerator</Generator>

@@ -89,6 +89,7 @@
     <Import Include="System.Threading.Tasks" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="IngressoComponente.vb" />
     <Compile Include="MenuYoutube.vb" />
     <Compile Include="MenuYoutube.Online.vb" />
     <Compile Include="MenuYoutube.Filtri.vb" />

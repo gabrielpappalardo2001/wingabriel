@@ -1162,14 +1162,18 @@ Partial Public Class WGSchedaBrowser
                 inizioSelezione = a
             ElseIf modalita = "back" Then
                 If a > 0 Then
-                    cancellato = testoCampo.Substring(a - 1, 1)
-                    testoCampo = testoCampo.Remove(a - 1, 1)
-                    inizioSelezione = a - 1
+                    Dim n As Integer = 1
+                    If a > 1 AndAlso Char.IsLowSurrogate(testoCampo(a - 1)) AndAlso Char.IsHighSurrogate(testoCampo(a - 2)) Then n = 2
+                    cancellato = testoCampo.Substring(a - n, n)
+                    testoCampo = testoCampo.Remove(a - n, n)
+                    inizioSelezione = a - n
                 End If
             Else
                 If a < testoCampo.Length Then
-                    cancellato = testoCampo.Substring(a, 1)
-                    testoCampo = testoCampo.Remove(a, 1)
+                    Dim n As Integer = 1
+                    If a + 1 < testoCampo.Length AndAlso Char.IsHighSurrogate(testoCampo(a)) AndAlso Char.IsLowSurrogate(testoCampo(a + 1)) Then n = 2
+                    cancellato = testoCampo.Substring(a, n)
+                    testoCampo = testoCampo.Remove(a, n)
                     inizioSelezione = a
                 End If
             End If
@@ -1200,7 +1204,11 @@ Partial Public Class WGSchedaBrowser
             If testoCampo.Length = 0 Then
                 Annuncia("Campo vuoto")
             ElseIf inizioSelezione < testoCampo.Length Then
-                Annuncia(WGCaratteri.NomeCarattere(testoCampo(inizioSelezione), True))
+                If inizioSelezione + 1 < testoCampo.Length AndAlso Char.IsHighSurrogate(testoCampo(inizioSelezione)) AndAlso Char.IsLowSurrogate(testoCampo(inizioSelezione + 1)) Then
+                    Annuncia(testoCampo.Substring(inizioSelezione, 2))
+                Else
+                    Annuncia(WGCaratteri.NomeCarattere(testoCampo(inizioSelezione), True))
+                End If
             Else
                 Annuncia("Fine testo")
             End If
@@ -1482,16 +1490,22 @@ Partial Public Class WGSchedaBrowser
     Private Async Function InviaTabAsync(indietro As Boolean) As Task
         Try
             Dim riga As RigaVirtuale = _cursore.RigaCorrente
+            Dim spostato As Boolean = False
             If Not inCampoTesto AndAlso Not inCasellaCombinata AndAlso riga IsNot Nothing Then
                 idFocusDaIgnorare = riga.IdDaAttivare
                 sessioneFocusDaIgnorare = riga.Sessione
                 ignoraFocusFino = DateTime.Now.AddMilliseconds(800)
-                Await _cdp.PreparaTabAsync(riga)
+                spostato = Await _cdp.PreparaTabAsync(riga, indietro)
+                ' il focus è già sul campo giusto: con un elemento senza focus (etichetta, testo) il Tab nativo salterebbe il campo
+                If spostato Then
+                    idFocusDaIgnorare = 0
+                    ignoraFocusFino = DateTime.MinValue
+                End If
             End If
             _cdp.SessioneCampo = Nothing
             attesaFocusUtenteFino = DateTime.Now.AddMilliseconds(1500)
             _cdp.ImpostaFocusMotore(True)
-            _cdp.InviaTasto(WGCdpInterazione.VK_TAB, 9, If(indietro, ModificatoriInput.Shift, ModificatoriInput.Nessuno))
+            If Not spostato Then _cdp.InviaTasto(WGCdpInterazione.VK_TAB, 9, If(indietro, ModificatoriInput.Shift, ModificatoriInput.Nessuno))
         Catch ex As Exception
             log.ScriviLog("WGSchedaBrowser.InviaTabAsync: " & ex.Message)
         End Try

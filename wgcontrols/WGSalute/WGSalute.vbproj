@@ -109,6 +109,7 @@
     <Import Include="System.Threading.Tasks" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="IngressoComponente.vb" />
     <Compile Include="CLSDatabase.vb" />
     <Compile Include="CLSFarmacia.vb" />
     <Compile Include="MenuFarmacia.vb" />

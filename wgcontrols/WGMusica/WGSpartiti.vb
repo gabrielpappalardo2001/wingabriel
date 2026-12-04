@@ -93,12 +93,6 @@ Public NotInheritable Class Spartito
         Return Battute(Math.Max(0, Math.Min(Battute.Count - 1, numero - 1)))
     End Function
 
-    ''' <summary>Dal nome della parte (violino, flauto, chitarra...) al numero dello strumento General MIDI.</summary>
-    Friend Shared Function ProgrammaDalNome(nome As String) As Integer
-        Dim p As Integer = ProgrammaDalNomeNoto(nome)
-        Return If(p >= 0, p, 0)
-    End Function
-
     ''' <summary>
     ''' Lo strumento General MIDI (da 0 a 127) che il nome di una parte fa pensare, in italiano, inglese, tedesco o francese
     ''' (anche al plurale: "Flauti", "Violins", "Hörner"); -1 se il nome non è di uno strumento che conosciamo.

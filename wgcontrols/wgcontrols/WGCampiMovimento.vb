@@ -1099,12 +1099,6 @@ Public Class WGCampiMovimento
 
     Private Shared _rientroDaTastieraTouch As Boolean = False
 
-    Public Shared ReadOnly Property RientroDaTastieraTouchInCorso As Boolean
-        Get
-            Return _rientroDaTastieraTouch
-        End Get
-    End Property
-
     Private Sub RiprendiFuocoDallaTastiera()
         Try
             If Me.IsDisposed OrElse Me.Disposing Then Return

@@ -290,7 +290,7 @@ Public Class WGGestoreBrowser
             menu.aggiungi("Siti esclusi dal blocco della pubblicità: " & If(esclusi = 0, "nessuno", esclusi.ToString()), Sub(s, e) MostraSitiEsclusi())
             menu.aggiungi("Cronologia: " & If(WGImpostazioniBrowser.SalvaCronologia, "attiva", "disattivata"), Sub(s, e) ScegliCronologia())
             menu.aggiungi("Lingua delle pagine: " & WGImpostazioniBrowser.NomeLinguaPagine(), Sub(s, e) ScegliLinguaPagine())
-            menu.aggiungi("Apri i link di WinGabriel, come quelli delle e-mail e dei campi, con: " & NomeBrowserLink(impostazioniComuni.BrowserPreferito), Sub(s, e) ScegliBrowserLink())
+            menu.aggiungi("Scelta del browser predefinito: " & NomeBrowserLink(impostazioniComuni.BrowserPreferito), Sub(s, e) ScegliBrowserLink())
             menu.aggiungi("Pagine in un'altra lingua: " & WGImpostazioniBrowser.NomeModoTraduzione(), Sub(s, e) ScegliModoTraduzione())
             Dim nonTradotti As Integer = WGImpostazioniBrowser.SitiNonTradotti().Count
             menu.aggiungi("Siti da non tradurre: " & If(nonTradotti = 0, "nessuno", nonTradotti.ToString()), Sub(s, e) MostraSitiNonTradotti())
@@ -514,7 +514,7 @@ Public Class WGGestoreBrowser
                                                                                                                          Try
                                                                                                                              Dim nuove As New WGImpostazioniComuni()
                                                                                                                              nuove.BrowserPreferito = valore
-                                                                                                                             Annuncia("I link di WinGabriel verranno aperti con " & NomeBrowserLink(valore))
+                                                                                                                             Annuncia("Il browser predefinito di WinGabriel è " & NomeBrowserLink(valore) & ". Con questo si aprono i link, come quelli delle e-mail e dei campi.")
                                                                                                                              MostraConfigurazione(4)
                                                                                                                          Catch exScelta As Exception
                                                                                                                              _log.ScriviLog("WGGestoreBrowser.ScegliBrowserLink scelta: " & exScelta.ToString())
@@ -522,7 +522,7 @@ Public Class WGGestoreBrowser
                                                                                                                      End Sub)
             Next
             menu.posiziona(posizione)
-            menu.avvia("Apertura dei link di WinGabriel", True)
+            menu.avvia("Scelta del browser predefinito", True)
         Catch ex As Exception
             _log.ScriviLog("WGGestoreBrowser.ScegliBrowserLink: " & ex.ToString())
         End Try

@@ -1,0 +1,53 @@
+﻿Lo scanner
+
+Nel {menu} trovi la voce "Scanner", posizionata dopo "Multimedia". Serve per acquisire documenti cartacei da uno scanner collegato al computer o in rete.
+
+Il menu "Scanner" ha due voci: "Nuova scansione", che è la prima, e "Configurazione". La configurazione si trova anche in Impostazioni, Applicazioni, Scanner.
+
+Sono compatibili gli scanner collegati al computer e quelli in rete, comprese molte stampanti multifunzione. Quelli in rete vengono individuati automaticamente oppure si aggiungono specificando l'indirizzo.
+
+Nuova scansione
+
+Se hai già scelto uno scanner, la scansione parte subito. Altrimenti, se c'è un solo scanner viene utilizzato quello. Se ce n'è più d'uno, selezionalo da un elenco.
+
+Il menu dello scanner ha in fondo "Aggiungi scanner in rete", che richiede l'indirizzo dello scanner. Questa voce è presente anche quando non viene rilevato alcuno scanner.
+
+Durante l'acquisizione la schermata dice cosa sta succedendo, mostrando messaggi come "Ricerca degli scanner in corso" o "Preparazione della scansione in corso". Se non c'è alcuno scanner acceso e collegato, un messaggio lo segnala.
+
+Se qualcosa va storto la voce comunica l'errore: alimentatore senza fogli, foglio inceppato, scanner spento o scollegato, scanner occupato, coperchio aperto.
+
+Scansione
+
+Terminata la scansione si apre un menu intitolato "Scansione". In presenza di più pagine ascolti "Scansione di" seguito dal numero di pagine e dalla parola "pagine". In questo menu trovi tre scelte.
+
+"Riconosci il testo": estrae il testo dall'immagine. Al termine, il testo si apre in un documento Word, con le tabelle riconosciute come tali. Se non è possibile creare il documento Word, il testo viene visualizzato nel campo "Testo della scansione". Se non è presente del testo, un messaggio dice "Nessun testo trovato nella scansione".
+
+"Salva l'immagine": salva l'immagine nella cartella impostata nella configurazione, nel formato stabilito. Se le pagine sono più d'una, la voce diventa "Salva le immagini". Un messaggio indica dove sono state salvate.
+
+"Nuova scansione": aggiunge una nuova scansione in coda a quelle già effettuate. Il salvataggio e il riconoscimento del testo utilizzano tutte le pagine, nell'ordine in cui sono state acquisite.
+
+Configurazione
+
+Nel menu "Configurazione" ogni voce apre un elenco di opzioni, con quella attualmente attiva già selezionata. Le voci variano in base alle funzioni supportate dallo scanner selezionato, che WinGabriel rileva al momento della scelta.
+
+"Scanner": l'elenco degli scanner rilevati; in fondo trovi "Aggiungi scanner in rete".
+
+"Risoluzione": è presente solo se lo scanner offre più opzioni; si misura in punti per pollice.
+
+"Colore": a colori, in toni di grigio, in bianco e nero; è presente solo se lo scanner offre più modalità.
+
+"Alimentatore": è presente solo se lo scanner ne è dotato. Quando è attivato vengono acquisiti tutti i fogli presenti nell'alimentatore; quando è disattivato viene letto il foglio posizionato sul piano di vetro.
+
+"Formato": PDF, PNG o JPEG.
+
+"Cartella": la cartella di destinazione in cui vengono salvate le scansioni.
+
+Riconoscimento caratteri
+
+In Impostazioni è presente la voce "Riconoscimento caratteri", che permette di scegliere il motore di riconoscimento ottico per la lettura del testo nelle immagini. Lo stesso sistema di riconoscimento è impiegato anche in altre sezioni di WinGabriel, ad esempio per leggere il testo delle immagini nel browser.
+
+PaddleOCR è il sistema predefinito. Opera direttamente sul computer, riconosce circa cinquanta lingue, legge le tabelle e le inserisce come tabelle nel documento Word. I modelli di PaddleOCR sono file di grandi dimensioni, circa 180 megabyte, che il centro di controllo scarica automaticamente.
+
+Tesseract rappresenta un'ulteriore opzione disponibile.
+
+Gemini è presente solo se è stata inserita la chiave di Gemini.

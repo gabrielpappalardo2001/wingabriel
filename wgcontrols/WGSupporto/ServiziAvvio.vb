@@ -41,7 +41,12 @@ Module ServiziAvvio
 
     Friend ReadOnly log As New wgcontrols.Logger()
 
-    Friend Const APP_NOME_AGGIORNAMENTI As String = "wingabriel"
+    ' WinGabriel e WGScuola hanno rilasci separati: il prodotto è quello del programma che gira.
+    Friend ReadOnly Property APP_NOME_AGGIORNAMENTI As String
+        Get
+            Return If(WGDb.WGScuolaNucleo.ProgrammaScuola, "wgscuola", "wingabriel")
+        End Get
+    End Property
 
     Friend Const ID_CONFIG_CANALE_AGGIORNAMENTI As String = "canale_aggiornamenti"
 

@@ -117,17 +117,6 @@ Public NotInheritable Class UscitaBassaLatenza
         End Get
     End Property
 
-    ''' <summary>La latenza che Windows dichiara per il flusso, in millisecondi (il tempo che il suono passa dentro Windows).</summary>
-    Public ReadOnly Property LatenzaFlussoMs As Double
-        Get
-            Try
-                Return _cliente.GetStreamLatency() / 10000.0
-            Catch
-                Return 0.0
-            End Try
-        End Get
-    End Property
-
     ''' <summary>Quanti fotogrammi entrano nel buffer di Windows.</summary>
     Public ReadOnly Property DimensioneBuffer As UInteger
         Get
@@ -135,37 +124,9 @@ Public NotInheritable Class UscitaBassaLatenza
         End Get
     End Property
 
-    ''' <summary>Quanti fotogrammi in media erano già in coda, per Windows, ogni volta che si è riempito il buffer: quelli sono la latenza che si aggiunge al periodo.</summary>
-    Public ReadOnly Property MediaInCoda As Double
-        Get
-            Dim c As Long = Interlocked.Read(_cicli)
-            Return If(c = 0, 0.0, Interlocked.Read(_sommaInCoda) / CDbl(c))
-        End Get
-    End Property
-
-    Public ReadOnly Property MassimoInCoda As UInteger
-        Get
-            Return _massimoInCoda
-        End Get
-    End Property
-
-    ''' <summary>Quante volte il buffer era già vuoto quando si è tornati a riempirlo: ogni volta è uno scatto nel suono.</summary>
-    Public ReadOnly Property BufferVuoti As Long
-        Get
-            Return Interlocked.Read(_bufferVuoti)
-        End Get
-    End Property
-
     Public ReadOnly Property Cicli As Long
         Get
             Return Interlocked.Read(_cicli)
-        End Get
-    End Property
-
-    ''' <summary>Il periodo del buffer in fotogrammi (a 48000 Hz, 128 sono 2,7 millisecondi).</summary>
-    Public ReadOnly Property PeriodoFotogrammi As UInteger
-        Get
-            Return _periodoFotogrammi
         End Get
     End Property
 
@@ -304,7 +265,8 @@ Public NotInheritable Class UscitaBassaLatenza
                 _render.ReleaseBuffer(liberi, 0)
             End While
         Catch ex As Exception
-            log.ScriviLog("UscitaBassaLatenza.Ciclo: " & ex.Message)
+            ' 0x88890004 (AUDCLNT_E_DEVICE_INVALIDATED) è il cambio di scheda audio: non è un errore, si riapre e basta
+            If ex.HResult <> &H88890004 Then log.ScriviLog("UscitaBassaLatenza.Ciclo: " & ex.Message)
             ' la scheda audio è cambiata (cuffie collegate o scollegate, dispositivo predefinito diverso) e il flusso non vale più:
             ' chi ha aperto l'uscita lo avvisa e la riapre sul dispositivo nuovo; senza, il suono resterebbe muto fino al riavvio
             If _attivo Then

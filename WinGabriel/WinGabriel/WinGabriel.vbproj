@@ -13,8 +13,8 @@
     <FileAlignment>512</FileAlignment>
     <MyType>WindowsFormsWithCustomSubMain</MyType>
     <TargetFrameworkVersion>v4.8.1</TargetFrameworkVersion>
-    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
-    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
+    <!-- I reindirizzamenti stanno tutti in App.config, a mano: quelli generati portavano System.Net.Http alla 4.2.0.0, che sul computer non c'è (c'è la 4.0.0.0). -->
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
     <Deterministic>true</Deterministic>
     <TargetFrameworkProfile />
     <NuGetPackageImportStamp>
@@ -292,6 +292,25 @@
     </None>
     <None Include="..\..\wgcontrols\WGCifraturaNativa\bin\WGCifratura64.dll">
       <Link>WGCifratura64.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <!-- Il motore nativo del registratore per intonare la voce sulla canzone (WORLD), a 32 e a 64 bit. -->
+    <None Include="..\..\wgcontrols\WGVoceNativa\bin\WGVoce32.dll">
+      <Link>WGVoce32.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\..\wgcontrols\WGVoceNativa\bin\WGVoce64.dll">
+      <Link>WGVoce64.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <!-- ONNX Runtime nativo, della stessa versione della libreria gestita (Microsoft.ML.OnnxRuntime 1.32.0): con una nativa più vecchia l'assistente
+         vocale non parte ("onnxruntime.dll del programma è in versione ..."). Sta in runtimes\win-x64\native, dove la cerca il programma. -->
+    <None Include="..\..\wgcontrols\packages\Microsoft.ML.OnnxRuntime.1.32.0\runtimes\win-x64\native\onnxruntime.dll">
+      <Link>runtimes\win-x64\native\onnxruntime.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <None Include="..\..\wgcontrols\packages\Microsoft.ML.OnnxRuntime.1.32.0\runtimes\win-x64\native\onnxruntime_providers_shared.dll">
+      <Link>runtimes\win-x64\native\onnxruntime_providers_shared.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <!-- Braille: liblouis (la stessa libreria di NVDA, LGPL), a 64 e a 32 bit, e le sue tabelle, in braille\ accanto al programma. -->

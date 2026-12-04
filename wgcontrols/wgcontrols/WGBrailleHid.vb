@@ -258,18 +258,16 @@ Friend NotInheritable Class WGBrailleHid
 
     ''' <summary>Apre il dispositivo e ne legge le caratteristiche. Restituisce Nothing se non e' una barra utilizzabile.</summary>
     Public Shared Function Prova(c As CandidatoBraille) As WGBrailleHid
-        Dim logS As New Logger()
         Dim barra As New WGBrailleHid()
         Try
             If barra.Apri(c) Then Return barra
             barra.Dispose()
             Return Nothing
         Catch ex As Exception
-            logS.ScriviLog("WGBrailleHid.Prova " & c.ToString() & ": " & ex.Message)
+            ' Nessuna barra su questo dispositivo: è normale, non si scrive niente nel registro.
             Try
                 barra.Dispose()
             Catch ex2 As Exception
-                logS.ScriviLog("WGBrailleHid.Prova (chiusura): " & ex2.Message)
             End Try
             Return Nothing
         End Try
@@ -284,10 +282,7 @@ Friend NotInheritable Class WGBrailleHid
             ' Due maniglie: una resta ferma in lettura, l'altra serve a scrivere (con una sola, le letture bloccherebbero le scritture).
             _lettura = CreateFile(c.Percorso, &HC0000000UI, 3UI, IntPtr.Zero, 3UI, 0UI, IntPtr.Zero)
             _scrittura = CreateFile(c.Percorso, &HC0000000UI, 3UI, IntPtr.Zero, 3UI, 0UI, IntPtr.Zero)
-            If _lettura = INVALID OrElse _scrittura = INVALID Then
-                log.ScriviLog("WGBrailleHid: apertura fallita, errore " & Marshal.GetLastWin32Error().ToString())
-                Return False
-            End If
+            If _lettura = INVALID OrElse _scrittura = INVALID Then Return False
             If Not HidD_GetPreparsedData(_lettura, _preparsed) Then Return False
             Dim caps As IntPtr = Marshal.AllocHGlobal(64)
             Try
@@ -305,7 +300,7 @@ Friend NotInheritable Class WGBrailleHid
             _thread.Start()
             Return True
         Catch ex As Exception
-            log.ScriviLog("WGBrailleHid.Apri: " & ex.Message)
+            ' Dispositivo che non è una barra braille: non si scrive niente nel registro.
             Return False
         End Try
     End Function

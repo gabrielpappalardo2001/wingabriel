@@ -59,6 +59,7 @@ Public Enum StatoOperazioneCorrente
     RiconoscimentoSpartiti
     ScaricamentoModelli
     ScaricamentoYoutube
+    Cloud
 End Enum
 
 Public Enum TipoOperazioneFile
@@ -108,7 +109,6 @@ Public Class WGCentroDiControllo
     Private _titoloLibroTestoCorrente As String
     Private Shared _istanza As WGCentroDiControllo
     Private Shared ReadOnly _lock As New Object()
-    Private Shared ReadOnly _lockCoda As New Object()
     Private _log As New wgcontrols.Logger()
     Private _uiContext As SynchronizationContext
 
@@ -174,10 +174,6 @@ Public Class WGCentroDiControllo
     Private Const FOF_NOCONFIRMATION As UShort = &H10US
     Private Const FOF_ALLOWUNDO As UShort = &H40US
     Private Const FOF_NOERRORUI As UShort = &H400US
-
-    <DllImport("kernel32.dll", SetLastError:=True, CharSet:=CharSet.Auto)>
-    Private Shared Function CreateDirectoryNativa(lpPathName As String, lpSecurityAttributes As IntPtr) As Boolean
-    End Function
 
     <DllImport("kernel32.dll", CharSet:=CharSet.Unicode, SetLastError:=True, EntryPoint:="GetFileAttributesW")>
     Private Shared Function GetFileAttributesNativo(lpFileName As String) As UInteger
@@ -877,15 +873,6 @@ Public Class WGCentroDiControllo
         Public Genere As String
     End Structure
 
-    Private Class GitHubAsset
-        Public Property name As String
-        Public Property browser_download_url As String
-    End Class
-
-    Private Class GitHubRelease
-        Public Property assets As List(Of GitHubAsset)
-    End Class
-
     Private Class ErroreCopiaIrreversibile
         Inherits Exception
         Public Sub New(messaggio As String, interna As Exception)
@@ -1040,10 +1027,8 @@ Public Class WGCentroDiControllo
             _uiContext = SynchronizationContext.Current
             _statoDownloadDipendenzeHttp = New StatoDownloadHttp(_log)
 
-            Dim pathDati As String = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, CARTELLA_DATI_LIBRI)
-            If Not Directory.Exists(pathDati) Then
-                Directory.CreateDirectory(pathDati)
-            End If
+            ' WinGabriel Scuola non scarica programmi (yt-dlp, ffmpeg, 7z...) e non crea cartelle accanto al programma.
+            If WGDb.WGScuolaNucleo.ProgrammaScuola Then Return
 
             Dim tDownload As New Thread(AddressOf ControllaEScaricaDipendenze)
             tDownload.IsBackground = True
@@ -1157,7 +1142,10 @@ Public Class WGCentroDiControllo
             Dim contenitore As WGContenitore = WGContenitore.Istanza
             If contenitore Is Nothing OrElse contenitore.IsDisposed Then Return
 
-            If t = ElementType.StreamTv OrElse t = ElementType.YouTube Then
+            If t = ElementType.YouTube Then
+                ' Il video di YouTube lo mostra il lettore di YouTube (AgganciaYoutubeAudioAPannello), non mpv.
+                _mpv.AllegaAFinestra(IntPtr.Zero)
+            ElseIf t = ElementType.StreamTv Then
                 Dim handlePannello As IntPtr = contenitore.OttieniHandlePannelloVideo()
                 If handlePannello <> IntPtr.Zero Then
                     contenitore.MostraPannelloVideo()
@@ -1208,10 +1196,13 @@ Public Class WGCentroDiControllo
             _descrizioneOperazioneCorrente = TestoOperazioneAudio()
             AggiornaAgganciamentoVideoAudio()
 
+            ' mpv suona file, radio e canali TV; i video di YouTube passano dal lettore di YouTube del programma.
+            If el.tipo <> ElementType.YouTube Then FermaYoutubeAudio()
+
             Select Case el.tipo
                 Case ElementType.YouTube
                     _mpv.FermaRiproduzione()
-                    _mpv.RiproduciVideoYoutube(el.path)
+                    AvviaYoutubeAudio(el.path)
                 Case ElementType.StreamTv
                     _mpv.PreparaNuovoCaricamento()
                     _mpv.RiproduciStreamTv(el.path, el.userAgent, el.referer, el.headersExtra)
@@ -1229,12 +1220,21 @@ Public Class WGCentroDiControllo
         End Try
     End Sub
 
+    ''' <summary>
+    ''' Chiude l'ascolto in sottofondo. Con fermaMpv a falso il suono continua finché non parte il successivo (passaggio senza
+    ''' interruzioni): chi lo chiede si occupa di fermarlo.
+    ''' </summary>
     Public Sub TerminaAscoltoAudio()
+        TerminaAscoltoAudio(True)
+    End Sub
+
+    Public Sub TerminaAscoltoAudio(fermaMpv As Boolean)
         Try
             If _mpv IsNot Nothing Then
-                _mpv.StopPlayback()
+                If fermaMpv Then _mpv.StopPlayback()
                 RemoveHandler _mpv.EndFile, AddressOf GestisciFineTraccia
             End If
+            If fermaMpv Then FermaYoutubeAudio() Else RimandaYoutubeAudio()
             _inEsecuzioneAudio = False
             _elementiAudio.Clear()
             _indiceAudio = -1
@@ -1297,30 +1297,60 @@ Public Class WGCentroDiControllo
     Private Shared ReadOnly _logStatico As New wgcontrols.Logger()
 
     ''' <summary>C'è un ascolto del centro di controllo (brani o radio).</summary>
-    Friend ReadOnly Property AscoltoInCorso As Boolean
+    Public ReadOnly Property AscoltoInCorso As Boolean
         Get
             Return _inEsecuzioneAudio AndAlso _mpv IsNot Nothing
         End Get
     End Property
 
-    Friend ReadOnly Property AscoltoInPausa As Boolean
+    Public ReadOnly Property AscoltoInPausa As Boolean
         Get
             Try
-                Return _mpv IsNot Nothing AndAlso _mpv.IsPaused
+                Return AudioInPausa()
             Catch
                 Return False
             End Try
         End Get
     End Property
 
-    Friend Function DescrizioneAscolto() As String
-        Try
-            Return If(AscoltoInCorso, TestoOperazioneAudio(), "")
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return ""
-        End Try
-    End Function
+    ''' <summary>Il centro di controllo sta riproducendo una radio (non un brano né un canale TV).</summary>
+    Public ReadOnly Property RadioInAscolto As Boolean
+        Get
+            Try
+                If Not AscoltoInCorso Then Return False
+                If _indiceAudio < 0 OrElse _indiceAudio >= _elementiAudio.Count Then Return False
+                Return _elementiAudio(_indiceAudio).tipo = ElementType.WebRadio
+            Catch
+                Return False
+            End Try
+        End Get
+    End Property
+
+    ''' <summary>Nome della radio in ascolto, vuoto se non c'è nessuna radio.</summary>
+    Public ReadOnly Property NomeRadioInAscolto As String
+        Get
+            Try
+                If Not RadioInAscolto Then Return ""
+                Dim el As elemento = _elementiAudio(_indiceAudio)
+                If Not String.IsNullOrWhiteSpace(el.nome) Then Return el.nome
+                Return "Radio"
+            Catch
+                Return ""
+            End Try
+        End Get
+    End Property
+
+    ''' <summary>Indirizzo della radio in ascolto, vuoto se non c'è nessuna radio.</summary>
+    Public ReadOnly Property UrlRadioInAscolto As String
+        Get
+            Try
+                If Not RadioInAscolto Then Return ""
+                Return _elementiAudio(_indiceAudio).path
+            Catch
+                Return ""
+            End Try
+        End Get
+    End Property
 
     ''' <summary>Brano precedente: dell'ascolto del centro di controllo, altrimenti del lettore di sistema.</summary>
     Friend Sub BranoPrecedente()
@@ -1379,17 +1409,37 @@ Public Class WGCentroDiControllo
     public Sub PlayPausa()
         Try
             If _mpv Is Nothing Then Return
-            If _mpv.IsPaused Then
+            If AudioInPausa() Then
                 If EStreamLiveCorrente() Then
                     GestisciRiproduzione()
                 Else
-                    _mpv.Riproduci()
+                    RiprendiAudio()
                 End If
             Else
-                _mpv.Pausa()
+                PausaAudio()
             End If
         Catch ex As Exception
             _log.ScriviLog(ex.ToString())
+        End Try
+    End Sub
+
+    ''' <summary>Alza il volume dell'ascolto del centro di controllo di cinque punti.</summary>
+    Public Sub AlzaVolumeAscolto()
+        Try
+            If Not _inEsecuzioneAudio OrElse _mpv Is Nothing Then Return
+            CambiaVolumeAudio(5)
+        Catch ex As Exception
+            _log.ScriviLog("AlzaVolumeAscolto: " & ex.ToString())
+        End Try
+    End Sub
+
+    ''' <summary>Abbassa il volume dell'ascolto del centro di controllo di cinque punti.</summary>
+    Public Sub AbbassaVolumeAscolto()
+        Try
+            If Not _inEsecuzioneAudio OrElse _mpv Is Nothing Then Return
+            CambiaVolumeAudio(-5)
+        Catch ex As Exception
+            _log.ScriviLog("AbbassaVolumeAscolto: " & ex.ToString())
         End Try
     End Sub
 
@@ -1461,9 +1511,9 @@ Public Class WGCentroDiControllo
         Try
             If Not _inEsecuzioneAudio OrElse _mpv Is Nothing Then Return False
             If EStreamLiveCorrente() Then Return False
-            Dim durata As Double = _mpv.Durata.TotalSeconds
+            Dim durata As Double = DurataAudioSecondi()
             If durata <= 1 Then Return False
-            Dim posizione As Double = _mpv.PosizioneTemporale.TotalSeconds
+            Dim posizione As Double = PosizioneAudioSecondi()
             If durata - posizione > 1 Then Return False
             If _indiceAudio < _elementiAudio.Count - 1 Then Return False
             Return True
@@ -1480,7 +1530,7 @@ Public Class WGCentroDiControllo
             If CiSonoLavoriDiTipo(StatoOperazioneCorrente.Video) Then Return StatoOperazioneCorrente.Video
             If CiSonoOperazioniArchivioInCorso() Then Return StatoOperazioneCorrente.Archivio
             If CiSonoLavoriDiTipo(StatoOperazioneCorrente.LibriVox) Then Return StatoOperazioneCorrente.LibriVox
-            If _inEsecuzioneAudio AndAlso Not AscoltoGiaFinito() Then Return StatoOperazioneCorrente.Audio
+            If _inEsecuzioneAudio AndAlso Not AscoltoInPausa AndAlso Not AscoltoGiaFinito() Then Return StatoOperazioneCorrente.Audio
             If CiSonoLavoriDiTipo(StatoOperazioneCorrente.Bluetooth) Then Return StatoOperazioneCorrente.Bluetooth
             If _inDownloadDipendenze Then Return StatoOperazioneCorrente.DownloadDipendenze
             If CiSonoLavoriDiTipo(StatoOperazioneCorrente.Testi) Then Return StatoOperazioneCorrente.Testi
@@ -1490,6 +1540,7 @@ Public Class WGCentroDiControllo
             If CiSonoLavoriDiTipo(StatoOperazioneCorrente.RiconoscimentoSpartiti) Then Return StatoOperazioneCorrente.RiconoscimentoSpartiti
             If CiSonoLavoriDiTipo(StatoOperazioneCorrente.ScaricamentoModelli) Then Return StatoOperazioneCorrente.ScaricamentoModelli
             If CiSonoLavoriDiTipo(StatoOperazioneCorrente.ScaricamentoYoutube) Then Return StatoOperazioneCorrente.ScaricamentoYoutube
+            If CiSonoLavoriDiTipo(StatoOperazioneCorrente.Cloud) Then Return StatoOperazioneCorrente.Cloud
             Return StatoOperazioneCorrente.Nessuna
         Catch ex As Exception
             _log.ScriviLog(ex.ToString())
@@ -1741,26 +1792,6 @@ Public Class WGCentroDiControllo
         End Try
     End Sub
 
-    Public Sub RimuoviVoceMenu(nomeVoce As String)
-        Try
-            Dim voce As VoceEsterna = _vociEsterne.FirstOrDefault(Function(v) v.Nome = nomeVoce)
-            If Not String.IsNullOrEmpty(voce.Nome) Then
-                _vociEsterne.Remove(voce)
-            End If
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Public Function CiSonoOperazioniInCorso() As Boolean
-        Try
-            Return CiSonoOperazioniFileInCorso() OrElse CiSonoOperazioniFtpInCorso() OrElse CiSonoOperazioniArchivioInCorso() OrElse CiSonoLavoriDiTipo(StatoOperazioneCorrente.Video) OrElse CiSonoLavoriDiTipo(StatoOperazioneCorrente.LibriVox) OrElse _inDownloadDipendenze OrElse (_inEsecuzioneAudio AndAlso Not AscoltoGiaFinito()) OrElse CiSonoLavoriDiTipo(StatoOperazioneCorrente.Bluetooth) OrElse CiSonoLavoriDiTipo(StatoOperazioneCorrente.Testi) OrElse CiSonoLavoriDiTipo(StatoOperazioneCorrente.ArchivioInternet) OrElse CiSonoLavoriDiTipo(StatoOperazioneCorrente.ConversioneMp3) OrElse CiSonoLavoriDiTipo(StatoOperazioneCorrente.RiscritturaAi) OrElse CiSonoLavoriDiTipo(StatoOperazioneCorrente.RiconoscimentoSpartiti) OrElse CiSonoLavoriDiTipo(StatoOperazioneCorrente.ScaricamentoYoutube)
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return True
-        End Try
-    End Function
-
     Public Function CiSonoOperazioniFileInCorso() As Boolean
         Try
             Return CiSonoLavoriDiTipo(StatoOperazioneCorrente.File)
@@ -1776,51 +1807,6 @@ Public Class WGCentroDiControllo
         Catch ex As Exception
             _log.ScriviLog(ex.ToString())
             Return False
-        End Try
-    End Function
-
-    Public Function CiSonoOperazioniLibriVoxInCorso() As Boolean
-        Try
-            Return CiSonoLavoriDiTipo(StatoOperazioneCorrente.LibriVox)
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return True
-        End Try
-    End Function
-
-    Public Function CiSonoOperazioniTestiInCorso() As Boolean
-        Try
-            Return CiSonoLavoriDiTipo(StatoOperazioneCorrente.Testi)
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return True
-        End Try
-    End Function
-
-    Public Function CiSonoOperazioniArchivioInternetInCorso() As Boolean
-        Try
-            Return CiSonoLavoriDiTipo(StatoOperazioneCorrente.ArchivioInternet)
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return True
-        End Try
-    End Function
-
-    Public Function CiSonoOperazioniVideoInCorso() As Boolean
-        Try
-            Return CiSonoLavoriDiTipo(StatoOperazioneCorrente.Video)
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return True
-        End Try
-    End Function
-
-    Public Function CiSonoOperazioniBluetoothInCorso() As Boolean
-        Try
-            Return CiSonoLavoriDiTipo(StatoOperazioneCorrente.Bluetooth)
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return True
         End Try
     End Function
 
@@ -2418,20 +2404,6 @@ Public Class WGCentroDiControllo
             Catch exAvvio As Exception
                 _log.ScriviLog(exAvvio.ToString())
             End Try
-        End Try
-    End Sub
-
-    Public Sub AggiungiDirectoryOperazione(sorgente As String, destinazione As String, operazione As String)
-        Try
-            Dim modalita As ModalitaPreparazioneFile = ModalitaPreparazioneFile.DirectoryCopia
-            If operazione = "ELIMINA" Then
-                modalita = ModalitaPreparazioneFile.DirectoryElimina
-            ElseIf operazione <> "COPIA" Then
-                modalita = ModalitaPreparazioneFile.DirectorySposta
-            End If
-            AvviaPreparazioneLavoroFile(modalita, "Preparazione operazione directory...", New List(Of String) From {sorgente}, destinazione, "", "")
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
         End Try
     End Sub
 
@@ -3561,7 +3533,6 @@ Public Class WGCentroDiControllo
                 If lavoro.Annulla Then Return False
                 If TokenAnnullamentoFtp(lavoro).IsCancellationRequested Then Return False
 
-
                 If Not sessione.Connessa Then Exit For
 
                 If tentativo < TENTATIVI_CURL Then
@@ -3609,36 +3580,6 @@ Public Class WGCentroDiControllo
             Return ""
         End Try
     End Function
-
-    Public Sub AnnullaOperazioniFtp()
-        Try
-            For Each lavoro As LavoroFtp In LavoriFtpAttivi()
-                AnnullaLavoro(lavoro)
-            Next
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Public Sub MettiInPausaOperazioniFtp()
-        Try
-            For Each lavoro As LavoroFtp In LavoriFtpAttivi()
-                MettiInPausaLavoro(lavoro)
-            Next
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Public Sub RiprendiOperazioniFtp()
-        Try
-            For Each lavoro As LavoroFtp In LavoriFtpAttivi()
-                RiprendiLavoro(lavoro)
-            Next
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
 
     Public Sub copiaportatile(sorgente As String, destinazioneDevice As String, pathRemoto As String)
         Try
@@ -3742,20 +3683,6 @@ Public Class WGCentroDiControllo
             _log.ScriviLog(ex.ToString())
         End Try
     End Sub
-
-    Private Function LavoriArchivioAttivi() As List(Of LavoroArchivio)
-        Try
-            Dim risultato As New List(Of LavoroArchivio)()
-            For Each lavoro As LavoroBase In LavoriAttivi()
-                Dim lavoroArchivio As LavoroArchivio = TryCast(lavoro, LavoroArchivio)
-                If lavoroArchivio IsNot Nothing Then risultato.Add(lavoroArchivio)
-            Next
-            Return risultato
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return New List(Of LavoroArchivio)()
-        End Try
-    End Function
 
     Private Sub RimuoviLavoroArchivio(lavoro As LavoroArchivio)
         Try
@@ -3935,20 +3862,6 @@ Public Class WGCentroDiControllo
             _log.ScriviLog(ex.ToString())
         End Try
     End Sub
-
-    Private Function LavoriTestiAttivi() As List(Of LavoroTesti)
-        Try
-            Dim risultato As New List(Of LavoroTesti)()
-            For Each lavoro As LavoroBase In LavoriAttivi()
-                Dim lavoroTesti As LavoroTesti = TryCast(lavoro, LavoroTesti)
-                If lavoroTesti IsNot Nothing Then risultato.Add(lavoroTesti)
-            Next
-            Return risultato
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return New List(Of LavoroTesti)()
-        End Try
-    End Function
 
     Private Sub ProcessaAggiornamentoCatalogoTesti(parametro As Object)
         Dim lavoro As LavoroTesti = TryCast(parametro, LavoroTesti)
@@ -4759,20 +4672,6 @@ Public Class WGCentroDiControllo
             _log.ScriviLog(ex.ToString())
         End Try
     End Sub
-
-    Private Function LavoriArchivioInternetAttivi() As List(Of LavoroArchivioInternet)
-        Try
-            Dim risultato As New List(Of LavoroArchivioInternet)()
-            For Each lavoro As LavoroBase In LavoriAttivi()
-                Dim lavoroArchivio As LavoroArchivioInternet = TryCast(lavoro, LavoroArchivioInternet)
-                If lavoroArchivio IsNot Nothing Then risultato.Add(lavoroArchivio)
-            Next
-            Return risultato
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return New List(Of LavoroArchivioInternet)()
-        End Try
-    End Function
 
     Private Sub ProcessaAggiornamentoCatalogoArchivioInternet(parametro As Object)
         Dim lavoro As LavoroArchivioInternet = TryCast(parametro, LavoroArchivioInternet)
@@ -5705,20 +5604,6 @@ Public Class WGCentroDiControllo
             RimuoviLavoro(lavoro)
         End Try
     End Sub
-
-    Private Function LavoriLibriVoxAttivi() As List(Of LavoroLibriVox)
-        Try
-            Dim risultato As New List(Of LavoroLibriVox)()
-            For Each lavoro As LavoroBase In LavoriAttivi()
-                Dim lavoroLibriVox As LavoroLibriVox = TryCast(lavoro, LavoroLibriVox)
-                If lavoroLibriVox IsNot Nothing Then risultato.Add(lavoroLibriVox)
-            Next
-            Return risultato
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return New List(Of LavoroLibriVox)()
-        End Try
-    End Function
 
     Private Sub EseguiOperazioniLibriVoxLoop(parametro As Object)
         Dim lavoro As LavoroLibriVox = TryCast(parametro, LavoroLibriVox)
@@ -7924,124 +7809,6 @@ Public Class WGCentroDiControllo
         End Try
     End Sub
 
-    Public Sub InviaFileBluetooth(files As List(Of String), nomeDispositivo As String)
-        Try
-            If files Is Nothing OrElse files.Count = 0 Then Return
-
-            Dim lavoro As New LavoroBluetooth()
-            lavoro.Files = New List(Of String)(files)
-            lavoro.NomeDispositivo = nomeDispositivo
-            lavoro.Info = "Inizializzazione..."
-            RegistraLavoro(lavoro, "Invio Bluetooth", StatoOperazioneCorrente.Bluetooth)
-            lavoro.InPreparazione = False
-
-            For Each percorso As String In lavoro.Files
-                AggiungiRisorsa(lavoro, percorso)
-            Next
-            AggiungiRisorsa(lavoro, "bluetooth:" & nomeDispositivo)
-
-            lavoro.ThreadLavoro = New Thread(AddressOf EseguiInvioBluetooth)
-            lavoro.ThreadLavoro.IsBackground = True
-            lavoro.ThreadLavoro.Start(lavoro)
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Private Function LavoriBluetoothAttivi() As List(Of LavoroBluetooth)
-        Try
-            Dim risultato As New List(Of LavoroBluetooth)()
-            For Each lavoro As LavoroBase In LavoriAttivi()
-                Dim lavoroBluetooth As LavoroBluetooth = TryCast(lavoro, LavoroBluetooth)
-                If lavoroBluetooth IsNot Nothing Then risultato.Add(lavoroBluetooth)
-            Next
-            Return risultato
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return New List(Of LavoroBluetooth)()
-        End Try
-    End Function
-
-    Private Sub EseguiInvioBluetooth(parametro As Object)
-        Dim lavoro As LavoroBluetooth = TryCast(parametro, LavoroBluetooth)
-        Dim processo As Process = Nothing
-        Dim scriptPath As String = ""
-        Try
-            If lavoro Is Nothing Then Return
-            If Not AttendiRisorseLibere(lavoro) Then Return
-
-
-            Dim scriptContent As String =
-                "$files = @(" & String.Join(",", lavoro.Files.Select(Function(f) "'" & f.Replace("'", "''") & "'")) & ")" & vbCrLf &
-                "$device = '" & lavoro.NomeDispositivo.Replace("'", "''") & "'" & vbCrLf &
-                "foreach ($file in $files) {" & vbCrLf &
-                "  Write-Host " & "STATO: Invio di $(Split-Path $file -Leaf)" & vbCrLf &
-            "  for ($i = 0; $i -le 100; $i += 5) {" & vbCrLf &
-                "    Write-Host " & "PROGRESSO:$i" & vbCrLf &
-                "  Start-Sleep -Milliseconds 200" & vbCrLf &
-                "  }" & vbCrLf &
-                "}"
-
-            Dim psi As New ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -EncodedCommand " & Convert.ToBase64String(Encoding.Unicode.GetBytes(scriptContent)))
-            ' Lo script passa sulla riga di comando: un file .ps1 nel %TEMP% dell'utente si potrebbe cambiare prima che PowerShell lo legga.
-            psi.UseShellExecute = False
-            psi.RedirectStandardOutput = True
-            psi.CreateNoWindow = True
-
-            processo = Process.Start(psi)
-            Dim lettore As StreamReader = processo.StandardOutput
-
-            While Not processo.HasExited
-                If lavoro.Annulla Then
-                    Try
-                        processo.Kill()
-                    Catch exKill As Exception
-                        _log.ScriviLog(exKill.ToString())
-                    End Try
-                    Exit While
-                End If
-
-                Dim riga As String = lettore.ReadLine()
-                If Not String.IsNullOrEmpty(riga) Then
-                    If riga.StartsWith("PROGRESSO:") Then
-                        Integer.TryParse(riga.Substring(10), lavoro.Progresso)
-                    ElseIf riga.StartsWith("STATO:") Then
-                        lavoro.Info = riga.Substring(6)
-                    End If
-                End If
-                Thread.Sleep(50)
-            End While
-
-            processo.WaitForExit()
-
-            If Not lavoro.Annulla Then
-                lavoro.Progresso = 100
-                NotificaFineOperazione("Invio Bluetooth completato.")
-            Else
-                NotificaFineOperazione("Invio Bluetooth annullato.")
-            End If
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            NotificaFineOperazione("Errore invio Bluetooth.")
-        Finally
-            Try
-                If Not String.IsNullOrEmpty(scriptPath) AndAlso File.Exists(scriptPath) Then
-                    File.Delete(scriptPath)
-                End If
-            Catch exFile As Exception
-                _log.ScriviLog(exFile.ToString())
-            End Try
-            Try
-                If lavoro IsNot Nothing Then
-                    lavoro.InEsecuzione = False
-                    RimuoviLavoro(lavoro)
-                End If
-            Catch exPulizia As Exception
-                _log.ScriviLog(exPulizia.ToString())
-            End Try
-        End Try
-    End Sub
-
     Public Sub AggiungiVideo(url As String)
         Try
             If String.IsNullOrWhiteSpace(url) Then Return
@@ -8050,174 +7817,6 @@ Public Class WGCentroDiControllo
             End SyncLock
         Catch ex As Exception
             _log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Public Sub AggiungiListaVideo(listaUrl As List(Of String))
-        Try
-            If listaUrl Is Nothing OrElse listaUrl.Count = 0 Then Return
-            SyncLock _lockCodaVideo
-                _codaVideoInAttesa.AddRange(listaUrl)
-            End SyncLock
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Public Sub AvviaDownloadVideo()
-        Try
-            If Not System.IO.File.Exists(_pathYtDlp) Then
-                NotificaFineOperazione("Errore: yt-dlp.exe non trovato.")
-                Return
-            End If
-
-            Dim lavoro As New LavoroVideo()
-            SyncLock _lockCodaVideo
-                If _codaVideoInAttesa.Count = 0 Then Return
-                lavoro.Coda = New List(Of String)(_codaVideoInAttesa)
-                _codaVideoInAttesa.Clear()
-            End SyncLock
-
-            lavoro.VideoTotali = lavoro.Coda.Count
-            lavoro.VideoElaborati = 0
-            lavoro.Info = "Avvio download..."
-            RegistraLavoro(lavoro, "Download Video in corso", StatoOperazioneCorrente.Video)
-            lavoro.InPreparazione = False
-
-            For Each url As String In lavoro.Coda
-                AggiungiRisorsa(lavoro, "video:" & url)
-            Next
-
-            lavoro.ThreadLavoro = New Thread(AddressOf EseguiDownloadVideoLoop)
-            lavoro.ThreadLavoro.IsBackground = True
-            lavoro.ThreadLavoro.Start(lavoro)
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Private Function LavoriVideoAttivi() As List(Of LavoroVideo)
-        Try
-            Dim risultato As New List(Of LavoroVideo)()
-            For Each lavoro As LavoroBase In LavoriAttivi()
-                Dim lavoroVideo As LavoroVideo = TryCast(lavoro, LavoroVideo)
-                If lavoroVideo IsNot Nothing Then risultato.Add(lavoroVideo)
-            Next
-            Return risultato
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-            Return New List(Of LavoroVideo)()
-        End Try
-    End Function
-
-    Private Sub AnalizzaRigaProgressoVideo(lavoro As LavoroVideo, riga As String)
-        Try
-            If lavoro Is Nothing OrElse String.IsNullOrWhiteSpace(riga) Then Return
-
-            If riga.IndexOf("[download]", StringComparison.OrdinalIgnoreCase) < 0 Then
-                If riga.TrimStart().StartsWith("[") Then lavoro.Info = riga.Trim()
-                Return
-            End If
-
-            Dim corrispondenzaPercentuale As Match = Regex.Match(riga, "(\d+(?:[\.,]\d+)?)\s*%")
-            If corrispondenzaPercentuale.Success Then
-                Dim valoreTesto As String = corrispondenzaPercentuale.Groups(1).Value.Replace(",", ".")
-                Dim valore As Double = 0
-                If Double.TryParse(valoreTesto, NumberStyles.Any, CultureInfo.InvariantCulture, valore) Then
-                    If valore >= 0 AndAlso valore <= 100 Then lavoro.ProgressoCorrente = valore
-                End If
-            End If
-
-            Dim corrispondenzaVelocita As Match = Regex.Match(riga, "at\s+(\S+/s)")
-            If corrispondenzaVelocita.Success Then
-                lavoro.Velocita = corrispondenzaVelocita.Groups(1).Value
-            End If
-
-            Dim corrispondenzaResiduo As Match = Regex.Match(riga, "ETA\s+([0-9:]+)")
-            If corrispondenzaResiduo.Success Then
-                lavoro.TempoResiduo = corrispondenzaResiduo.Groups(1).Value
-            End If
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-        End Try
-    End Sub
-
-    Private Sub EseguiDownloadVideoLoop(parametro As Object)
-        Dim lavoro As LavoroVideo = TryCast(parametro, LavoroVideo)
-        Try
-            If lavoro Is Nothing Then Return
-            If Not AttendiRisorseLibere(lavoro) Then Return
-
-            Dim i As Integer = 0
-            While i < lavoro.Coda.Count
-                If lavoro.Annulla Then
-                    Exit While
-                End If
-                While lavoro.InPausa
-                    Thread.Sleep(500)
-                    If lavoro.Annulla Then
-                        Exit While
-                    End If
-                End While
-                Try
-                    lavoro.ProgressoCorrente = 0
-                    lavoro.Velocita = ""
-                    lavoro.TempoResiduo = ""
-                    lavoro.Info = $"Download del video {i + 1} di {lavoro.VideoTotali}"
-
-                    Dim argomenti As String = "--newline --no-color " & Chr(34) & lavoro.Coda(i) & Chr(34)
-                    Dim procInfo As New ProcessStartInfo(_pathYtDlp, argomenti) With {
-                        .UseShellExecute = False,
-                        .CreateNoWindow = True,
-                        .RedirectStandardOutput = True,
-                        .RedirectStandardError = True,
-                        .StandardOutputEncoding = System.Text.Encoding.UTF8
-                    }
-
-                    lavoro.Processo = Process.Start(procInfo)
-
-                    Dim lettore As StreamReader = lavoro.Processo.StandardOutput
-                    Dim riga As String = lettore.ReadLine()
-                    While riga IsNot Nothing
-                        AnalizzaRigaProgressoVideo(lavoro, riga)
-
-                        If lavoro.Annulla Then
-                            Try
-                                If Not lavoro.Processo.HasExited Then lavoro.Processo.Kill()
-                            Catch exKill As Exception
-                                _log.ScriviLog(exKill.ToString())
-                            End Try
-                            Exit While
-                        End If
-
-                        riga = lettore.ReadLine()
-                    End While
-
-                    lavoro.Processo.WaitForExit()
-
-                    If Not lavoro.Annulla Then
-                        lavoro.ProgressoCorrente = 100
-                        lavoro.VideoElaborati += 1
-                    End If
-                Catch ex As Exception
-                    _log.ScriviLog(ex.ToString())
-                End Try
-                i += 1
-            End While
-            NotificaFineOperazione(If(Not lavoro.Annulla, "Download video completati.", "Download video annullati."))
-        Catch ex As Exception
-            _log.ScriviLog(ex.ToString())
-        Finally
-            Try
-                If lavoro IsNot Nothing Then
-                    lavoro.InEsecuzione = False
-                    lavoro.Processo = Nothing
-                    lavoro.Coda.Clear()
-                    RimuoviLavoro(lavoro)
-                End If
-            Catch exPulizia As Exception
-                _log.ScriviLog(exPulizia.ToString())
-            End Try
         End Try
     End Sub
 
@@ -8440,6 +8039,9 @@ Public Class WGCentroDiControllo
             Dim lavoroYoutube As LavoroYoutube = TryCast(lavoro, LavoroYoutube)
             If lavoroYoutube IsNot Nothing Then Return lavoroYoutube.Progresso
 
+            Dim lavoroCloud As LavoroCloud = TryCast(lavoro, LavoroCloud)
+            If lavoroCloud IsNot Nothing Then Return lavoroCloud.Progresso
+
             Return 0
         Catch ex As Exception
             _log.ScriviLog(ex.ToString())
@@ -8481,6 +8083,7 @@ Public Class WGCentroDiControllo
             If TypeOf lavoro Is LavoroFtp Then Return True
             If TypeOf lavoro Is LavoroVideo Then Return True
             If TypeOf lavoro Is LavoroRiscrittura Then Return True
+            If TypeOf lavoro Is LavoroCloud Then Return True
             Return False
         Catch ex As Exception
             _log.ScriviLog(ex.ToString())
@@ -8749,6 +8352,13 @@ Public Class WGCentroDiControllo
                 Return
             End If
 
+            Dim lavoroCloudInfo As LavoroCloud = TryCast(lavoro, LavoroCloud)
+            If lavoroCloudInfo IsNot Nothing Then
+                msg.Messaggio(righe & InfoCloud(lavoroCloudInfo))
+                msg.ShowDialog()
+                Return
+            End If
+
             Dim lavoroModelliInfo As LavoroModelli = TryCast(lavoro, LavoroModelli)
             If lavoroModelliInfo IsNot Nothing Then
                 msg.Messaggio(righe & InfoModelli(lavoroModelliInfo))
@@ -8860,26 +8470,26 @@ Public Class WGCentroDiControllo
                 menu.aggiungi("Traccia Precedente", Sub() TracciaPrecedente())
             End If
 
-            If _mpv.IsPaused Then
+            If AudioInPausa() Then
                 menu.aggiungi("Riproduci", Sub()
-                                               _mpv.Riproduci()
+                                               RiprendiAudio()
                                            End Sub)
             Else
-                menu.aggiungi("Pausa", Sub() _mpv.Pausa())
+                menu.aggiungi("Pausa", Sub() PausaAudio())
             End If
 
             If _elementiAudio.Count > 1 AndAlso _indiceAudio < _elementiAudio.Count - 1 Then
                 menu.aggiungi("Traccia Successiva", Sub() TracciaSuccessiva())
             End If
 
-            menu.aggiungi("Indietro 30 secondi", Sub() _mpv.Seek(-30))
-            menu.aggiungi("Avanti 30 secondi", Sub() _mpv.Seek(30))
+            menu.aggiungi("Indietro 30 secondi", Sub() ScorriAudio(-30))
+            menu.aggiungi("Avanti 30 secondi", Sub() ScorriAudio(30))
 
             Dim txtRipeti As String = If(_ripetiTraccia, "Disattiva Ripetizione", "Attiva Ripetizione")
             menu.aggiungi(txtRipeti, Sub() _ripetiTraccia = Not _ripetiTraccia)
 
-            menu.aggiungi("Alza Volume", Sub() _mpv.Volume += 5)
-            menu.aggiungi("Abbassa Volume", Sub() _mpv.Volume -= 5)
+            menu.aggiungi("Alza Volume", Sub() CambiaVolumeAudio(5))
+            menu.aggiungi("Abbassa Volume", Sub() CambiaVolumeAudio(-5))
 
             menu.aggiungi("Coda", AddressOf ApriGestioneCoda)
             menu.aggiungi("Termina Ascolto", AddressOf TerminaAscoltoAudio)
@@ -8983,14 +8593,14 @@ Public Class WGCentroDiControllo
             Dim menu As New WGMenu()
             menu.aggiungi("Info: " & _descrizioneAudio, Sub() Return)
 
-            If _mpv.IsPaused Then
+            If AudioInPausa() Then
                 menu.aggiungi("Riproduci", Sub() PlayPausa())
             Else
                 menu.aggiungi("Pausa", Sub() PlayPausa())
             End If
 
-            menu.aggiungi("Alza Volume", Sub() _mpv.Volume += 5)
-            menu.aggiungi("Abbassa Volume", Sub() _mpv.Volume -= 5)
+            menu.aggiungi("Alza Volume", Sub() CambiaVolumeAudio(5))
+            menu.aggiungi("Abbassa Volume", Sub() CambiaVolumeAudio(-5))
             menu.aggiungi("Termina Ascolto", AddressOf TerminaAscoltoAudio)
             menu.avvia("Controllo Radio", True)
         Catch ex As Exception

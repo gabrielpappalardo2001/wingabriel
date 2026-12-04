@@ -324,18 +324,6 @@ Public Class SchermoGioco
     ''' <summary>Titolo della zona dei messaggi.</summary>
     Public Property TitoloMessaggi As String = "Messaggi"
 
-    Public ReadOnly Property IndiceScelta As Integer
-        Get
-            Return _indiceScelta
-        End Get
-    End Property
-
-    Public ReadOnly Property ScelteCount As Integer
-        Get
-            Return _scelte.Count
-        End Get
-    End Property
-
     Public ReadOnly Property PannelloAperto As Boolean
         Get
             Return _pannelli.Count > 0
@@ -840,7 +828,6 @@ Public Class SchermoGioco
     Private Const TRASPARENTE As Integer = 1
     Private Const LOGPIXELSY As Integer = 90
     Private Const SM_CYSCREEN As Integer = 1
-    Private Const DT_LEFT As UInteger = &H0
     Private Const DT_CENTER As UInteger = &H1
     Private Const DT_VCENTER As UInteger = &H4
     Private Const DT_WORDBREAK As UInteger = &H10
@@ -1186,15 +1173,6 @@ Public Class SchermoGioco
             Throw
         End Try
     End Sub
-
-    ' ---- il casellario della battaglia navale: intestazioni con le lettere (colonne) e i numeri (righe), le caselle colorate per stato, il cursore in evidenza
-    Private Const COLORE_ACQUA_LIBERA As Integer = &HF8EAD6
-    Private Const COLORE_NAVE As Integer = &H806E60
-    Private Const COLORE_COLPO_A_VUOTO As Integer = &HFFFFFF
-    Private Const COLORE_COLPITA As Integer = &H61A2F4
-    Private Const COLORE_AFFONDATA As Integer = &H2222B2
-    Private Const COLORE_ANTEPRIMA_BUONA As Integer = &H90EE90
-    Private Const COLORE_ANTEPRIMA_CATTIVA As Integer = &HC1B6FF
 
     ''' <summary>Disegna il casellario in alto a sinistra (larghezza e altezza disponibili date) e dice quanto spazio ha preso.</summary>
     Private Function DisegnaCasellario(dc As IntPtr, x0 As Integer, y0 As Integer, larghezza As Integer, altezzaDisponibile As Integer) As Integer

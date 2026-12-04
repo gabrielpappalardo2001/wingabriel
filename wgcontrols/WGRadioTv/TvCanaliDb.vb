@@ -85,16 +85,6 @@ Public Class TvCanaliDb
             End Get
         End Property
 
-        Public ReadOnly Property NumeroCandidati As Integer
-            Get
-                Try
-                    Return Candidati.Count
-                Catch
-                    Return 0
-                End Try
-            End Get
-        End Property
-
         Public Overrides Function ToString() As String
             Return Nome
         End Function
@@ -147,7 +137,6 @@ Public Class TvCanaliDb
     Private Const DIMENSIONE_BATCH As Integer = 6
     Private Const MASSIMO_CANDIDATI_PER_CANALE As Integer = 6
 
-    Public Const UA_HBBTV As String = "HbbTV/1.6.1"
     Public Const UA_BROWSER As String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     Public Const REF_MEDIASET As String = "https://mediasetinfinity.mediaset.it/"
     Public Const REF_SKY As String = "https://tv8.it/"
@@ -367,18 +356,6 @@ Public Class TvCanaliDb
     Public ReadOnly Property UltimoAggiornamento As DateTime
         Get
             Return _ultimoAggiornamento
-        End Get
-    End Property
-
-    Public ReadOnly Property FonteAttuale As String
-        Get
-            Return _fonteAttuale
-        End Get
-    End Property
-
-    Public ReadOnly Property VerificaEseguita As Boolean
-        Get
-            Return _verificaEseguita
         End Get
     End Property
 

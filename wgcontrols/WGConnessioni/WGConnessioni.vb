@@ -20,8 +20,10 @@
 '   WGConnessioni.DescrizioneBluetooth()       ' per la barra di stato della scrivania
 '   WGConnessioni.MenuWifiNellaGriglia(g)      ' dalla barra di stato: il menu lo disegna e lo legge la griglia
 '   WGConnessioni.MenuBluetoothNellaGriglia(g)
+'   WGConnessioni.InviaFileViaBluetooth(percorsi)   ' sceglie il dispositivo e manda i file (OBEX Object Push)
 ' ============================================================================================
 Imports System.Collections.Generic
+Imports System.IO
 Imports System.Linq
 Imports System.Threading.Tasks
 Imports Windows.Devices.Radios
@@ -42,14 +44,6 @@ Public NotInheritable Class WGConnessioni
         Dim m As New WGMessaggi()
         m.Messaggio(testo)
         m.ShowDialog()
-    End Sub
-
-    ''' <summary>Menu con Wi-Fi e Bluetooth.</summary>
-    Public Shared Sub MostraConnessioni()
-        Dim menu As New WGMenu()
-        menu.aggiungi("Wi-Fi", Sub(s, e) MostraWifi())
-        menu.aggiungi("Bluetooth", Sub(s, e) MostraBluetooth())
-        menu.avvia("Connessioni")
     End Sub
 
     ' Errore delle radio: se Windows lo nega, WinGabriel scrive da sé il consenso e riprova.
@@ -571,6 +565,15 @@ Public NotInheritable Class WGConnessioni
                                                                                     WGUscitaAudio.CollegaEUsa(audio)
                                                                                 End If
                                                                             End Sub)
+        lista.aggiungiOpzione("Invia un file al dispositivo", Sub(s, e)
+                                                                  Dim dispositivo As DispositivoBluetooth = scelto()
+                                                                  If dispositivo Is Nothing Then Return
+                                                                  If Not dispositivo.Associato Then
+                                                                      Messaggio("Per inviare un file il dispositivo deve essere associato.")
+                                                                  Else
+                                                                      ScegliFilePerInvio(dispositivo)
+                                                                  End If
+                                                              End Sub)
         lista.aggiungiOpzione("Dissocia il dispositivo", Sub(s, e)
                                                              Dim dispositivo As DispositivoBluetooth = scelto()
                                                              If dispositivo IsNot Nothing Then Dissocia(dispositivo, riempi)
@@ -696,6 +699,102 @@ Public NotInheritable Class WGConnessioni
     ' sono gli stessi dell'elenco normale.
 
     ''' <summary>Menu del Wi-Fi disegnato nella griglia: attiva o disattiva e le reti; nelle opzioni aggiorna elenco e rete nascosta.</summary>
+    ' ---------- Invio di file ----------
+
+    ''' <summary>
+    ''' Manda dei file a un dispositivo Bluetooth associato: si sceglie il dispositivo e l'invio va avanti in sottofondo, come lavoro del
+    ''' centro di controllo. Le cartelle si saltano.
+    ''' </summary>
+    Public Shared Async Sub InviaFileViaBluetooth(percorsi As IEnumerable(Of String))
+        Try
+            Dim files As List(Of String) = If(percorsi, New List(Of String)()).Where(Function(f) Not String.IsNullOrWhiteSpace(f) AndAlso File.Exists(f)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            If files.Count = 0 Then
+                Messaggio("Non ci sono file da inviare.")
+                Return
+            End If
+            Dim stato As StatoBluetooth = Await WGProcessoInCorso.EseguiAsync("Lettura dei dispositivi Bluetooth", Function() LeggiBluetoothAsync())
+            If stato.Acceso Is Nothing Then
+                Messaggio("Questo computer non ha il Bluetooth, oppure è disattivato in Windows.")
+                Return
+            End If
+            If Not stato.Acceso.Value Then
+                Messaggio("Il Bluetooth è spento.")
+                Return
+            End If
+            Dim candidati As List(Of DispositivoBluetooth) = stato.Dispositivi.Where(Function(d) d.Associato AndAlso Not d.BassoConsumo).ToList()
+            If candidati.Count = 0 Then
+                Messaggio("Non c'è nessun dispositivo Bluetooth associato.")
+                Return
+            End If
+            If candidati.Count = 1 Then
+                AvviaInvioBluetooth(candidati(0), files)
+                Return
+            End If
+            ScegliDispositivoPerInvio(candidati, files)
+        Catch ex As Exception
+            log.ScriviLog("WGConnessioni.InviaFileViaBluetooth: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Shared Sub ScegliDispositivoPerInvio(candidati As List(Of DispositivoBluetooth), files As List(Of String))
+        Try
+            Dim lista As New WGMenuLista()
+            lista.multiselezioneConsentita = False
+            lista.impostaTitolo("Invia a")
+            For i As Integer = 0 To candidati.Count - 1
+                lista.aggiungiElemento(If(String.IsNullOrWhiteSpace(candidati(i).Nome), "Dispositivo senza nome", candidati(i).Nome), "disp|" & i)
+            Next
+            AddHandler lista.escPremuto, Sub(s As Object, e As EventArgs) lista.abbandona()
+            AddHandler lista.ElementoSelezionato, Sub(id As String)
+                                                      Dim numero As Integer
+                                                      If id Is Nothing OrElse Not id.StartsWith("disp|") OrElse Not Integer.TryParse(id.Substring(5), numero) OrElse numero >= candidati.Count Then Return
+                                                      lista.abbandona()
+                                                      AvviaInvioBluetooth(candidati(numero), files)
+                                                  End Sub
+            lista.avvia()
+        Catch ex As Exception
+            log.ScriviLog("WGConnessioni.ScegliDispositivoPerInvio: " & ex.Message)
+        End Try
+    End Sub
+
+    ''' <summary>Dal menu del dispositivo: sceglie i file con il selettore di WinGabriel e li manda a quel dispositivo.</summary>
+    Private Shared Sub ScegliFilePerInvio(dispositivo As DispositivoBluetooth)
+        Try
+            Dim dialogo As New WGFileDialog()
+            dialogo.MultiselezioneConsentita = True
+            AddHandler dialogo.selezioneterminata, Sub(elementi As List(Of String))
+                                                       Try
+                                                           Dim files As List(Of String) = If(elementi, New List(Of String)()).Where(Function(f) File.Exists(f)).ToList()
+                                                           If files.Count = 0 Then
+                                                               Messaggio("Non hai scelto nessun file.")
+                                                               Return
+                                                           End If
+                                                           AvviaInvioBluetooth(dispositivo, files)
+                                                       Catch exSel As Exception
+                                                           log.ScriviLog("WGConnessioni.ScegliFilePerInvio (selezione): " & exSel.Message)
+                                                       End Try
+                                                   End Sub
+            dialogo.Avvia()
+        Catch ex As Exception
+            log.ScriviLog("WGConnessioni.ScegliFilePerInvio: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Shared Async Sub AvviaInvioBluetooth(dispositivo As DispositivoBluetooth, files As List(Of String))
+        Try
+            Dim addr As InTheHand.Net.BluetoothAddress = Await WGProcessoInCorso.EseguiAsync("Preparazione dell'invio", Function() WGInvioBluetooth.RisolviIndirizzoAsync(dispositivo.Id))
+            If addr Is Nothing Then
+                Messaggio("Non trovo il dispositivo " & dispositivo.Nome & ". Controlla che sia acceso e vicino.")
+                Return
+            End If
+            Dim nome As String = If(String.IsNullOrWhiteSpace(dispositivo.Nome), "dispositivo", dispositivo.Nome)
+            WGCentroDiControllo.GetInstance().AggiungiInvioBluetooth(files, nome, Function(percorso As String, progresso As Action(Of Integer), annulla As Func(Of Boolean)) WGInvioBluetooth.InviaFile(addr, percorso, progresso, annulla))
+            Messaggio("Invio avviato a " & nome & ".")
+        Catch ex As Exception
+            log.ScriviLog("WGConnessioni.AvviaInvioBluetooth: " & ex.Message)
+        End Try
+    End Sub
+
     Public Shared Sub MenuWifiNellaGriglia(griglia As WGGriglia)
         If griglia Is Nothing Then
             MostraWifi()
@@ -929,6 +1028,7 @@ Public NotInheritable Class WGConnessioni
                 opzioni.Add(New VoceMenuGriglia("Collega l'audio del dispositivo", Sub() WGUscitaAudio.CollegaEUsa(audio)))
             End If
         End If
+        If dispositivo.Associato Then opzioni.Add(New VoceMenuGriglia("Invia un file al dispositivo", Sub() ScegliFilePerInvio(dispositivo)))
         opzioni.Add(New VoceMenuGriglia("Dissocia il dispositivo", Sub() Dissocia(dispositivo, aggiorna)))
         Return opzioni
     End Function

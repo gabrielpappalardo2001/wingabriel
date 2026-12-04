@@ -50,9 +50,8 @@ Public Class MenuStateManager
     ' Il vecchio menu.xml (e la sua copia .bak) si importano una volta sola, se la tabella è vuota, e si tolgono.
     Private Shared Sub ImportaVecchioFile(d As WGDb.WGDatabase)
         Try
-            Dim cartella As String = WGDb.WGDatabase.CartellaDati("menu")
-            If String.IsNullOrWhiteSpace(cartella) Then Return
-            Dim vecchio As String = Path.Combine(cartella, "menu.xml")
+            Dim vecchio As String = WGDb.WGDatabase.PercorsoFileDatiSenzaCreare("menu", "menu.xml")
+            If String.IsNullOrWhiteSpace(vecchio) Then Return
             Dim copia As String = vecchio & ".bak"
             If Not File.Exists(vecchio) AndAlso Not File.Exists(copia) Then Return
 

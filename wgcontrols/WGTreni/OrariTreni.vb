@@ -244,9 +244,8 @@ Friend NotInheritable Class OrariTreni
         If Not Directory.Exists(cartella) Then Directory.CreateDirectory(cartella)
         ' I file scaricati nelle versioni precedenti stavano in dati\treni: si tolgono, perché non servono più.
         Try
-            Dim vecchia As String = WGDb.WGDatabase.CartellaDati("treni")
             For Each nome As String In New String() {"trenitalia.zip", "trenord.zip", "trenitalia.zip.scarico", "trenord.zip.scarico"}
-                Dim percorso As String = Path.Combine(vecchia, nome)
+                Dim percorso As String = WGDb.WGDatabase.PercorsoFileDatiSenzaCreare("treni", nome)
                 If File.Exists(percorso) Then File.Delete(percorso)
             Next
         Catch ex As Exception

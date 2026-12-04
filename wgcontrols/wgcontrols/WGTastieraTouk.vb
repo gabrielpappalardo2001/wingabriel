@@ -40,25 +40,6 @@ Public Class WGTastieraTouch
     Private Const MassimoLettereConsecutive As Integer = 2
     Private Const DurataSerieLettereMs As Integer = 2000
 
-    ''' <summary>
-    ''' Quota massima dell'altezza del contenitore che la tastiera puo' occupare. Gli ospiti che
-    ''' impongono un limite proprio devono usare questo valore, non una costante locale.
-    ''' </summary>
-    Public Shared ReadOnly Property QuotaAltezzaMassima As Double
-        Get
-            Return QuotaMassimaAltezza
-        End Get
-    End Property
-
-    ''' <summary>
-    ''' Altezza sotto la quale le righe dei tasti non ricevono spazio sufficiente. Gli ospiti che
-    ''' impongono un limite alla tastiera devono tenerne conto.
-    ''' </summary>
-    Public Shared ReadOnly Property AltezzaMinimaConsigliata As Integer
-        Get
-            Return AltezzaMinimaTastiera
-        End Get
-    End Property
     Private _altezzaSuggerimentiApplicata As Integer = 0
     ''' <summary>
     ''' Altezza minima sotto la quale la tastiera non e' utilizzabile: con meno spazio i tasti
@@ -331,7 +312,6 @@ Public Class WGTastieraTouch
     ''' </summary>
     Private _tastoPrimaDellUltimoTocco As InfoTasto
     Private _oraUltimaEsplorazione As Integer = 0
-    Private Const SogliaRipristinoSelezioneMs As Integer = 500
 
     Private WithEvents _touk As WGTouk
     Private _sintesiVocale As sintesivocale
@@ -2566,7 +2546,6 @@ Public Class WGTastieraTouch
             log.ScriviLog($"WGTastieraTouch._touk_TapDoppio: {ex.Message}{Environment.NewLine}{ex.StackTrace}")
         End Try
     End Sub
-
 
     Protected Overrides Sub Dispose(disposing As Boolean)
         Try

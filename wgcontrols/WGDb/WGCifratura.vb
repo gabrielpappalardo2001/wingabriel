@@ -7,6 +7,11 @@ Imports System.Text
 ' e dalla password si ricavano in un colpo solo due valori distinti: la chiave con cui i campi
 ' vengono cifrati e l'impronta con cui la password viene riconosciuta. L'impronta finisce nel
 ' database, la chiave resta soltanto in memoria finche' il contenitore e' sbloccato.
+'
+' Il sale di un'agenda o di una rubrica protetta nuova inizia con "P2:": chiave e impronta nascono dalla password e dal segreto
+' incorporato nella libreria nativa (DerivaPbkdf2Pepe), quindi non si ricalcolano dalla sola password e dal contenuto del database.
+' Senza la libreria nativa quei dati non si aprono, e non si scrive niente nel formato senza segreto. Le agende e le rubriche
+' protette prima restano nel formato precedente (sale senza prefisso) finche' la password non viene tolta e rimessa.
 Public NotInheritable Class WGCifratura
 
     ' WGC1: formato precedente (AES-CBC senza autenticazione), solo in lettura, mai piu' scritto. WGC2: AES-256-GCM con
@@ -21,6 +26,7 @@ Public NotInheritable Class WGCifratura
     Private Const LunghezzaSale As Integer = 16
     Private Const LunghezzaChiave As Integer = 32
     Private Const LunghezzaImpronta As Integer = 32
+    Private Const PrefissoSalePepe As String = "P2:"
 
     Private Shared ReadOnly _registro As New LoggerWGDb()
     Private Shared _avvisoSistemaPrecedente As Boolean = False
@@ -42,6 +48,7 @@ Public NotInheritable Class WGCifratura
             Using generatore As RandomNumberGenerator = RandomNumberGenerator.Create()
                 generatore.GetBytes(sale)
             End Using
+            If WGCifraturaNativa.Funzionante Then Return PrefissoSalePepe & Convert.ToBase64String(sale)
             Return Convert.ToBase64String(sale)
         Catch ex As Exception
             Registra("WGCifratura.GeneraSale: " & ex.ToString())
@@ -54,6 +61,13 @@ Public NotInheritable Class WGCifratura
         Try
             If String.IsNullOrEmpty(password) Then Return Nothing
             If String.IsNullOrWhiteSpace(saleBase64) Then Return Nothing
+            If saleBase64.StartsWith(PrefissoSalePepe, StringComparison.Ordinal) Then
+                ' Sale nuovo: serve la libreria nativa, che mescola il segreto di WinGabriel. Non c'e un ripiego senza segreto.
+                Dim salePepe As Byte() = Convert.FromBase64String(saleBase64.Substring(PrefissoSalePepe.Length))
+                Dim derivato As Byte() = WGCifraturaNativa.DerivaPbkdf2Pepe(password, salePepe, IterazioniDerivazione, LunghezzaChiave + LunghezzaImpronta)
+                If derivato Is Nothing Then Registra("WGCifratura.DerivaMateriale: derivazione con il segreto non riuscita (" & WGCifraturaNativa.DettaglioNativo() & ").")
+                Return derivato
+            End If
             Dim sale As Byte() = Convert.FromBase64String(saleBase64)
             Dim materiale As Byte() = Nothing
             If WGCifraturaNativa.Funzionante Then

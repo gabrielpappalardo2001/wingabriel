@@ -40,7 +40,7 @@ Partial Public Class WGSchedaBrowser
             Dim uri As New Uri(destinazione)
             Dim radice As String = uri.Scheme & "://" & uri.Authority & "/wp-json/"
             Dim funziona As Boolean = False
-            Await WGProcessoInCorso.EseguiAsync("Controllo del sito in corso",
+            Await WGProcessoInCorso.EseguiAsync("Caricamento in corso",
                 Async Function() As Task
                     funziona = Await WGWordPress.ApiFunzionaAsync(radice)
                 End Function)
@@ -377,7 +377,7 @@ Partial Public Class WGSchedaBrowser
     End Sub
 
     Private Function ChiediTestoWordPressAsync(titolo As String) As Task(Of String)
-        Dim esito As New TaskCompletionSource(Of String)()
+        Dim esito As New TaskCompletionSource(Of String)(TaskCreationOptions.RunContinuationsAsynchronously)
         Try
             Dim campi As New Campi()
             campi.Aggiungi(titolo, "wp.testo", True, False, "")

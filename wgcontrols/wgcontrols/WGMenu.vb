@@ -20,6 +20,7 @@ Public Class WGMenu
     Public Event MenuRiattivato As EventHandler
 
     Public Sub New()
+        WGDb.WGAccessoNucleo.Richiedi()
         _inner = New WGMenuInt()
     End Sub
 
@@ -201,8 +202,10 @@ Friend Class WGMenuInt
         End Try
     End Function
 
-    ' Percorso della voce selezionata, per metterla sulla scrivania; Nothing se il menu non si raggiunge dal menu applicazioni.
+    ' Percorso della voce selezionata, per metterla sulla scrivania; Nothing se il menu non si raggiunge dal menu applicazioni o se la
+    ' scrivania non c'è (modalità classica e modalità scuola).
     Private Function PercorsoVoceSelezionata() As List(Of String)
+        If Not WGModalita.Smart Then Return Nothing
         Dim voce As String = VoceSelezionata
         If voce = "" OrElse Not _eventi.ContainsKey(voce) Then Return Nothing
         Dim c As WGContenitore = WGContenitore.Istanza

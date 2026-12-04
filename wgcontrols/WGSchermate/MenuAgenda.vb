@@ -3,6 +3,7 @@ Imports WGDati
 Imports WGMail
 Imports System.Windows.Forms
 Imports System.Globalization
+Imports System.Text.RegularExpressions
 Imports System.Xml
 Imports System.IO
 Imports System.Threading
@@ -64,7 +65,6 @@ Partial Friend Class MenuAgenda
     Private idDuplica As String = ""
     Private idsOperazione As New List(Of String)
     Private catDaModificare As String = ""
-    Private idCorrente As String = ""
     Private idDettaglioCorrente As String = ""
 
     Private campoGuida As WGCampo
@@ -206,12 +206,46 @@ Partial Friend Class MenuAgenda
         End If
     End Sub
 
+    ' L'agenda può essere aperta direttamente dagli avvisi (PreavvisoManager) senza passare da avvia: l'archivio si prende qui se manca.
+    Private Function Archivio() As CLSAgenda
+        If classeagenda Is Nothing Then classeagenda = CLSAgenda.GetInstance()
+        Return classeagenda
+    End Function
+
+    ' Gli elenchi caricati in sottofondo si mostrano sul thread dell'interfaccia attraverso _uiContext. Chi apre l'agenda dagli avvisi
+    ' non passa da avvia: senza questo l'elenco nasceva sul thread di caricamento e il contenitore non poteva mostrarlo.
+    Private Sub AssicuraContestoInterfaccia()
+        Try
+            If _uiContext IsNot Nothing Then Return
+            If TypeOf SynchronizationContext.Current Is WindowsFormsSynchronizationContext Then
+                _uiContext = SynchronizationContext.Current
+                Return
+            End If
+            Dim contenitore As WGContenitore = WGContenitore.Istanza
+            If contenitore IsNot Nothing AndAlso Not contenitore.IsDisposed AndAlso contenitore.IsHandleCreated Then
+                _uiContext = CType(contenitore.Invoke(New Func(Of SynchronizationContext)(Function() SynchronizationContext.Current)), SynchronizationContext)
+            End If
+        Catch ex As Exception
+            _logger.ScriviLog("MenuAgenda.AssicuraContestoInterfaccia - " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
     Private Sub ContaAvvisiThread()
-        _threadResultAvvisi = classeagenda.ContaAvvisiNotifiche()
+        Try
+            _threadResultAvvisi = Archivio().ContaAvvisiNotifiche()
+        Catch ex As Exception
+            _threadResultAvvisi = New Tuple(Of Integer, Integer)(0, 0)
+            _logger.ScriviLog("MenuAgenda.ContaAvvisiThread - " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
     End Sub
 
     Private Sub ContaAppuntamentiFuturiThread()
-        _threadResultInt = classeagenda.ContaAppuntamentiFuturi()
+        Try
+            _threadResultInt = Archivio().ContaAppuntamentiFuturi()
+        Catch ex As Exception
+            _threadResultInt = 0
+            _logger.ScriviLog("MenuAgenda.ContaAppuntamentiFuturiThread - " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
     End Sub
 
     Private Sub EseguitiMassivoAttivitaThread()
@@ -381,6 +415,7 @@ Partial Friend Class MenuAgenda
 
     Public Sub consultascadenza()
         Try
+            AssicuraContestoInterfaccia()
             attesa = New WGProcessoInCorso()
             attesa.Avvia("Recupero informazioni in corso...", False)
 
@@ -392,8 +427,10 @@ Partial Friend Class MenuAgenda
             Dim countInScadenza As Integer = _threadResultAvvisi.Item2
 
             menuAvvisiObj = New WGMenu()
-            menuAvvisiObj.aggiungi($"Visualizza attività scadute ({countScaduti})", AddressOf VisualizzaScadutiMenu)
-            menuAvvisiObj.aggiungi($"Visualizza attività in arrivo ({countInScadenza})", AddressOf VisualizzaInScadenzaMenu)
+            _voceScaduti = VoceScaduti(countScaduti)
+            _voceInArrivo = VoceInArrivo(countInScadenza)
+            menuAvvisiObj.aggiungi(_voceScaduti, AddressOf VisualizzaScadutiMenu)
+            menuAvvisiObj.aggiungi(_voceInArrivo, AddressOf VisualizzaInScadenzaMenu)
             menuAvvisiObj.aggiungi("Segna tutte le attività come completate", AddressOf ImpostaTuttiEseguitiMassivo)
             menuAvvisiObj.aggiungiOpzione("Guida", Sub() MostraGuidaMenu(GuidaAgenda.MenuAvvisi, "Avvisi e Scadenze"))
 
@@ -407,13 +444,41 @@ Partial Friend Class MenuAgenda
         End Try
     End Sub
 
+    Private _voceScaduti As String = ""
+    Private _voceInArrivo As String = ""
+    Private _aggiornamentoAvvisiInCorso As Boolean
+
+    Private Shared Function VoceScaduti(quante As Integer) As String
+        Return $"Visualizza attività scadute ({quante})"
+    End Function
+
+    Private Shared Function VoceInArrivo(quante As Integer) As String
+        Return $"Visualizza attività in arrivo ({quante})"
+    End Function
+
+    ' Il menu torna davanti dopo ogni domanda, messaggio o elenco chiuso: si aggiornano solo i numeri delle voci, nello stesso menu.
+    ' Prima lo si chiudeva e se ne apriva uno nuovo, e con più ritorni ravvicinati (segna tutte come completate: domanda, attesa,
+    ' messaggio) ne restavano aperti due.
     Private Sub OnMenuAvvisiRiattivato(sender As Object, e As EventArgs) Handles menuAvvisiObj.MenuRiattivato
+        If _aggiornamentoAvvisiInCorso Then Return
+        _aggiornamentoAvvisiInCorso = True
         Try
-            If menuAvvisiObj IsNot Nothing Then
-                menuAvvisiObj.chiudi()
-                consultascadenza()
+            If menuAvvisiObj Is Nothing Then Return
+            Dim conteggio As Tuple(Of Integer, Integer) = Archivio().ContaAvvisiNotifiche()
+            Dim nuovaScaduti As String = VoceScaduti(conteggio.Item1)
+            Dim nuovaInArrivo As String = VoceInArrivo(conteggio.Item2)
+            If nuovaScaduti <> _voceScaduti Then
+                menuAvvisiObj.RinominaVoce(_voceScaduti, nuovaScaduti)
+                _voceScaduti = nuovaScaduti
+            End If
+            If nuovaInArrivo <> _voceInArrivo Then
+                menuAvvisiObj.RinominaVoce(_voceInArrivo, nuovaInArrivo)
+                _voceInArrivo = nuovaInArrivo
             End If
         Catch ex As Exception
+            _logger.ScriviLog("MenuAgenda.OnMenuAvvisiRiattivato - " & ex.Message & Environment.NewLine & ex.StackTrace)
+        Finally
+            _aggiornamentoAvvisiInCorso = False
         End Try
     End Sub
 
@@ -667,6 +732,17 @@ Partial Friend Class MenuAgenda
             Dim tAgg As New Thread(AddressOf EseguitiMassivoAttivitaThread)
             tAgg.Start()
             AttendiThread(tAgg)
+
+            ' Con tutte le attività completate il menu delle scadenze non serve più: si chiude prima del messaggio, così chiuso il
+            ' messaggio non si torna lì.
+            Try
+                If menuAvvisiObj IsNot Nothing Then
+                    menuAvvisiObj.chiudi()
+                    menuAvvisiObj = Nothing
+                End If
+            Catch ex As Exception
+                _logger.ScriviLog("MenuAgenda.ConfermaEseguitiMassivo (chiusura menu) - " & ex.Message & Environment.NewLine & ex.StackTrace)
+            End Try
 
             Dim msg As New WGMessaggi()
             msg.Messaggio($"Operazione completata.{Environment.NewLine}Agenda aggiornata correttamente.")
@@ -1935,6 +2011,7 @@ Partial Friend Class MenuAgenda
 
     Private Sub AvviaCaricamento()
         Try
+            AssicuraContestoInterfaccia()
             If attesa IsNot Nothing Then
                 attesa.Fine()
             End If
@@ -2692,10 +2769,6 @@ Partial Friend Class MenuAgenda
                 msg.ShowDialog()
             End If
         End If
-    End Sub
-
-    Private Sub OnElementoEvidenziato(sender As Object, e As VoceCambiataEventArgs)
-        idCorrente = e.IdVoce
     End Sub
 
     Private Sub duplicaappuntamento(listaAttiva As WGMenuLista)
@@ -3519,7 +3592,7 @@ Partial Friend Class MenuAgenda
     Private Sub ChiediNoteEPreavviso()
         Try
             campi = New wgcontrols.Campi()
-            campi.Aggiungi("Note", "c.note", True)
+            campi.AggiungiMultiriga("Note", "c.note", True)
             AddHandler campi.Fine, AddressOf CompletamentoDati
             campi.Avvia()
         Catch ex As Exception
@@ -4026,7 +4099,6 @@ Partial Friend Class MenuAgenda
             Dim elemento As String = listaid(0)
 
             menuListaDettaglio = New WGMenuLista()
-            menuListaDettaglio.invioNonConsentito = True
             menuListaDettaglio.multiselezioneConsentita = False
             idDettaglioCorrente = elemento
             Dim notifOk As Boolean = (config.LeggiValore("NotificheAttive") <> "Mai")
@@ -4054,7 +4126,8 @@ Partial Friend Class MenuAgenda
                     menuListaDettaglio.aggiungiElemento("Ripetizione: " & val.Frequenza.ToString(), elemento)
                 End If
                 menuListaDettaglio.aggiungiElemento("Stato attuale: " & val.Stato, elemento)
-                menuListaDettaglio.aggiungiElemento("Note: " & val.Note, elemento)
+                ' Invio sulle note le apre in un campo di sola lettura, per leggerle per intero.
+                menuListaDettaglio.aggiungiElemento("Note: " & Regex.Replace(If(val.Note, ""), "\s+", " ").Trim(), "note|" & elemento)
 
                 If notifOk Then
                     menuListaDettaglio.aggiungiElemento("Preavviso: " & val.Preavviso & " min", elemento)
@@ -4068,6 +4141,23 @@ Partial Friend Class MenuAgenda
                 End If
 
                 AddHandler menuListaDettaglio.escPremuto, AddressOf ChiudiListaDettaglio
+                Dim noteComplete As String = If(val.Note, "")
+                AddHandler menuListaDettaglio.ElementoSelezionato, Sub(v As String)
+                                                                       Try
+                                                                           If Not v.StartsWith("note|", StringComparison.Ordinal) Then Return
+                                                                           If String.IsNullOrWhiteSpace(noteComplete) Then
+                                                                               Dim msgNote As New WGMessaggi()
+                                                                               msgNote.Messaggio("Nessuna nota.")
+                                                                               msgNote.ShowDialog()
+                                                                               Return
+                                                                           End If
+                                                                           Dim campoNote As New WGCampo()
+                                                                           campoNote.init("Note", noteComplete, True, True, False, False)
+                                                                           campoNote.avvia()
+                                                                       Catch exNote As Exception
+                                                                           _logger.ScriviLog("visualizzaappuntamento (note): " & exNote.Message)
+                                                                       End Try
+                                                                   End Sub
                 menuListaDettaglio.aggiungiOpzione("Guida", Sub() MostraGuidaMenu(GuidaAgenda.DettaglioAppuntamento, "Dettaglio Appuntamento"))
                 menuListaDettaglio.avvia()
             Else
@@ -4105,7 +4195,7 @@ Partial Friend Class MenuAgenda
             campi.AggiungiData("Modifica Data Fine", "c.datafine", True, , val.DataFine)
             campi.AggiungiOrario("Modifica Ora Inizio", "c.inizio", True, , val.OraInizio)
             campi.AggiungiOrario("Modifica Ora Fine", "c.fine", True, , val.OraFine)
-            campi.Aggiungi("Modifica Note", "c.note", True, , val.Note)
+            campi.AggiungiMultiriga("Modifica Note", "c.note", True, False, val.Note)
 
             AddHandler campi.Fine, AddressOf finecampi_dati_modifica
             campi.Avvia()
@@ -4162,7 +4252,7 @@ Partial Friend Class MenuAgenda
                 campi.AggiungiData("Modifica Data Fine", "c.datafine", True, , val.DataFine)
                 campi.AggiungiOrario("Modifica Ora Inizio", "c.inizio", True, , val.OraInizio)
                 campi.AggiungiOrario("Modifica Ora Fine", "c.fine", True, , val.OraFine)
-                campi.Aggiungi("Modifica Note", "c.note", True, , val.Note)
+                campi.AggiungiMultiriga("Modifica Note", "c.note", True, False, val.Note)
 
                 AddHandler campi.Fine, AddressOf finecampi_dati_modifica
                 campi.Avvia()

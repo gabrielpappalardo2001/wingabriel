@@ -175,6 +175,20 @@ Public Class WGDatabase
         End Try
     End Sub
 
+    Private Sub New(percorsoFileCompleto As String, parametriConnessione As String, marcatore As Boolean)
+        Try
+            _percorsoFileIstanza = percorsoFileCompleto
+            _connessioneIstanza = ApriConnessione(_percorsoFileIstanza, parametriConnessione)
+        Catch ex As Exception
+            _logger.ScriviLog("WGDatabase.New(percorso,parametri): " & ex.ToString())
+        End Try
+    End Sub
+
+    ''' <summary>Apre un file con una stringa di connessione propria (per esempio senza WAL e senza pool, per i file che viaggiano con una cartella).</summary>
+    Public Shared Function DaPercorso(percorsoFileCompleto As String, parametriConnessione As String) As WGDatabase
+        Return New WGDatabase(percorsoFileCompleto, parametriConnessione, True)
+    End Function
+
     Public ReadOnly Property Connessione As SQLiteConnection
         Get
             Return _connessioneIstanza
@@ -191,6 +205,8 @@ Public Class WGDatabase
 
     Private Shared Function PercorsoFileConfigWGConfig() As String
         Try
+            ' In modalità scuola vale solo la configurazione della scuola, mai quella personale indicata dal registro.
+            If WGScuolaNucleo.Attiva Then Return WGPercorsiApplicazione.PercorsoConfig()
             ' la configurazione sta fuori dai dati: nei dati locali dell'utente se il programma è installato, accanto al programma se è portatile
             Dim propria As String = WGPercorsiApplicazione.PercorsoConfig()
             ' Come WGConfig: se WinGabriel non ha un suo config.xml ma il lettore di schermo ne ha già uno, vale quello (puntatore nel registro).
@@ -567,6 +583,8 @@ Public Class WGDatabase
 
     Public Shared Function CartellaBaseDatiEffettiva() As String
         Try
+            ' In modalità scuola i dati stanno in una cartella separata da quelli personali.
+            If WGScuolaNucleo.Attiva Then Return WGScuolaNucleo.CartellaDatiScuola()
             Dim scelta As String = ""
             Try
                 scelta = OttieniCartellaBaseDatiConfigurata()
@@ -637,7 +655,8 @@ Public Class WGDatabase
 
     Public Shared Function CartellaBaseDatiPredefinita() As String
         Try
-            Return Path.Combine(Application.StartupPath, "dati")
+            If WGScuolaNucleo.Attiva Then Return WGScuolaNucleo.CartellaDatiScuola()
+            Return Path.Combine(WGPercorsiApplicazione.CartellaProgramma(), "dati")
         Catch ex As Exception
             _logger.ScriviLog("WGDatabase.CartellaBaseDatiPredefinita: " & ex.ToString())
             Try
@@ -747,8 +766,6 @@ Public Class WGDatabase
         End Try
     End Function
 
-    Private Const NomeCartellaConfigurazioneEsclusaDallaCopia As String = "config"
-
     Public Shared ReadOnly CartelleSempreNelPercorsoApplicazione As String() = {"config", "logs", "log", "cache", "browsercache", "backup", "backupwg"}
 
     Private Shared Function EDaEscludereDalloSpostamentoCartellaDati(percorsoRelativo As String) As Boolean
@@ -819,7 +836,7 @@ Public Class WGDatabase
         Catch ex As Exception
             _logger.ScriviLog("WGDatabase.CartellaDati (" & nomeSottocartella & "): " & ex.ToString())
             Try
-                Dim ripiego As String = Path.Combine(Application.StartupPath, "dati")
+                Dim ripiego As String = Path.Combine(WGPercorsiApplicazione.CartellaProgramma(), "dati")
                 If Not String.IsNullOrWhiteSpace(nomeSottocartella) Then ripiego = Path.Combine(ripiego, nomeSottocartella)
                 If Not Directory.Exists(ripiego) Then Directory.CreateDirectory(ripiego)
                 Return ripiego
@@ -827,6 +844,22 @@ Public Class WGDatabase
                 _logger.ScriviLog("WGDatabase.CartellaDati ripiego (" & nomeSottocartella & "): " & exRipiego.ToString())
                 Return ""
             End Try
+        End Try
+    End Function
+
+    ''' <summary>
+    ''' Il percorso di un file di dati senza creare la cartella: per cercare vecchi file da importare o da togliere. Chi cerca non deve
+    ''' lasciare in giro cartelle vuote; la cartella nasce solo quando qualcosa ci scrive davvero.
+    ''' </summary>
+    Public Shared Function PercorsoFileDatiSenzaCreare(nomeSottocartella As String, nomeFile As String) As String
+        Try
+            Dim baseEffettiva As String = CartellaBaseDatiEffettiva()
+            If String.IsNullOrWhiteSpace(baseEffettiva) Then baseEffettiva = CartellaBaseDatiPredefinita()
+            If String.IsNullOrWhiteSpace(nomeSottocartella) Then Return Path.Combine(baseEffettiva, nomeFile)
+            Return Path.Combine(baseEffettiva, nomeSottocartella, nomeFile)
+        Catch ex As Exception
+            _logger.ScriviLog("WGDatabase.PercorsoFileDatiSenzaCreare (" & nomeSottocartella & "," & nomeFile & "): " & ex.ToString())
+            Return ""
         End Try
     End Function
 
@@ -863,7 +896,7 @@ Public Class WGDatabase
         Catch ex As Exception
             _logger.ScriviLog("WGDatabase.PercorsoFileDati (" & nomeSottocartella & "," & nomeFile & "): " & ex.ToString())
             Try
-                Dim ripiego As String = Path.Combine(Application.StartupPath, "dati")
+                Dim ripiego As String = Path.Combine(WGPercorsiApplicazione.CartellaProgramma(), "dati")
                 If Not String.IsNullOrWhiteSpace(nomeSottocartella) Then ripiego = Path.Combine(ripiego, nomeSottocartella)
                 If Not Directory.Exists(ripiego) Then Directory.CreateDirectory(ripiego)
                 Return Path.Combine(ripiego, nomeFile)
@@ -941,15 +974,6 @@ Public Class WGDatabase
             _logger.ScriviLog("WGDatabase.EseguiPragma (" & sqlPragma & "): " & ex.ToString())
         End Try
     End Sub
-
-    Public Shared Function ChiaveValida(chiave As String) As Boolean
-        Try
-            If String.IsNullOrWhiteSpace(chiave) Then Return False
-            Return chiave.Length <= LunghezzaMassimaChiave
-        Catch
-            Return False
-        End Try
-    End Function
 
     Private Shared Function CodificaBase36(valore As ULong, lunghezza As Integer) As String
         Try

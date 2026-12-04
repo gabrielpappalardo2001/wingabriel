@@ -21,29 +21,6 @@ Public NotInheritable Class WGReteEccezioni
     Private Sub New()
     End Sub
 
-    Public Shared Property TracciaAttiva As Boolean
-        Get
-            Return Interlocked.CompareExchange(_tracciaAttiva, 0, 0) = 1
-        End Get
-        Set(value As Boolean)
-            Interlocked.Exchange(_tracciaAttiva, If(value, 1, 0))
-        End Set
-    End Property
-
-    Public Shared ReadOnly Property PercorsoFileTraccia As String
-        Get
-            Try
-                SyncLock _lockAttivazione
-                    Return _percorsoTraccia
-                End SyncLock
-            Catch ex As exception
-                Dim log As New logger()
-                log.ScriviLog(ex.message & ex.stacktrace)
-                Return ""
-            End Try
-        End Get
-    End Property
-
     Public Shared Sub Attiva()
 
         If Interlocked.Exchange(_attivata, 1) = 1 Then Return
@@ -121,19 +98,6 @@ Public NotInheritable Class WGReteEccezioni
         Catch ex As exception
             Dim log As New logger()
             log.ScriviLog(ex.message & ex.stacktrace)
-        End Try
-    End Sub
-
-    Public Shared Sub TracciaEccezione(contesto As String, ex As Exception)
-        Try
-            If ex Is Nothing Then
-                Traccia("ECCEZIONE " & contesto & ": nessun dettaglio")
-                Return
-            End If
-            Traccia("ECCEZIONE " & contesto & ": " & DescriviEccezione(ex))
-        Catch ex2 As exception
-            Dim log As New logger()
-            log.ScriviLog(ex2.Message & ex2.StackTrace)
         End Try
     End Sub
 
@@ -247,19 +211,6 @@ Public NotInheritable Class WGReteEccezioni
             log.ScriviLog(ex.message & ex.stacktrace)
         End Try
     End Sub
-
-    Private Shared Function VersioneApplicazione() As String
-        Try
-            Dim assemblea As Assembly = Assembly.GetEntryAssembly()
-            If assemblea Is Nothing Then assemblea = Assembly.GetExecutingAssembly()
-            If assemblea Is Nothing Then Return "non disponibile"
-            Return assemblea.GetName().Version.ToString()
-        Catch ex As exception
-            Dim log As New logger()
-            log.ScriviLog(ex.message & ex.stacktrace)
-            Return "non disponibile"
-        End Try
-    End Function
 
     Private Shared Function CalcolaPercorsoTraccia() As String
         Try

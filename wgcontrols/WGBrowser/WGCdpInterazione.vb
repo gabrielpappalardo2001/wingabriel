@@ -231,10 +231,6 @@ Public Class WGCdpInterazione
         End Try
     End Sub
 
-    Public Sub InviaInvioCDP()
-        InviaTasto(VK_RETURN, 13, ModificatoriInput.Nessuno)
-    End Sub
-
     Private Shared Function EventoTastiera(tipo As String, codiceVirtuale As Integer, testo As String, modificatori As ModificatoriInput, sistema As Boolean) As JObject
         Dim parametri As New JObject()
         parametri("type") = tipo
@@ -404,7 +400,10 @@ Public Class WGCdpInterazione
         "var a=(this.ownerDocument.defaultView||window).__wgAgente;return a?a.statoCampo():null;}"
 
     Private Const FunzionePreparaTab As String =
-        "function(){var a=(this.ownerDocument.defaultView||window).__wgAgente;return a?a.preparaTabElemento(this):false;}"
+        "function(){var a=(this.ownerDocument.defaultView||window).__wgAgente;return a?a.preparaTabElemento(this,false):false;}"
+
+    Private Const FunzionePreparaTabIndietro As String =
+        "function(){var a=(this.ownerDocument.defaultView||window).__wgAgente;return a?a.preparaTabElemento(this,true):false;}"
 
     Private Const FunzioneScorri As String =
         "function(){try{var r=this.getBoundingClientRect();var v=this.ownerDocument.defaultView;" &
@@ -591,16 +590,20 @@ Public Class WGCdpInterazione
         End Try
     End Function
 
-    Public Async Function PreparaTabAsync(riga As RigaVirtuale) As Task
+    ''' <summary>Prepara il Tab dal punto in cui è il cursore. Vero se il focus è già stato portato sull'elemento di arrivo (allora il tasto Tab non va mandato).</summary>
+    Public Async Function PreparaTabAsync(riga As RigaVirtuale, indietro As Boolean) As Task(Of Boolean)
         Try
-            If riga Is Nothing Then Return
+            If riga Is Nothing Then Return False
             If AlberoDisponibile(riga) Then
-                Await _devTools.ChiamaSuNodoAsync(riga.Sessione, riga.IdDaAttivare, FunzionePreparaTab, 2000)
+                Dim valore As JToken = Await _devTools.ChiamaSuNodoAsync(riga.Sessione, riga.IdDaAttivare, If(indietro, FunzionePreparaTabIndietro, FunzionePreparaTab), 2000)
+                Return valore IsNot Nothing AndAlso valore.Type = JTokenType.Boolean AndAlso CBool(valore)
             Else
-                Await ValutaAsync("window.__wgAgente ? window.__wgAgente.preparaTab(" & riga.IdDaAttivare & ") : false", 2000)
+                Dim testo As String = Await ValutaAsync("window.__wgAgente ? window.__wgAgente.preparaTab(" & riga.IdDaAttivare & "," & If(indietro, "true", "false") & ") : false", 2000)
+                Return testo IsNot Nothing AndAlso testo.Trim().Equals("true", StringComparison.OrdinalIgnoreCase)
             End If
         Catch ex As Exception
             log.ScriviLog("WGCdpInterazione.PreparaTabAsync: " & ex.Message)
+            Return False
         End Try
     End Function
 

@@ -129,6 +129,17 @@ Public Class DocParagraph
         End Try
     End Function
 
+    ''' <summary>Vero se il paragrafo ha almeno una formula.</summary>
+    Public ReadOnly Property HaMatematica As Boolean
+        Get
+            If Runs Is Nothing Then Return False
+            For Each r As DocRun In Runs
+                If r IsNot Nothing AndAlso r.IsMath Then Return True
+            Next
+            Return False
+        End Get
+    End Property
+
     Public Function GetTextLength() As Integer
         Try
             Return GetText().Length
@@ -335,6 +346,8 @@ Public Class DocRun
     Public Property Language As String = ""
     Public Property SpacingPt As Double = 0.0
     Public Property ScalePercent As Integer = 100
+    ''' <summary>Vero se il testo del run è una formula matematica, scritta con la notazione di NotazioneMatematica; nel file Word diventa una formula (m:oMath).</summary>
+    Public Property IsMath As Boolean = False
 
     <System.Xml.Serialization.XmlIgnore>
     Public Property ImageBytes As Byte() = Nothing

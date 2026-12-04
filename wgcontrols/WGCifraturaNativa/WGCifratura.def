@@ -2,7 +2,7 @@ EXPORTS
     WGC_Versione
     WGC_Casuali
     WGC_Pbkdf2
-    WGC_ChiaveIncorporata
+    WGC_DerivaPassword
     WGC_GcmCifra
     WGC_GcmDecifra
     WGC_Proteggi

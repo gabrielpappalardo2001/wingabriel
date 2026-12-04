@@ -3,9 +3,10 @@
 ' ============================================================================================
 '
 ' Passa l'audio di Windows (e quindi anche la voce di WinGabriel, che segue il predefinito) da un
-' dispositivo all'altro senza passare dalle impostazioni, e annuncia ogni cambio: quando si
-' accendono le cuffie Bluetooth "Audio su Cuffie ...", quando si spengono o escono di portata
-' "Cuffie ... scollegate, audio su Altoparlanti". Se la voce usava proprio il dispositivo staccato,
+' dispositivo all'altro senza passare dalle impostazioni. I cambi fatti da Windows (cuffie Bluetooth
+' accese, spente o fuori portata) non si annunciano più; si annuncia solo il dispositivo scelto a mano.
+' Se WinGabriel era davanti quando l'uscita cambia e Windows gli toglie il fuoco (il suo avviso delle
+' cuffie, per esempio), WinGabriel se lo riprende. Se la voce usava proprio il dispositivo staccato,
 ' sintesivocale la riporta sul predefinito (GestisciDispositivoAudioNonDisponibile).
 ' I dispositivi "vivavoce" (Hands-Free) delle cuffie Bluetooth hanno una qualità da telefonata:
 ' nel passaggio veloce si saltano, nell'elenco completo ci sono.
@@ -35,6 +36,31 @@ Public NotInheritable Class WGUscitaAudio
     Private Shared _ultimoNome As String = ""
     Private Shared _staccato As String = ""
     Private Shared ReadOnly _lock As New Object()
+    ' WinGabriel era davanti quando è cominciato il cambio di uscita, e quanti controlli del fuoco restano
+    Private Shared _eraDavanti As Boolean
+    Private Shared _controlliFuoco As Integer
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function GetForegroundWindow() As IntPtr
+    End Function
+
+    <System.Runtime.InteropServices.DllImport("user32.dll")>
+    Private Shared Function GetWindowThreadProcessId(finestra As IntPtr, ByRef processo As UInteger) As UInteger
+    End Function
+
+    ' Vero se la finestra davanti è di WinGabriel.
+    Private Shared Function WinGabrielDavanti() As Boolean
+        Try
+            Dim finestra As IntPtr = GetForegroundWindow()
+            If finestra = IntPtr.Zero Then Return False
+            Dim processo As UInteger = 0
+            GetWindowThreadProcessId(finestra, processo)
+            Return processo = CUInt(System.Diagnostics.Process.GetCurrentProcess().Id)
+        Catch ex As Exception
+            log.ScriviLog("WGUscitaAudio.WinGabrielDavanti: " & ex.Message)
+            Return False
+        End Try
+    End Function
 
     Private Sub New()
     End Sub
@@ -86,10 +112,14 @@ Public NotInheritable Class WGUscitaAudio
         PredefinitoCambiato()
     End Sub
 
-    ' Le notifiche arrivano da un thread di Windows e a raffica: si annuncia una volta sola, poco dopo.
+    ' Le notifiche arrivano da un thread di Windows e a raffica: si aggiorna una volta sola, poco dopo.
     Private Shared Sub PredefinitoCambiato()
         Try
+            ' Chi è davanti si guarda subito, prima che l'avviso di Windows possa prendere il fuoco.
+            Dim davanti As Boolean = WinGabrielDavanti()
             Dim riavvia As SendOrPostCallback = Sub(s)
+                                                    If Not _attesaAnnuncio.Enabled AndAlso _controlliFuoco = 0 Then _eraDavanti = davanti
+                                                    _controlliFuoco = 3
                                                     _attesaAnnuncio.Stop()
                                                     _attesaAnnuncio.Start()
                                                 End Sub
@@ -99,25 +129,37 @@ Public NotInheritable Class WGUscitaAudio
         End Try
     End Sub
 
+    ' Poco dopo il cambio: si aggiorna il dispositivo attuale (senza annunciarlo) e, se WinGabriel era davanti e l'ha perso,
+    ' si riprende il fuoco. Il controllo si ripete per qualche secondo, perché l'avviso di Windows può arrivare in ritardo.
     Private Shared Sub _attesaAnnuncio_Tick(sender As Object, e As EventArgs) Handles _attesaAnnuncio.Tick
         _attesaAnnuncio.Stop()
         Try
             Dim id As String = WGAudio.AltoparlantePredefinitoId()
-            Dim staccato As String
             SyncLock _lock
-                staccato = _staccato
                 _staccato = ""
-                If id = "" OrElse String.Equals(id, _ultimoId, StringComparison.OrdinalIgnoreCase) Then
-                    If staccato <> "" Then sintesivocale.GetInstance().LeggiTesto(staccato & " scollegato", False, "Annuncio")
-                    Return
+                If id <> "" AndAlso Not String.Equals(id, _ultimoId, StringComparison.OrdinalIgnoreCase) Then
+                    _ultimoId = id
+                    _ultimoNome = NomeDi(id)
                 End If
-                _ultimoId = id
-                _ultimoNome = NomeDi(id)
             End SyncLock
-            sintesivocale.GetInstance().LeggiTesto(If(staccato <> "", staccato & " scollegato, audio su ", "Audio su ") & _ultimoNome, False, "Annuncio")
         Catch ex As Exception
-            log.ScriviLog("WGUscitaAudio.Annuncio: " & ex.Message)
+            log.ScriviLog("WGUscitaAudio.Aggiornamento: " & ex.Message)
         End Try
+        Try
+            If _eraDavanti AndAlso Not WinGabrielDavanti() Then
+                Dim contenitore As WGContenitore = WGContenitore.Istanza
+                If contenitore IsNot Nothing AndAlso Not contenitore.IsDisposed Then contenitore.PortaInPrimoPiano()
+            End If
+        Catch ex As Exception
+            log.ScriviLog("WGUscitaAudio.RipresaFuoco: " & ex.Message)
+        End Try
+        _controlliFuoco -= 1
+        If _controlliFuoco > 0 AndAlso _eraDavanti Then
+            _attesaAnnuncio.Start()
+        Else
+            _controlliFuoco = 0
+            _eraDavanti = False
+        End If
     End Sub
 
     Private Shared Function NomeDi(id As String) As String

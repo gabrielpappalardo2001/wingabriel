@@ -268,16 +268,4 @@ Partial Public Class WGWord
         End Try
     End Function
 
-    Public Function OttieniDimensioniPaginaPredefinite() As Tuple(Of Integer, Integer)
-        Try
-            If FormatoPaginaPredefinito.Equals("Letter", StringComparison.OrdinalIgnoreCase) Then
-                Return Tuple.Create(12240, 15840)
-            End If
-            Return Tuple.Create(11906, 16838)
-        Catch ex As Exception
-            logger.ScriviLog(ex.Message)
-            Return Tuple.Create(11906, 16838)
-        End Try
-    End Function
-
 End Class

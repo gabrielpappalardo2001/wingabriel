@@ -212,12 +212,19 @@ Partial Public Class WGContenitore
     End Function
 
     ''' <summary>Tasto Windows: apre il menu applicazioni; se è già davanti (modalità smart) lo chiude.</summary>
+    Private _ultimaCommutaMenu As DateTime = DateTime.MinValue
+
     Public Sub CommutaMenuApplicazioni()
         Try
             If Me.InvokeRequired Then
                 Me.BeginInvoke(New MethodInvoker(AddressOf CommutaMenuApplicazioni))
                 Return
             End If
+            ' Un solo tasto Windows non può commutare due volte: se il rilascio arriva doppio (ganci reinstallati, ripetizione) il menu
+            ' si aprirebbe e si richiuderebbe subito. Una seconda commutazione entro mezzo secondo si ignora.
+            Dim adesso As DateTime = DateTime.Now
+            If (adesso - _ultimaCommutaMenu).TotalMilliseconds < 500 Then Return
+            _ultimaCommutaMenu = adesso
             If MenuApplicazioniComeApplicazione() AndAlso _menuApplicazioniAperto AndAlso _applicazioneCorrente = ApplicazioneMenuIniziale AndAlso
                Not MessaggioAperto() Then
                 If ChiudiMenuApplicazioni() Then Return
@@ -1024,6 +1031,20 @@ Partial Public Class WGContenitore
 
     ''' <summary>Centro notifiche, che sta in una libreria a parte: lo collega il programma principale.</summary>
     Public Shared Property ApriCentroNotifiche As Action
+
+    Private Shared _ultimaChiusuraSovrapposizione As Integer = 0
+
+    ''' <summary>Da chiamare quando una schermata aperta sopra un documento (per esempio il centro notifiche) si chiude con Esc.</summary>
+    Public Shared Sub SegnaChiusuraSovrapposizione()
+        _ultimaChiusuraSovrapposizione = Environment.TickCount
+    End Sub
+
+    ''' <summary>Vero se una sovrapposizione si è chiusa con Esc da pochissimo: quell'Esc non deve chiudere anche il documento che sta sotto.</summary>
+    Public Shared ReadOnly Property EscDaIgnorare As Boolean
+        Get
+            Return Math.Abs(CLng(Environment.TickCount) - CLng(_ultimaChiusuraSovrapposizione)) < 400
+        End Get
+    End Property
 
     ''' <summary>Il manuale (libreria WGGuida), collegato dal programma principale: l'indice e un capitolo per chiave.</summary>
     Public Shared Property ApriManualeAzione As Action

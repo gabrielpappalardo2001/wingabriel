@@ -871,73 +871,6 @@ Public Class CLSBrani
         Return risultati
     End Function
 
-    Public Async Function GetRecentiPaginatiAsync(pagina As Integer, elementiPerPagina As Integer, orderBy As OrdinamentoRecenti) As Task(Of List(Of Brano))
-        Dim risultati As New List(Of Brano)
-        Try
-            Await AttendiInizializzazioneAsync()
-            If pagina < 1 Then pagina = 1
-            Dim offset As Integer = (pagina - 1) * elementiPerPagina
-
-            Return Await ExecuteWithRetryAsync(Async Function(conn)
-                                                   Dim query As String = "SELECT Path FROM Sessioni"
-                                                   Select Case orderBy
-                                                       Case OrdinamentoRecenti.Alfabetico
-                                                           query &= " ORDER BY Path ASC"
-                                                       Case Else
-                                                           query &= " ORDER BY LastPlayed DESC"
-                                                   End Select
-                                                   query &= " LIMIT @limit OFFSET @offset"
-
-                                                   Using cmd As New SQLiteCommand(query, conn)
-                                                       cmd.Parameters.AddWithValue("@limit", elementiPerPagina)
-                                                       cmd.Parameters.AddWithValue("@offset", offset)
-                                                       Using reader As SQLiteDataReader = Await cmd.ExecuteReaderAsync()
-                                                           Dim localList As New List(Of Brano)
-                                                           While Await reader.ReadAsync()
-                                                               localList.Add(New Brano With {
-                                                                   .Nome = System.IO.Path.GetFileNameWithoutExtension(reader("Path").ToString()),
-                                                                   .Path = reader("Path").ToString()
-                                                               })
-                                                           End While
-                                                           Return localList
-                                                       End Using
-                                                   End Using
-                                               End Function)
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-        Return risultati
-    End Function
-
-    Public Async Function GetCategoriePaginateAsync(pagina As Integer, elementiPerPagina As Integer) As Task(Of List(Of CategoriaBrano))
-        Dim lista As New List(Of CategoriaBrano)
-        Try
-            Await AttendiInizializzazioneAsync()
-            If pagina < 1 Then pagina = 1
-            Dim offset As Integer = (pagina - 1) * elementiPerPagina
-
-            Return Await ExecuteWithRetryAsync(Async Function(conn)
-                                                   Using cmd As New SQLiteCommand("SELECT Id, Nome FROM Categorie ORDER BY Nome LIMIT @limit OFFSET @offset", conn)
-                                                       cmd.Parameters.AddWithValue("@limit", elementiPerPagina)
-                                                       cmd.Parameters.AddWithValue("@offset", offset)
-                                                       Using reader As SQLiteDataReader = Await cmd.ExecuteReaderAsync()
-                                                           Dim localList As New List(Of CategoriaBrano)
-                                                           While Await reader.ReadAsync()
-                                                               localList.Add(New CategoriaBrano With {
-                                                                   .Id = Convert.ToInt64(reader("Id")),
-                                                                   .Nome = reader("Nome").ToString()
-                                                               })
-                                                           End While
-                                                           Return localList
-                                                       End Using
-                                                   End Using
-                                               End Function)
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-        Return lista
-    End Function
-
     Public Async Function GetCategorieAsync() As Task(Of List(Of CategoriaBrano))
         Dim lista As New List(Of CategoriaBrano)
         Try
@@ -1065,19 +998,6 @@ Public Class CLSBrani
         End Try
     End Function
 
-    Public Async Function RimuoviTuttiIPreferitiAsync() As Task
-        Try
-            Await AttendiInizializzazioneAsync()
-            Await ExecuteNonQueryWithRetryAsync(Async Function(conn)
-                                                    Using cmd As New SQLiteCommand("DELETE FROM Preferiti", conn)
-                                                        Await cmd.ExecuteNonQueryAsync()
-                                                    End Using
-                                                End Function)
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-    End Function
-
     Public Async Function EliminaTuttiIBraniRecentiAsync() As Task
         Try
             Await AttendiInizializzazioneAsync()
@@ -1089,45 +1009,6 @@ Public Class CLSBrani
         Catch ex As Exception
             log.ScriviLog(ex.Message)
         End Try
-    End Function
-
-    Public Async Function GetListaPreferitiAsync(orderBy As OrdinamentoPreferiti) As Task(Of List(Of Brano))
-        Dim risultati As New List(Of Brano)
-        Try
-            Await AttendiInizializzazioneAsync()
-            Return Await ExecuteWithRetryAsync(Async Function(conn)
-                                                   Dim query As String = "SELECT P.Path, C.Nome as CatNome FROM Preferiti P LEFT JOIN Categorie C ON P.CategoryId = C.Id"
-                                                   Select Case orderBy
-                                                       Case OrdinamentoPreferiti.Alfabetico
-                                                           query &= " ORDER BY P.Path ASC"
-                                                       Case OrdinamentoPreferiti.DataAggiunta
-                                                           query &= " ORDER BY P.DateAdded DESC"
-                                                       Case OrdinamentoPreferiti.Durata
-                                                           query &= " ORDER BY P.Duration ASC"
-                                                       Case OrdinamentoPreferiti.Categoria
-                                                           query &= " ORDER BY C.Nome ASC, P.Path ASC"
-                                                       Case Else
-                                                           query &= " ORDER BY P.Path ASC"
-                                                   End Select
-
-                                                   Using cmd As New SQLiteCommand(query, conn)
-                                                       Using reader As SQLiteDataReader = Await cmd.ExecuteReaderAsync()
-                                                           Dim localList As New List(Of Brano)
-                                                           While Await reader.ReadAsync()
-                                                               localList.Add(New Brano With {
-                                                                   .Nome = System.IO.Path.GetFileNameWithoutExtension(reader("Path").ToString()),
-                                                                   .Path = reader("Path").ToString(),
-                                                                   .Categoria = If(IsDBNull(reader("CatNome")), "Generale", reader("CatNome").ToString())
-                                                               })
-                                                           End While
-                                                           Return localList
-                                                       End Using
-                                                   End Using
-                                               End Function)
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-        End Try
-        Return risultati
     End Function
 
     Public Async Function GetListaRecentiAsync(orderBy As OrdinamentoRecenti) As Task(Of List(Of Brano))
@@ -1181,27 +1062,6 @@ Public Class CLSBrani
         End Try
     End Function
 
-    Public Async Function GetUltimaPosizioneAsync(percorso As String) As Task(Of Long)
-        Try
-            Await AttendiInizializzazioneAsync()
-            If String.IsNullOrEmpty(percorso) Then Return 0
-            Dim normalizedPath As String = NormalizzaPercorso(percorso)
-            Return Await ExecuteWithRetryAsync(Async Function(conn)
-                                                   Using cmd As New SQLiteCommand("SELECT Position FROM Sessioni WHERE Path = @path", conn)
-                                                       cmd.Parameters.AddWithValue("@path", normalizedPath)
-                                                       Dim result = Await cmd.ExecuteScalarAsync()
-                                                       If result IsNot Nothing AndAlso Not IsDBNull(result) Then
-                                                           Return Convert.ToInt64(result)
-                                                       End If
-                                                       Return 0
-                                                   End Using
-                                               End Function)
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-            Return 0
-        End Try
-    End Function
-
     Private Function NormalizzaPercorso(path As String) As String
         Try
             If String.IsNullOrWhiteSpace(path) Then Return ""
@@ -1211,22 +1071,6 @@ Public Class CLSBrani
         Catch ex As Exception
             log.ScriviLog($"NormalizzaPercorso - Errore: {ex.Message}")
             Return path
-        End Try
-    End Function
-
-    Private Function CalculateSha1(filePath As String) As String
-        If filePath.StartsWith("smb:") OrElse filePath.ToLower().StartsWith("http") Then Return Nothing
-        If Not System.IO.File.Exists(filePath) Then Return Nothing
-        Try
-            Using sha1 As SHA1 = SHA1.Create()
-                Using stream As System.IO.FileStream = System.IO.File.OpenRead(filePath)
-                    Dim hash As Byte() = sha1.ComputeHash(stream)
-                    Return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant()
-                End Using
-            End Using
-        Catch ex As Exception
-            log.ScriviLog(ex.Message)
-            Return Nothing
         End Try
     End Function
 

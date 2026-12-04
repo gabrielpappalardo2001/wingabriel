@@ -61,7 +61,6 @@ Public Class PreavvisoManager
     Private lstAvv As List(Of CLSAgenda.AppuntamentoLista)
     Private WithEvents mnuAvv As WGMenu
 
-
     Private ReadOnly _classiBloccanti As String() = {"WGCampo", "WGCampoTesto", "Campi", "WGProcessoInCorso"}
 
     Public Sub New()
@@ -965,7 +964,6 @@ Public Class PreavvisoManager
         Ignora()
     End Sub
 
-
     ' ============================================================================================
     ' AVVISO DI POSTA NUOVA
     ' ============================================================================================
@@ -1181,7 +1179,6 @@ Public Class PreavvisoManager
 
     Private Sub CreaMenuAvvisoNotifica()
         Try
-            _logger.ScriviLog("Avvisi: presento la domanda '" & _testoAvvisoNotifica & "'")
             mnuAvvisoNotifica = New WGMenu()
             mnuAvvisoNotifica.aggiungi("Sì", AddressOf ScegliConsultaNotifica)
             mnuAvvisoNotifica.aggiungi("No", AddressOf ScegliIgnoraNotifica)
@@ -1468,73 +1465,4 @@ Public Class PreavvisoManager
         End Try
     End Function
 
-    Public Sub StopManager()
-        Try
-            If timer IsNot Nothing Then
-                timer.Stop()
-                timer.Dispose()
-                timer = Nothing
-            End If
-        Catch ex As Exception
-            _logger.ScriviLog($"Errore: {ex.Message}")
-        End Try
-
-        Try
-            If timerNotizie IsNot Nothing Then
-                timerNotizie.Stop()
-                timerNotizie.Dispose()
-                timerNotizie = Nothing
-            End If
-        Catch ex As Exception
-            _logger.ScriviLog($"Errore: {ex.Message}")
-        End Try
-
-        Try
-            If timerQuotidiani IsNot Nothing Then
-                timerQuotidiani.Stop()
-                timerQuotidiani.Dispose()
-                timerQuotidiani = Nothing
-            End If
-        Catch ex As Exception
-            _logger.ScriviLog($"Errore: {ex.Message}")
-        End Try
-
-        Try
-            If timerVideoYoutube IsNot Nothing Then
-                timerVideoYoutube.Stop()
-                timerVideoYoutube.Dispose()
-                timerVideoYoutube = Nothing
-            End If
-        Catch ex As Exception
-            _logger.ScriviLog($"Errore: {ex.Message}")
-        End Try
-
-        Try
-            If timerSincronizzazioneRubrica IsNot Nothing Then
-                timerSincronizzazioneRubrica.Stop()
-                timerSincronizzazioneRubrica.Dispose()
-                timerSincronizzazioneRubrica = Nothing
-            End If
-        Catch ex As Exception
-            _logger.ScriviLog($"Errore: {ex.Message}")
-        End Try
-
-        Try
-            If timerSincronizzazioneAgenda IsNot Nothing Then
-                timerSincronizzazioneAgenda.Stop()
-                timerSincronizzazioneAgenda.Dispose()
-                timerSincronizzazioneAgenda = Nothing
-            End If
-        Catch ex As Exception
-            _logger.ScriviLog($"Errore: {ex.Message}")
-        End Try
-
-        Try
-            If IstanzaAttiva Is Me Then
-                IstanzaAttiva = Nothing
-            End If
-        Catch ex As Exception
-            _logger.ScriviLog($"Errore: {ex.Message}")
-        End Try
-    End Sub
 End Class

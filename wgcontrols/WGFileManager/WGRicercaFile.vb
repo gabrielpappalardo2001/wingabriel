@@ -36,15 +36,53 @@ Public Class WGRicercaFile
     Public ReadOnly Property Testo As String
     Public ReadOnly Property Cartelle As List(Of String)
     Public ReadOnly Property Iniziata As DateTime = DateTime.Now
+    ' Questi valori sono scritti dal thread di ricerca e letti dall'interfaccia: letture e scritture volatili.
+    Private _finita As Boolean
+    Private _annullata As Boolean
+    Private _mostrata As Boolean
+    Private _cartelleEsaminate As Integer
+
     Public Property Finita As Boolean
+        Get
+            Return Volatile.Read(_finita)
+        End Get
+        Set(value As Boolean)
+            Volatile.Write(_finita, value)
+        End Set
+    End Property
+
     Public Property Annullata As Boolean
+        Get
+            Return Volatile.Read(_annullata)
+        End Get
+        Set(value As Boolean)
+            Volatile.Write(_annullata, value)
+        End Set
+    End Property
+
     Public Property CartelleEsaminate As Integer
+        Get
+            Return Volatile.Read(_cartelleEsaminate)
+        End Get
+        Set(value As Integer)
+            Volatile.Write(_cartelleEsaminate, value)
+        End Set
+    End Property
+
     ' Vero mentre la gestione file mostra i risultati: è lei ad annunciare la fine.
     Public Property Mostrata As Boolean
+        Get
+            Return Volatile.Read(_mostrata)
+        End Get
+        Set(value As Boolean)
+            Volatile.Write(_mostrata, value)
+        End Set
+    End Property
     ' Ricerca smart: anche dentro i documenti.
     Public ReadOnly Property NelContenuto As Boolean
 
     Private ReadOnly _trovatiNelContenuto As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+    Private ReadOnly _cartelleTrovate As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
     Private ReadOnly _paroleContenuto As String()
 
     Private ReadOnly _risultati As New List(Of String)()
@@ -52,8 +90,7 @@ Public Class WGRicercaFile
     Private ReadOnly _confronto As Func(Of String, Boolean)
 
     Private Sub New(testo As String, cartelle As IEnumerable(Of String), nelContenuto As Boolean)
-        _contatore += 1
-        Id = _contatore
+        Id = Interlocked.Increment(_contatore)
         Me.Testo = testo.Trim()
         Me.Cartelle = cartelle.Where(Function(c) Not String.IsNullOrWhiteSpace(c)).ToList()
         Me.NelContenuto = nelContenuto
@@ -151,6 +188,13 @@ Public Class WGRicercaFile
         End SyncLock
     End Function
 
+    ''' <summary>Vero se il risultato è una cartella (noto già dalla ricerca, senza altri accessi al disco o alla rete).</summary>
+    Public Function EDirectory(percorso As String) As Boolean
+        SyncLock _risultati
+            Return _cartelleTrovate.Contains(percorso)
+        End SyncLock
+    End Function
+
     ''' <summary>Vero se il file è stato trovato per il contenuto e non per il nome.</summary>
     Public Function TrovatoNelContenuto(percorso As String) As Boolean
         SyncLock _risultati
@@ -197,6 +241,8 @@ Public Class WGRicercaFile
         Annullata = True
         Try
             _annulla.Cancel()
+        Catch ex As ObjectDisposedException
+            ' La ricerca è già finita e ha rilasciato le sue risorse.
         Catch ex As Exception
             log.ScriviLog("WGRicercaFile.Annulla: " & ex.Message)
         End Try
@@ -215,10 +261,19 @@ Public Class WGRicercaFile
     Private Shared Function CreaConfronto(testo As String) As Func(Of String, Boolean)
         If testo.Contains("*") OrElse testo.Contains("?") Then
             Dim modello As String = "^" & Regex.Escape(Normalizza(testo)).Replace("\*", ".*").Replace("\?", ".") & "$"
-            Dim espressione As New Regex(modello, RegexOptions.CultureInvariant)
-            Return Function(nome) espressione.IsMatch(Normalizza(nome))
+            ' Asterischi consecutivi equivalgono a uno solo; il timeout evita che modelli patologici blocchino la ricerca.
+            modello = Regex.Replace(modello, "(\.\*)+", ".*")
+            Dim espressione As New Regex(modello, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200))
+            Return Function(nome)
+                       Try
+                           Return espressione.IsMatch(Normalizza(nome))
+                       Catch ex As RegexMatchTimeoutException
+                           Return False
+                       End Try
+                   End Function
         End If
         Dim parole As String() = Normalizza(testo).Split({" "c}, StringSplitOptions.RemoveEmptyEntries)
+        If parole.Length = 0 Then Return Function(nome) False
         Return Function(nome)
                    Dim n As String = Normalizza(nome)
                    Return parole.All(Function(p) n.Contains(p))
@@ -241,7 +296,7 @@ Public Class WGRicercaFile
             Dim daEsaminare As New Stack(Of String)(Cartelle.AsEnumerable().Reverse())
             While daEsaminare.Count > 0 AndAlso Not token.IsCancellationRequested
                 Dim cartella As String = daEsaminare.Pop()
-                CartelleEsaminate += 1
+                Interlocked.Increment(_cartelleEsaminate)
                 Dim voci As IEnumerable(Of String)
                 Try
                     voci = Directory.EnumerateFileSystemEntries(cartella).ToList()
@@ -253,27 +308,38 @@ Public Class WGRicercaFile
                 For Each voce As String In voci
                     If token.IsCancellationRequested Then Exit For
                     Dim nome As String = Path.GetFileName(voce)
+                    Dim attributi As FileAttributes = CType(-1, FileAttributes)
+                    Dim attributiNoti As Boolean = False
+                    Try
+                        attributi = File.GetAttributes(voce)
+                        attributiNoti = True
+                    Catch
+                    End Try
+                    Dim eCartella As Boolean = attributiNoti AndAlso (attributi And FileAttributes.Directory) = FileAttributes.Directory
+
                     If _confronto(nome) Then
                         SyncLock _risultati
                             _risultati.Add(voce)
+                            If eCartella Then _cartelleTrovate.Add(voce)
                         End SyncLock
-                    ElseIf NelContenuto AndAlso _paroleContenuto.Length > 0 AndAlso WGRete.EsisteFile(voce, 8000) AndAlso WGTestoFile.Supportato(voce) Then
-                        Dim contenuto As String = Normalizza(WGTestoFile.Estrai(voce))
-                        If _paroleContenuto.All(Function(p) contenuto.Contains(p)) Then
-                            SyncLock _risultati
-                                _risultati.Add(voce)
-                                _trovatiNelContenuto.Add(voce)
-                            End SyncLock
-                        End If
+                    ElseIf NelContenuto AndAlso _paroleContenuto.Length > 0 AndAlso Not eCartella AndAlso WGTestoFile.Supportato(voce) Then
+                        ' Un documento illeggibile o corrotto non deve interrompere tutta la ricerca.
+                        Try
+                            Dim contenuto As String = Normalizza(WGTestoFile.Estrai(voce))
+                            If _paroleContenuto.All(Function(p) contenuto.Contains(p)) Then
+                                SyncLock _risultati
+                                    _risultati.Add(voce)
+                                    _trovatiNelContenuto.Add(voce)
+                                End SyncLock
+                            End If
+                        Catch exContenuto As Exception
+                            log.ScriviLog("WGRicercaFile.Esegui contenuto di '" & voce & "': " & exContenuto.Message)
+                        End Try
                     End If
-                    Try
-                        Dim attributi As FileAttributes = File.GetAttributes(voce)
-                        ' Le giunzioni e i collegamenti simbolici non si seguono: porterebbero in giro all'infinito.
-                        If (attributi And FileAttributes.Directory) = FileAttributes.Directory AndAlso
-                           (attributi And FileAttributes.ReparsePoint) <> FileAttributes.ReparsePoint AndAlso
-                           Not CartelleDaSaltare.Contains(nome) Then sottocartelle.Add(voce)
-                    Catch
-                    End Try
+                    ' Le giunzioni e i collegamenti simbolici non si seguono: porterebbero in giro all'infinito.
+                    If eCartella AndAlso
+                       (attributi And FileAttributes.ReparsePoint) <> FileAttributes.ReparsePoint AndAlso
+                       Not CartelleDaSaltare.Contains(nome) Then sottocartelle.Add(voce)
                 Next
                 ' In ordine, così si esplorano le sottocartelle da A a Z.
                 For i As Integer = sottocartelle.Count - 1 To 0 Step -1
@@ -284,6 +350,10 @@ Public Class WGRicercaFile
             log.ScriviLog("WGRicercaFile.Esegui: " & ex.Message)
         Finally
             Finita = True
+            Try
+                _annulla.Dispose()
+            Catch
+            End Try
         End Try
         ' Se nessuno sta guardando i risultati, si avvisa qui.
         Try

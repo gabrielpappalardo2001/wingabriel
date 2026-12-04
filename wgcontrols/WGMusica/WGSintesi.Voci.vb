@@ -92,20 +92,6 @@ Public NotInheritable Class FiltroBiquad
         Return f
     End Function
 
-    Public Shared Function PassaBanda(freq As Double, q As Double) As FiltroBiquad
-        Dim f As New FiltroBiquad()
-        Dim w As Double = WGDsp.DuePi * WGDsp.Limita(freq, 10.0, 0.45 * WGDsp.FC) / WGDsp.FC
-        Dim alfa As Double = Math.Sin(w) / (2.0 * q)
-        Dim c As Double = Math.Cos(w)
-        Dim a0 As Double = 1.0 + alfa
-        f._b0 = alfa / a0
-        f._b1 = 0.0
-        f._b2 = -alfa / a0
-        f._a1 = -2.0 * c / a0
-        f._a2 = (1.0 - alfa) / a0
-        Return f
-    End Function
-
     Public Shared Function Picco(freq As Double, q As Double, guadagnoDb As Double) As FiltroBiquad
         Dim f As New FiltroBiquad()
         Dim a As Double = Math.Pow(10.0, guadagnoDb / 40.0)
@@ -221,7 +207,6 @@ Public NotInheritable Class VoceModale
     Private _n As Integer
     Private _gRilascio As Double = 1.0
     Private ReadOnly _fattoreRilascio As Double
-    Private _fattoreSilenzio As Double = 0.0
     Private _eta As Long
     Private ReadOnly _etaMassima As Long
     Private _rumoreLivello As Double
@@ -570,7 +555,6 @@ Public NotInheritable Class VoceSottrattiva
     Private _fattoreRilascio As Double
     Private _fattoreApertura As Double
     Private _gSilenzio As Double = 1.0
-    Private _stato As Double
     Private _passoAttacco As Double
 
     Public Sub New(f0 As Double, velocita As Double)

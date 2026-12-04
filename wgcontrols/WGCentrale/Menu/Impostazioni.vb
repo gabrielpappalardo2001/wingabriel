@@ -1,4 +1,4 @@
-Imports System.IO
+﻿Imports System.IO
 Imports System.Net
 Imports System.Security.Policy
 Imports System.Runtime.InteropServices
@@ -39,6 +39,10 @@ Imports WGConnessioni
 ' connessioni.
 Public Class Impostazioni
     Private configManager As New WGConfig()
+
+    Public Sub New()
+        WGSincronizzazioneCloud.RichiestaAccessoFilen = AddressOf MostraCampiAccessoFilen
+    End Sub
     Private impostazioniComuni As New WGImpostazioniComuni()
     Private logger As New wgcontrols.Logger()
     Private menufont As WGMenuLista
@@ -70,8 +74,6 @@ Public Class Impostazioni
     Private menuLum As WGMenuLista
     Private menuVolWin As WGMenuLista
     Private menuEnergiaWin As WGMenuLista
-    Private _ultimoNvdaRateMenu As Integer = -1
-    Private _ultimoNvdaVolumeMenu As Integer = -1
     Private _volumeSuoniOriginale As Integer = -1
     Private _volumeSuoniPercentualePrecisa As Integer = -1
     Private _volumeSistemaOriginale As Integer = -1
@@ -84,7 +86,6 @@ Public Class Impostazioni
     Private campiAutoreWord As Campi
     Private menuStampante As WGMenuLista
     Private _annullaStampanti As CancellationTokenSource
-    Private campiImpostazioniStampa As Campi
     Private menuOrientamentoStampa As WGMenuLista
     Private menuFronteRetroStampa As WGMenuLista
     Private menuColoreStampa As WGMenuLista
@@ -175,24 +176,35 @@ Public Class Impostazioni
     Public Sub MostraMenuPrincipale()
         Try
             Dim menuImpostazioni As New WGMenu()
-            menuImpostazioni.aggiungi("Sistema", AddressOf MostraCategoriaSistema)
-            menuImpostazioni.aggiungi("Connessioni", AddressOf MostraMenuConnessioni)
+            ' In modalità scuola restano solo le impostazioni che non aprono dati personali, connessioni o plugin.
+            Dim inScuola As Boolean = WGDb.WGScuolaNucleo.Attiva
+            If Not inScuola Then
+                menuImpostazioni.aggiungi("Sistema", AddressOf MostraCategoriaSistema)
+                menuImpostazioni.aggiungi("Connessioni", AddressOf MostraMenuConnessioni)
+            End If
             menuImpostazioni.aggiungi("Voce e audio", AddressOf MostraCategoriaVoceEAudio)
             menuImpostazioni.aggiungi("Braille", AddressOf MenuBraille.Mostra)
             menuImpostazioni.aggiungi("Tastiera: " & WGTastiera.NomeLinguaTastiera(), AddressOf ScegliLinguaTastiera)
-            menuImpostazioni.aggiungi("Giochi e chat", AddressOf MostraMenuGiochiRete)
+            If Not inScuola Then menuImpostazioni.aggiungi("Giochi e chat", AddressOf MostraMenuGiochiRete)
             menuImpostazioni.aggiungi("Lettura e scrittura", AddressOf MostraCategoriaLetturaEScrittura)
             menuImpostazioni.aggiungi("Mouse, touch e digitazione vocale", AddressOf MostraCategoriaIngresso)
             menuImpostazioni.aggiungi("Applicazioni", AddressOf MostraCategoriaApplicazioni)
-            menuImpostazioni.aggiungi("Plugin", AddressOf WGGestorePlugin.MostraMenu)
+            menuImpostazioni.aggiungi(Global.WGOcr.TestiOcr.ImpRiconoscimentoCaratteri, Sub() ScegliRiconoscimentoCaratteri())
+            If Not inScuola Then menuImpostazioni.aggiungi("Plugin", AddressOf WGGestorePlugin.MostraMenu)
+            ' In modalità scuola la sincronizzazione resta: gli account li sceglie lo studente.
+            If inScuola AndAlso Not WGDb.WGScuolaNucleo.Ristretta Then menuImpostazioni.aggiungi("Cloud", AddressOf MostraMenuCloud)
+            ' WinGabriel normale non ha la modalità scuola: scarica il componente e lo apre.
+            menuImpostazioni.aggiungi("WinGabriel Scuola", AddressOf ComponenteScuolaMenu.Mostra)
             menuImpostazioni.aggiungi(VOCE_LETTORE_SCHERMO, AddressOf MenuSceltaLettoreSchermo)
             If LettoreSchermoWinGabrielPreferito() Then
                 menuImpostazioni.aggiungi(VOCE_IMPOSTAZIONI_LETTORE, AddressOf MenuImpostazioniLettoreWinGabriel)
             End If
             AddHandler menuImpostazioni.MenuRiattivato, Sub() AggiornaVoceImpostazioniLettore(menuImpostazioni)
-            menuImpostazioni.aggiungiOpzione("Esporta configurazione", Sub() ScambioDati.EsportaConfigurazione())
-            menuImpostazioni.aggiungiOpzione("Importa configurazione", Sub() ScambioDati.ImportaConfigurazione())
-            menuImpostazioni.aggiungiOpzione("Reinizializza configurazione", Sub() ScambioDati.ReinizializzaConfigurazione())
+            If Not inScuola Then
+                menuImpostazioni.aggiungiOpzione("Esporta configurazione", Sub() ScambioDati.EsportaConfigurazione())
+                menuImpostazioni.aggiungiOpzione("Importa configurazione", Sub() ScambioDati.ImportaConfigurazione())
+                menuImpostazioni.aggiungiOpzione("Reinizializza configurazione", Sub() ScambioDati.ReinizializzaConfigurazione())
+            End If
             menuImpostazioni.avvia("Menu Impostazioni")
         Catch ex As Exception
             logger.ScriviLog("MostraMenuPrincipale eccezione: " & ex.Message)
@@ -284,6 +296,74 @@ Public Class Impostazioni
     ''' <summary>La tastiera con cui si scrive nei campi, in Word e negli altri editor: non e' quella che Windows ha
     ''' attiva (il cambio lingua di Windows non si legge), ma quella scelta qui. Cambia i simboli sopra i numeri e le
     ''' combinazioni AltGr; le lettere semplici seguono sempre la disposizione fisica dei tasti di quella tastiera.</summary>
+    ''' <summary>
+    ''' Il sistema che legge il testo nelle immagini: PaddleOCR (sul computer, con le tabelle), Tesseract (sul computer) o Gemini (solo con la
+    ''' chiave di Gemini). Se il sistema scelto ha bisogno di modelli che mancano, lo scaricamento parte subito dal centro di controllo.
+    ''' </summary>
+    Private Sub ScegliRiconoscimentoCaratteri()
+        Try
+            Dim lista As New WGMenuLista()
+            lista.invioNonConsentito = False
+            lista.multiselezioneConsentita = False
+            lista.impostaTitolo(Global.WGOcr.TestiOcr.ImpRiconoscimentoCaratteri)
+            Dim corrente As Global.WGOcr.SistemaOcr = Global.WGOcr.ImpostazioniOcr.SistemaScelto()
+            For Each sistema As Global.WGOcr.SistemaOcr In Global.WGOcr.ImpostazioniOcr.SistemiDisponibili()
+                lista.aggiungiElemento(Global.WGOcr.ImpostazioniOcr.NomeSistema(sistema), CInt(sistema).ToString(), sistema = corrente)
+            Next
+            AddHandler lista.escPremuto, Sub() lista.abbandona()
+            AddHandler lista.ElementoSelezionato, Sub(id As String)
+                                                       Try
+                                                           lista.abbandona()
+                                                           Dim scelto As Global.WGOcr.SistemaOcr = CType(CInt(id), Global.WGOcr.SistemaOcr)
+                                                           Global.WGOcr.ImpostazioniOcr.ImpostaSistema(scelto)
+                                                           Dim msg As New WGMessaggi()
+                                                           msg.Messaggio(Global.WGOcr.TestiOcr.Componi(Global.WGOcr.TestiOcr.MsgSistemaOcr, "sistema", Global.WGOcr.ImpostazioniOcr.NomeSistema(scelto)))
+                                                           msg.ShowDialog()
+                                                           Global.WGOcr.ImpostazioniOcr.PreparaModelli(scelto)
+                                                       Catch exScelta As Exception
+                                                           logger.ScriviLog("ScegliRiconoscimentoCaratteri scelta: " & exScelta.Message)
+                                                       End Try
+                                                   End Sub
+            lista.avvia()
+        Catch ex As Exception
+            logger.ScriviLog("ScegliRiconoscimentoCaratteri: " & ex.Message)
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' Il sistema che descrive le immagini sul computer: Qwen3-VL (predefinito, in italiano) o SmolVLM (alternativa, in inglese da tradurre).
+    ''' Se il sistema scelto ha bisogno di modelli che mancano, lo scaricamento parte subito dal centro di controllo.
+    ''' </summary>
+    Private Sub ScegliDescrizioneImmagini()
+        Try
+            Dim lista As New WGMenuLista()
+            lista.invioNonConsentito = False
+            lista.multiselezioneConsentita = False
+            lista.impostaTitolo(TestiVisione.ImpDescrizioneImmagini)
+            Dim corrente As SistemaVisione = ImpostazioniVisione.SistemaScelto()
+            For Each sistema As SistemaVisione In ImpostazioniVisione.SistemiDisponibili()
+                lista.aggiungiElemento(ImpostazioniVisione.NomeSistema(sistema), CInt(sistema).ToString(), sistema = corrente)
+            Next
+            AddHandler lista.escPremuto, Sub() lista.abbandona()
+            AddHandler lista.ElementoSelezionato, Sub(id As String)
+                                                       Try
+                                                           lista.abbandona()
+                                                           Dim scelto As SistemaVisione = CType(CInt(id), SistemaVisione)
+                                                           ImpostazioniVisione.ImpostaSistema(scelto)
+                                                           Dim msg As New WGMessaggi()
+                                                           msg.Messaggio(TestiVisione.Componi(TestiVisione.MsgSistemaVisione, "sistema", ImpostazioniVisione.NomeSistema(scelto)))
+                                                           msg.ShowDialog()
+                                                           ImpostazioniVisione.PreparaModelli(scelto)
+                                                       Catch exScelta As Exception
+                                                           logger.ScriviLog("ScegliDescrizioneImmagini scelta: " & exScelta.Message)
+                                                       End Try
+                                                   End Sub
+            lista.avvia()
+        Catch ex As Exception
+            logger.ScriviLog("ScegliDescrizioneImmagini: " & ex.Message)
+        End Try
+    End Sub
+
     Private Sub ScegliLinguaTastiera()
         Try
             Dim lista As New WGMenuLista()
@@ -317,7 +397,7 @@ Public Class Impostazioni
         Try
             Dim m As New WGMenu()
             m.aggiungi("Browser", AddressOf MenuBrowser)
-            m.aggiungi("Traduttore", AddressOf MenuTraduttore)
+            If WGDb.WGScuolaNucleo.TraduttoreConsentito Then m.aggiungi("Traduttore", AddressOf MenuTraduttore)
             m.aggiungi("Lettore multimediale", AddressOf MostraMenuPlayerMultimediale)
             m.aggiungi("YouTube", AddressOf MenuImpostazioniYoutube)
             m.aggiungi("Quotidiani", AddressOf MenuImpostazioniQuotidiani)
@@ -328,6 +408,7 @@ Public Class Impostazioni
             m.aggiungi("Musica", AddressOf ConfigurazioneMusica.Mostra)
             m.aggiungi("Registratore vocale", AddressOf ConfigurazioneRegistratore.Mostra)
             m.aggiungi("Fotocamera", AddressOf ConfigurazioneFotocamera.Mostra)
+            m.aggiungi("Scanner", Sub() Global.WGScanner.ConfigurazioneScanner.Mostra())
             m.aggiungi("Podcast", AddressOf MenuPodcast.MostraImpostazioni)
             m.avvia("Impostazioni delle applicazioni")
         Catch ex As Exception
@@ -627,7 +708,6 @@ Public Class Impostazioni
             ' Wi-Fi e Bluetooth con la libreria WGConnessioni: API di Windows, senza diritti di amministratore.
             menuConnessioni.aggiungi("Wi-Fi", Sub() WGConnessioni.WGConnessioni.MostraWifi())
             menuConnessioni.aggiungi("Bluetooth", Sub() WGConnessioni.WGConnessioni.MostraBluetooth())
-            menuConnessioni.aggiungi("Dove ascoltare l'audio, altoparlanti o cuffie", Sub() WGUscitaAudio.Scegli())
             menuConnessioni.avvia("Connessioni")
         Catch ex As Exception
             logger.ScriviLog("MostraMenuConnessioni eccezione: " & ex.Message)
@@ -1075,10 +1155,14 @@ Public Class Impostazioni
             Dim elementi As List(Of String) = menuListaAltoparlanti.ottieniElementi()
             If elementi.Count > 0 Then
                 Dim elemento As String = elementi(0)
-                WGAudio.ImpostaAltoparlantePredefinito(elemento)
-                Dim msg As New WGMessaggi()
-                msg.Messaggio("Dispositivo audio predefinito impostato.")
-                msg.ShowDialog()
+                Dim scelto As WGDispositivoAudio = WGAudio.ElencaAltoparlanti().FirstOrDefault(Function(d) String.Equals(d.Id, elemento, StringComparison.OrdinalIgnoreCase))
+                If String.IsNullOrEmpty(scelto.Id) Then scelto = New WGDispositivoAudio With {.Id = elemento, .Nome = "il dispositivo scelto"}
+                ' La stessa funzione di sempre: imposta il predefinito, controlla che Windows l'abbia preso e annuncia il cambio.
+                If WGUscitaAudio.Usa(scelto) Then
+                    Dim msg As New WGMessaggi()
+                    msg.Messaggio("Dispositivo audio predefinito impostato: " & scelto.Nome & ".")
+                    msg.ShowDialog()
+                End If
             End If
             menuListaAltoparlanti.abbandona()
         Catch ex As Exception
@@ -1913,6 +1997,8 @@ Public Class Impostazioni
             If AssistenteVocale.SistemaSupportato Then
                 menu.aggiungi("Assistente vocale", AddressOf MostraMenuImpostazioniAssistenteVocale)
             End If
+            menu.aggiungi(TestiVisione.ImpDescrizioneImmagini, AddressOf ScegliDescrizioneImmagini)
+            menu.aggiungi("Modelli audio", Sub() ConfigurazioneRegistratore.ModelliAudio())
             menu.avvia("Intelligenza artificiale", True)
         Catch ex As Exception
             logger.ScriviLog("MostraMenuIntelligenzaArtificiale eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
@@ -1925,13 +2011,14 @@ Public Class Impostazioni
     Private Function TestiVociMenuAssistente() As Dictionary(Of String, String)
         Dim testi As New Dictionary(Of String, String)
         Try
-            testi("parola") = "Parola di attivazione: " & AssistenteVocale.DescrizioneParola(AssistenteVocale.ParolaImpostata())
+            testi("parola") = "Parola di attivazione"
             If AssistenteVocale.ParolaImpostata() = AssistenteVocale.ParolaAttivazione.HeyJarvis Then
-                testi("sensibilita") = "Sensibilità di Hey Jarvis: " & AssistenteVocale.DescrizioneSensibilita(AssistenteVocale.SensibilitaImpostata())
+                testi("sensibilita") = "Sensibilità di Hey Jarvis"
             End If
-            testi("qualita") = "Motore di riconoscimento: " & AssistenteVocale.DescrizioneQualita(AssistenteVocale.QualitaImpostata())
-            testi("motore") = "Motore vocale dell'assistente: " & AssistenteVocale.DescrizioneMotoreComandi(AssistenteVocale.MotoreLocaleScelto())
-            testi("elaborazione") = "Elaborazione dei comandi: " & AssistenteVocale.DescrizioneElaborazione(AssistenteVocale.ElaborazioneImpostata())
+            testi("qualita") = "Motore di riconoscimento"
+            testi("motore") = "Motore vocale dell'assistente"
+            testi("elaborazione") = "Elaborazione dei comandi"
+            testi("voce") = "Riconoscimento della voce dell'utente"
             testi("scarica") = If(AssistenteVocale.ModelloPresente(), "Scarica di nuovo il modello vocale", "Scarica il modello vocale")
         Catch ex As Exception
             logger.ScriviLog("TestiVociMenuAssistente eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
@@ -1949,6 +2036,8 @@ Public Class Impostazioni
             If testi.ContainsKey("qualita") Then menu.aggiungi(testi("qualita"), AddressOf MostraMenuMotoreVocaleLocale)
             If testi.ContainsKey("motore") Then menu.aggiungi(testi("motore"), AddressOf MostraMenuMotoreComandiLocale)
             If testi.ContainsKey("elaborazione") Then menu.aggiungi(testi("elaborazione"), AddressOf MostraMenuElaborazioneComandi)
+            If testi.ContainsKey("voce") Then menu.aggiungi(testi("voce"), AddressOf MostraMenuVoceUtente)
+            menu.aggiungi(TestiVisione.ImpDescrizioneImmagini, AddressOf ScegliDescrizioneImmagini)
             If testi.ContainsKey("scarica") Then menu.aggiungi(testi("scarica"), AddressOf ScaricaModelloAssistenteVocale)
             _vociMenuAssistente = testi
             _menuImpostazioniAssistente = menu
@@ -1966,7 +2055,7 @@ Public Class Impostazioni
             Dim precedenti As Dictionary(Of String, String) = _vociMenuAssistente
             Dim nuovi As Dictionary(Of String, String) = TestiVociMenuAssistente()
 
-            For Each chiave As String In New String() {"parola", "qualita", "motore", "elaborazione", "scarica"}
+            For Each chiave As String In New String() {"parola", "qualita", "motore", "elaborazione", "voce", "scarica"}
                 If precedenti.ContainsKey(chiave) AndAlso nuovi.ContainsKey(chiave) AndAlso precedenti(chiave) <> nuovi(chiave) Then
                     menu.RinominaVoce(precedenti(chiave), nuovi(chiave))
                 End If
@@ -1985,6 +2074,42 @@ Public Class Impostazioni
             _vociMenuAssistente = nuovi
         Catch ex As Exception
             logger.ScriviLog("MenuImpostazioniAssistenteRiattivato eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    Private Sub MostraMenuVoceUtente()
+        Try
+            Dim menu As New WGMenu()
+            menu.aggiungi("Attiva riconoscimento voce dell'utente", AddressOf AttivaVoceUtente)
+            menu.aggiungi("Disattiva riconoscimento voce dell'utente", AddressOf DisattivaVoceUtente)
+            menu.aggiungi("Calibra riconoscimento voce dell'utente", AddressOf CalibraVoceUtente)
+            menu.avvia("Riconoscimento della voce dell'utente", True)
+        Catch ex As Exception
+            logger.ScriviLog("MostraMenuVoceUtente eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    Private Sub AttivaVoceUtente()
+        Try
+            AssistenteVocale.AttivaRiconoscimentoVoce()
+        Catch ex As Exception
+            logger.ScriviLog("AttivaVoceUtente eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    Private Sub DisattivaVoceUtente()
+        Try
+            AssistenteVocale.DisattivaRiconoscimentoVoce()
+        Catch ex As Exception
+            logger.ScriviLog("DisattivaVoceUtente eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    Private Sub CalibraVoceUtente()
+        Try
+            AssistenteVocale.CalibraRiconoscimentoVoce()
+        Catch ex As Exception
+            logger.ScriviLog("CalibraVoceUtente eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
         End Try
     End Sub
 
@@ -2167,9 +2292,17 @@ Public Class Impostazioni
     Private Sub MostraMenuParolaAttivazione()
         Try
             Dim menu As New WGMenu()
-            menu.aggiungi("Hey Jarvis: motore dedicato openWakeWord, il più preciso, si pronuncia all'inglese, scarica circa 4 megabyte", AddressOf ImpostaParolaHeyJarvis)
-            menu.aggiungi("Ehi Minerva: parola italiana riconosciuta dal modello vocale Vosk, meno precisa, richiede il modello vocale scaricato", AddressOf ImpostaParolaEhiMinerva)
-            menu.posiziona(If(AssistenteVocale.ParolaImpostata() = AssistenteVocale.ParolaAttivazione.EhiMinerva, 1, 0))
+            menu.aggiungi("Hey Jarvis", AddressOf ImpostaParolaHeyJarvis)
+            menu.aggiungi("Ehi Minerva", AddressOf ImpostaParolaEhiMinerva)
+            menu.aggiungi("Ehi Gabriel", AddressOf ImpostaParolaEhiWinGabriel)
+            Select Case AssistenteVocale.ParolaImpostata()
+                Case AssistenteVocale.ParolaAttivazione.EhiMinerva
+                    menu.posiziona(1)
+                Case AssistenteVocale.ParolaAttivazione.EhiWinGabriel
+                    menu.posiziona(2)
+                Case Else
+                    menu.posiziona(0)
+            End Select
             menu.avvia("Parola di attivazione", True)
         Catch ex As Exception
             logger.ScriviLog("MostraMenuParolaAttivazione eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
@@ -2233,6 +2366,14 @@ Public Class Impostazioni
             AssistenteVocale.ImpostaParolaDaImpostazioni(AssistenteVocale.ParolaAttivazione.EhiMinerva)
         Catch ex As Exception
             logger.ScriviLog("ImpostaParolaEhiMinerva eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    Private Sub ImpostaParolaEhiWinGabriel()
+        Try
+            AssistenteVocale.ImpostaParolaDaImpostazioni(AssistenteVocale.ParolaAttivazione.EhiWinGabriel)
+        Catch ex As Exception
+            logger.ScriviLog("ImpostaParolaEhiWinGabriel eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
         End Try
     End Sub
 
@@ -3255,6 +3396,7 @@ Public Class Impostazioni
             menuSintesi.aggiungi("Scegli voce", AddressOf GestisciSelezioneVoce)
             menuSintesi.aggiungi("Velocità voce", AddressOf GestisciVelocitaVoce)
             menuSintesi.aggiungi("Volume voce", AddressOf GestisciVolumeVoce)
+            menuSintesi.aggiungi("Abbassa la musica mentre parla la voce", AddressOf ScegliAbbassaDuranteSintesi)
             menuSintesi.avvia("Sintesi vocale, uso normale")
         Catch ex As Exception
             logger.ScriviLog("MostraMenuSintesiNormale eccezione: " & ex.Message)
@@ -3273,6 +3415,7 @@ Public Class Impostazioni
             menuSintesi.aggiungi("Scegli voce", AddressOf GestisciSelezioneVoce)
             menuSintesi.aggiungi("Velocità voce", AddressOf GestisciVelocitaVoce)
             menuSintesi.aggiungi("Volume voce", AddressOf GestisciVolumeVoce)
+            menuSintesi.aggiungi("Abbassa la musica mentre parla la voce", AddressOf ScegliAbbassaDuranteSintesi)
             menuSintesi.aggiungi("Ho finito, continua", Sub() menuSintesi.abbandona())
             AddHandler menuSintesi.abbandonato, Sub(s As Object, e As EventArgs)
                                                     If alTermine IsNot Nothing Then alTermine()
@@ -5006,10 +5149,32 @@ Public Class Impostazioni
         Return If(percentuale >= 100, "non abbassare", percentuale & " per cento")
     End Function
 
+    Private Sub ScegliAbbassaDuranteSintesi()
+        Try
+            Dim menu As New WGMenu()
+            menu.aggiungi("Attivato", Sub(s, e)
+                                          WGRiproduzione.AbbassaDuranteSintesi = True
+                                          Dim conferma As New WGMessaggi()
+                                          conferma.Messaggio("Attivato: la musica e i video si abbassano mentre parla la voce.")
+                                          conferma.ShowDialog()
+                                      End Sub)
+            menu.aggiungi("Disattivato", Sub(s, e)
+                                             WGRiproduzione.AbbassaDuranteSintesi = False
+                                             Dim conferma As New WGMessaggi()
+                                             conferma.Messaggio("Disattivato: la musica e i video non cambiano di volume quando parla la voce.")
+                                             conferma.ShowDialog()
+                                         End Sub)
+            menu.posiziona(If(WGRiproduzione.AbbassaDuranteSintesi, 0, 1))
+            menu.avvia("Abbassa la musica mentre parla la voce", True)
+        Catch ex As Exception
+            logger.ScriviLog("ScegliAbbassaDuranteSintesi eccezione: " & ex.Message)
+        End Try
+    End Sub
+
     Private Sub ScegliVolumeDuranteSintesi()
         Try
             Dim menuVolume As New WGMenu()
-            For Each percentuale As Integer In {100, 70, 50, 35, 20, 10}
+            For Each percentuale As Integer In {70, 50, 35, 20, 10}
                 Dim scelta As Integer = percentuale
                 menuVolume.aggiungi(If(scelta >= 100, "Non abbassare la musica", "Abbassa al " & scelta & " per cento"), Sub(s, e)
                                                                                                                              WGRiproduzione.PercentualeDuranteSintesi = scelta
@@ -5868,24 +6033,31 @@ Public Class Impostazioni
 
     Private Sub MostraMenuSincronizzazioneCloud()
         Try
-            Dim m As New WGMenu()
-            If Not WGSincronizzazioneCloud.Collegato Then
-                m.aggiungi("Accedi con il tuo account Filen", AddressOf MostraCampiAccessoFilen)
-                m.aggiungi("Crea un account Filen", AddressOf MostraCampiRegistrazioneFilen)
-                m.aggiungi("Reinvia l'email di conferma dell'account", AddressOf MostraCampiConfermaFilen)
-            Else
-                m.aggiungi("Stato della sincronizzazione", AddressOf MenuAttivazioneSincronizzazione)
-                m.aggiungi("Rubrica", AddressOf MostraListaRubricaSincronizzazione)
-                m.aggiungi("Agenda", AddressOf MostraListaAgendaSincronizzazione)
-                m.aggiungi("Radio", AddressOf MenuRadioSincronizzazione)
-                m.aggiungi("Testate dei quotidiani", AddressOf MenuTestateSincronizzazione)
-                m.aggiungi("Sincronizza adesso", AddressOf SincronizzaCloudAdesso)
-                m.aggiungi("Esci dall'account Filen", AddressOf EsciDaFilen)
+            If Not WGSincronizzazioneCloud.Pronto Then
+                ChiediAggiuntaServizioCloud()
+                Return
             End If
+            Dim m As New WGMenu()
+            m.aggiungi("Stato della sincronizzazione", AddressOf MenuAttivazioneSincronizzazione)
+            m.aggiungi("Rubrica", AddressOf MostraListaRubricaSincronizzazione)
+            m.aggiungi("Agenda", AddressOf MostraListaAgendaSincronizzazione)
+            m.aggiungi("Radio", AddressOf MenuRadioSincronizzazione)
+            m.aggiungi("Testate dei quotidiani", AddressOf MenuTestateSincronizzazione)
+            m.aggiungi("Sincronizza adesso", AddressOf SincronizzaCloudAdesso)
             m.aggiungi("Informazioni sulla sincronizzazione", AddressOf InformazioniSincronizzazioneCloud)
             m.avvia("Sincronizzazione tra computer")
         Catch ex As Exception
             logger.ScriviLog("MostraMenuSincronizzazioneCloud eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)
+        End Try
+    End Sub
+
+    ' Senza nessun servizio collegato si chiede se aggiungerne uno: prima Nextcloud, poi eventualmente Filen.
+    Private Sub ChiediAggiuntaServizioCloud()
+        Try
+            WGDomanda.Chiedi("Non c'è nessun account collegato. Vuoi aggiungere un account di Nextcloud?", AddressOf AggiungiAccountNextcloudPerSincronizzazione,
+                             Sub() WGDomanda.Chiedi("Vuoi accedere con un account Filen?", AddressOf MostraCampiAccessoFilen))
+        Catch ex As Exception
+            logger.ScriviLog("ChiediAggiuntaServizioCloud eccezione: " & ex.Message)
         End Try
     End Sub
 
@@ -6121,6 +6293,380 @@ Public Class Impostazioni
             End If
         Catch ex As Exception
             logger.ScriviLog("ReinvioConfermaFilenTerminato eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' ---------- Nextcloud: account e sincronizzazione ----------
+
+    Private Sub MostraMenuNextcloud()
+        Try
+            Dim m As New WGMenu()
+            m.aggiungi("Account di Nextcloud", AddressOf MostraAccountNextcloud)
+            m.aggiungi("Account usati per la sincronizzazione", AddressOf MenuAccountSincronizzazione)
+            m.aggiungi("Cartelle sincronizzate", AddressOf MenuCartelleSincronizzate)
+            m.aggiungi("Agenda e rubrica", AddressOf MenuAgendaRubricaNextcloud)
+            m.aggiungi("Notifiche", AddressOf MenuNotificheNextcloud)
+            m.avvia("Nextcloud")
+        Catch ex As Exception
+            logger.ScriviLog("MostraMenuNextcloud eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' ---------- Nextcloud: notifiche, cartelle sincronizzate, agenda e rubrica ----------
+
+    Private Sub MenuNotificheNextcloud()
+        Try
+            Dim m As New WGMenu()
+            m.aggiungi("Attivate", Sub()
+                                       NotificheNextcloud.Attive = True
+                                       MostraAvvisoSincronizzazione("Le notifiche di Nextcloud arrivano nel centro notifiche.")
+                                   End Sub)
+            m.aggiungi("Disattivate", Sub()
+                                          NotificheNextcloud.Attive = False
+                                          MostraAvvisoSincronizzazione("Le notifiche di Nextcloud non arrivano più nel centro notifiche. Si possono sempre vedere dalla gestione file.")
+                                      End Sub)
+            m.posiziona(If(NotificheNextcloud.Attive, 0, 1))
+            m.avvia("Notifiche di Nextcloud", True)
+        Catch ex As Exception
+            logger.ScriviLog("MenuNotificheNextcloud eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Sceglie l'account (se ce n'è uno solo, lo usa subito); senza account chiede se aggiungerne uno.
+    Private Sub SceltaAccountNextcloud(titolo As String, seScelto As Action(Of WGAccountNextcloud.AccountNc))
+        Try
+            Dim account As List(Of WGAccountNextcloud.AccountNc) = WGAccountNextcloud.Tutti()
+            If account.Count = 0 Then
+                WGDomanda.Chiedi("Non c'è nessun account di Nextcloud. Vuoi aggiungerne uno?", AddressOf AggiungiAccountNextcloudPerSincronizzazione)
+                Return
+            End If
+            If account.Count = 1 Then
+                seScelto(account(0))
+                Return
+            End If
+            Dim m As New WGMenu()
+            For Each a As WGAccountNextcloud.AccountNc In account
+                Dim scelto As WGAccountNextcloud.AccountNc = a
+                m.aggiungi(a.Descrizione, Sub() seScelto(scelto))
+            Next
+            m.avvia(titolo, True)
+        Catch ex As Exception
+            logger.ScriviLog("SceltaAccountNextcloud eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' ----- Cartelle sincronizzate -----
+
+    Private Sub MenuCartelleSincronizzate()
+        Try
+            Dim m As New WGMenu()
+            m.aggiungi("Aggiungi una cartella", AddressOf AggiungiCartellaSincronizzata)
+            For Each c As CartelleSincronizzate.Coppia In CartelleSincronizzate.Elenco()
+                Dim scelta As CartelleSincronizzate.Coppia = c
+                m.aggiungi(System.IO.Path.GetFileName(c.Locale.TrimEnd("\"c)) & " con " & c.Remoto & ", " & If(c.Attiva, "attiva", "sospesa") & If(c.UltimaVolta <> DateTime.MinValue, ", ultima volta il " & c.UltimaVolta.ToString("dd/MM/yyyy HH:mm") & If(c.UltimaEsito <> "", ": " & c.UltimaEsito, ""), ""), Sub() MenuCoppiaSincronizzata(scelta))
+            Next
+            m.avvia("Cartelle sincronizzate", True)
+        Catch ex As Exception
+            logger.ScriviLog("MenuCartelleSincronizzate eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub MenuCoppiaSincronizzata(c As CartelleSincronizzate.Coppia)
+        Try
+            Dim m As New WGMenu()
+            m.aggiungi("Sincronizza adesso", Sub() SincronizzaCoppiaAdesso(c))
+            m.aggiungi(If(c.Attiva, "Sospendi la sincronizzazione", "Riprendi la sincronizzazione"), Sub()
+                                                                                                          CartelleSincronizzate.ImpostaAttiva(c.Id, Not c.Attiva)
+                                                                                                          MostraAvvisoSincronizzazione(If(c.Attiva, "La sincronizzazione è sospesa.", "La sincronizzazione riprende."))
+                                                                                                      End Sub)
+            m.aggiungi("Togli la sincronizzazione", Sub() WGDomanda.Chiedi("Vuoi togliere la sincronizzazione di " & c.Locale & "? I file restano dove sono, sul computer e su Nextcloud.", Sub()
+                                                                                                                                                                                                         CartelleSincronizzate.Togli(c.Id)
+                                                                                                                                                                                                         MostraAvvisoSincronizzazione("La cartella non si sincronizza più.")
+                                                                                                                                                                                                     End Sub))
+            m.avvia(c.Locale, True)
+        Catch ex As Exception
+            logger.ScriviLog("MenuCoppiaSincronizzata eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub SincronizzaCoppiaAdesso(c As CartelleSincronizzate.Coppia)
+        Try
+            WGCentroDiControllo.GetInstance().AggiungiLavoroCloud("Sincronizzazione della cartella " & System.IO.Path.GetFileName(c.Locale.TrimEnd("\"c)),
+                Function(op As OperazioneCloud) CartelleSincronizzate.SincronizzaOra(c, op),
+                "Sincronizzazione della cartella " & System.IO.Path.GetFileName(c.Locale.TrimEnd("\"c)) & " terminata.", Nothing)
+        Catch ex As Exception
+            logger.ScriviLog("SincronizzaCoppiaAdesso eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Si sceglie l'account, la cartella del computer e quella di Nextcloud (che si crea se manca).
+    Private Sub AggiungiCartellaSincronizzata()
+        Try
+            SceltaAccountNextcloud("Account di Nextcloud per la cartella", Sub(account As WGAccountNextcloud.AccountNc)
+                                                                                Dim dialogo As New WGFileDialog()
+                                                                                dialogo.MultiselezioneConsentita = False
+                                                                                AddHandler dialogo.singolaselezione, Sub(cartella As String)
+                                                                                                                         Try
+                                                                                                                             If String.IsNullOrWhiteSpace(cartella) OrElse Not System.IO.Directory.Exists(cartella) Then Return
+                                                                                                                             Dim nome As String = System.IO.Path.GetFileName(cartella.TrimEnd("\"c))
+                                                                                                                             If nome = "" Then nome = "Cartella"
+                                                                                                                             AiutoRevisione.ChiediTesto("Cartella di Nextcloud da usare (si crea se manca)", "Sincronizzate/" & nome, Sub(remoto As String)
+                                                                                                                                                                                                                           Try
+                                                                                                                                                                                                                               If String.IsNullOrWhiteSpace(remoto) Then Return
+                                                                                                                                                                                                                               Dim coppia As New CartelleSincronizzate.Coppia()
+                                                                                                                                                                                                                               coppia.ChiaveAccount = account.Chiave
+                                                                                                                                                                                                                               coppia.Locale = cartella.TrimEnd("\"c)
+                                                                                                                                                                                                                               coppia.Remoto = remoto.Trim().Trim("/"c)
+                                                                                                                                                                                                                               CartelleSincronizzate.Aggiungi(coppia)
+                                                                                                                                                                                                                               MostraAvvisoSincronizzazione("La cartella " & coppia.Locale & " si sincronizza con " & coppia.Remoto & " su Nextcloud. La prima sincronizzazione parte adesso, nel centro di controllo.")
+                                                                                                                                                                                                                               SincronizzaCoppiaAdesso(coppia)
+                                                                                                                                                                                                                           Catch exRemoto As Exception
+                                                                                                                                                                                                                               logger.ScriviLog("AggiungiCartellaSincronizzata remoto eccezione: " & exRemoto.Message)
+                                                                                                                                                                                                                           End Try
+                                                                                                                                                                                                                       End Sub)
+                                                                                                                         Catch exLocale As Exception
+                                                                                                                             logger.ScriviLog("AggiungiCartellaSincronizzata locale eccezione: " & exLocale.Message)
+                                                                                                                         End Try
+                                                                                                                     End Sub
+                                                                                dialogo.Avvia()
+                                                                            End Sub)
+        Catch ex As Exception
+            logger.ScriviLog("AggiungiCartellaSincronizzata eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' ----- Agenda e rubrica -----
+
+    Private Const SuffissoDavNextcloud As String = "remote.php/dav"
+
+    Private Shared Function TrovaAccountDavNextcloud(posta As CLSMail, a As WGAccountNextcloud.AccountNc) As ImpostazioniAccountMail
+        Dim base As String = a.Indirizzo.TrimEnd("/"c)
+        For Each x As ImpostazioniAccountMail In posta.OttieniElencoAccount(False, True)
+            If Not CLSMail.AccountSoloDav(x) Then Continue For
+            If Not String.Equals(x.NomeUtente, a.Utente, StringComparison.OrdinalIgnoreCase) Then Continue For
+            If (x.UrlRubricaCardDav & x.UrlAgendaCalDav).StartsWith(base, StringComparison.OrdinalIgnoreCase) OrElse (If(x.UrlRubricaCardDav, "") = "" AndAlso If(x.UrlAgendaCalDav, "").StartsWith(base, StringComparison.OrdinalIgnoreCase)) Then Return x
+        Next
+        Return Nothing
+    End Function
+
+    Private Sub MenuAgendaRubricaNextcloud()
+        SceltaAccountNextcloud("Account di Nextcloud per agenda e rubrica", AddressOf MenuAgendaRubricaAccount)
+    End Sub
+
+    Private Sub MenuAgendaRubricaAccount(a As WGAccountNextcloud.AccountNc)
+        Try
+            Dim rubrica As Boolean = False
+            Dim agenda As Boolean = False
+            Using posta As New CLSMail()
+                Dim imp As ImpostazioniAccountMail = TrovaAccountDavNextcloud(posta, a)
+                If imp IsNot Nothing Then
+                    rubrica = Not String.IsNullOrWhiteSpace(imp.UrlRubricaCardDav)
+                    agenda = Not String.IsNullOrWhiteSpace(imp.UrlAgendaCalDav)
+                End If
+            End Using
+            Dim m As New WGMenu()
+            m.aggiungi("Rubrica, " & If(rubrica, "sincronizzata", "non sincronizzata"), Sub() ImpostaDavNextcloud(a, Not rubrica, agenda, "La rubrica " & If(Not rubrica, "si sincronizza con ", "non si sincronizza più con ") & a.Descrizione & "."))
+            m.aggiungi("Agenda, " & If(agenda, "sincronizzata", "non sincronizzata"), Sub() ImpostaDavNextcloud(a, rubrica, Not agenda, "L'agenda " & If(Not agenda, "si sincronizza con ", "non si sincronizza più con ") & a.Descrizione & If(Not agenda, ". Si scelgono i calendari da ""Calendari da sincronizzare"".", ".")))
+            If agenda Then m.aggiungi("Calendari da sincronizzare", Sub() MenuCalendariNextcloud(a))
+            m.avvia("Agenda e rubrica con " & a.Descrizione, True)
+        Catch ex As Exception
+            logger.ScriviLog("MenuAgendaRubricaAccount eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Accende o spegne agenda e rubrica per l'account: serve un account "solo agenda e rubrica" (senza posta), che si crea o si toglie da solo.
+    Private Sub ImpostaDavNextcloud(a As WGAccountNextcloud.AccountNc, rubrica As Boolean, agenda As Boolean, messaggio As String)
+        Try
+            Using posta As New CLSMail()
+                Dim imp As ImpostazioniAccountMail = TrovaAccountDavNextcloud(posta, a)
+                If Not rubrica AndAlso Not agenda Then
+                    If imp IsNot Nothing Then posta.EliminaAccount(imp.Chiave, False)
+                    MostraAvvisoSincronizzazione(messaggio)
+                    Return
+                End If
+                Dim indirizzo As String = a.Indirizzo.TrimEnd("/"c) & "/" & SuffissoDavNextcloud
+                If imp Is Nothing Then
+                    imp = New ImpostazioniAccountMail()
+                    imp.NomeVisualizzato = "Nextcloud, " & a.Descrizione
+                    imp.IndirizzoEmail = ""
+                    imp.NomeUtente = a.Utente
+                    imp.Password = WGAccountNextcloud.PasswordInChiaro(a)
+                    imp.Attivo = True
+                    imp.UrlRubricaCardDav = If(rubrica, indirizzo, "")
+                    imp.UrlAgendaCalDav = If(agenda, indirizzo, "")
+                    imp.SincronizzaRubrica = rubrica
+                    posta.AggiungiAccount(imp)
+                Else
+                    imp.UrlRubricaCardDav = If(rubrica, indirizzo, "")
+                    imp.UrlAgendaCalDav = If(agenda, indirizzo, "")
+                    imp.SincronizzaRubrica = rubrica
+                    posta.AggiornaAccount(imp)
+                End If
+            End Using
+            MostraAvvisoSincronizzazione(messaggio)
+        Catch ex As Exception
+            logger.ScriviLog("ImpostaDavNextcloud eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' I calendari di Nextcloud tra cui scegliere quali sincronizzare con l'agenda.
+    Private Sub MenuCalendariNextcloud(a As WGAccountNextcloud.AccountNc)
+        Try
+            Dim chiave As String = ""
+            Using posta As New CLSMail()
+                Dim imp As ImpostazioniAccountMail = TrovaAccountDavNextcloud(posta, a)
+                If imp IsNot Nothing Then chiave = imp.Chiave
+            End Using
+            If chiave = "" Then Return
+            Dim calendari As List(Of CalendarioDav) = Nothing
+            EseguiOperazioneAccountFilen("Lettura dei calendari in corso, attendi",
+                                         Function() As Boolean
+                                             Using posta As New CLSMail()
+                                                 calendari = posta.OttieniElencoCalendari(chiave)
+                                             End Using
+                                             Return True
+                                         End Function,
+                                         Sub(riuscita As Boolean) MostraCalendariNextcloud(chiave, calendari))
+        Catch ex As Exception
+            logger.ScriviLog("MenuCalendariNextcloud eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub MostraCalendariNextcloud(chiave As String, calendari As List(Of CalendarioDav))
+        Try
+            If calendari Is Nothing OrElse calendari.Count = 0 Then
+                MostraAvvisoSincronizzazione("Non sono stati trovati calendari su Nextcloud, oppure Nextcloud non ha risposto.")
+                Return
+            End If
+            Dim selezionati As List(Of String) = CLSAgenda.GetInstance().OttieniCalendariSelezionati(chiave)
+            Dim m As New WGMenu()
+            For Each c As CalendarioDav In calendari
+                Dim scelto As CalendarioDav = c
+                Dim attivo As Boolean = selezionati.Contains(c.Url)
+                m.aggiungi(c.Nome & ", " & If(attivo, "sincronizzato", "non sincronizzato"), Sub()
+                                                                                                CLSAgenda.GetInstance().ImpostaCalendarioSincronizzazione(chiave, scelto.Url, scelto.Nome, Not attivo, "")
+                                                                                                MostraAvvisoSincronizzazione("Il calendario " & scelto.Nome & If(Not attivo, " si sincronizza con l'agenda.", " non si sincronizza più con l'agenda."))
+                                                                                            End Sub)
+            Next
+            m.avvia("Calendari da sincronizzare", True)
+        Catch ex As Exception
+            logger.ScriviLog("MostraCalendariNextcloud eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub MostraAccountNextcloud()
+        Try
+            If WGAccountNextcloud.Tutti().Count = 0 Then
+                WGDomanda.Chiedi("Non c'è nessun account di Nextcloud. Vuoi aggiungerne uno?", AddressOf AggiungiAccountNextcloudPerSincronizzazione)
+            Else
+                WGAccountNextcloud.MostraGestione()
+            End If
+        Catch ex As Exception
+            logger.ScriviLog("MostraAccountNextcloud eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Aggiunge un account (con il browser) e lo mette subito tra quelli che si sincronizzano.
+    Private Sub AggiungiAccountNextcloudPerSincronizzazione()
+        Try
+            WGAccountNextcloud.AggiungiDaBrowser(Sub(dav As WGNextcloudDav)
+                                                     Try
+                                                         Dim account As WGAccountNextcloud.AccountNc = WGAccountNextcloud.InUso()
+                                                         If account IsNot Nothing Then WGSincronizzazioneCloud.ImpostaAccountSincronizzato(account.Chiave, True)
+                                                     Catch exAccount As Exception
+                                                         logger.ScriviLog("AggiungiAccountNextcloudPerSincronizzazione eccezione: " & exAccount.Message)
+                                                     End Try
+                                                 End Sub)
+        Catch ex As Exception
+            logger.ScriviLog("AggiungiAccountNextcloudPerSincronizzazione eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' Ogni account si può sincronizzare o no, anche più di uno insieme: scegliendolo si cambia il suo stato.
+    Private Sub MenuAccountSincronizzazione()
+        Try
+            Dim account As List(Of WGAccountNextcloud.AccountNc) = WGAccountNextcloud.Tutti()
+            If account.Count = 0 Then
+                WGDomanda.Chiedi("Non c'è nessun account di Nextcloud. Vuoi aggiungerne uno?", AddressOf AggiungiAccountNextcloudPerSincronizzazione)
+                Return
+            End If
+            Dim usati As List(Of String) = WGSincronizzazioneCloud.AccountSincronizzati()
+            Dim m As New WGMenu()
+            For Each a As WGAccountNextcloud.AccountNc In account
+                Dim scelto As WGAccountNextcloud.AccountNc = a
+                Dim sincronizzato As Boolean = usati.Contains(a.Chiave)
+                m.aggiungi(a.Descrizione & ", " & If(sincronizzato, "sincronizzato", "non sincronizzato"), Sub()
+                                                                                                                 WGSincronizzazioneCloud.ImpostaAccountSincronizzato(scelto.Chiave, Not sincronizzato)
+                                                                                                                 MostraAvvisoSincronizzazione(scelto.Descrizione & If(sincronizzato, " non si sincronizza più.", " ora si sincronizza. Per attivare la sincronizzazione si sceglie Stato della sincronizzazione."))
+                                                                                                             End Sub)
+            Next
+            m.avvia("Account usati per la sincronizzazione", True)
+        Catch ex As Exception
+            logger.ScriviLog("MenuAccountSincronizzazione eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' ---------- Filen ----------
+
+    Private Sub MostraMenuFilen()
+        Try
+            Dim m As New WGMenu()
+            If Not WGSincronizzazioneCloud.Collegato Then
+                m.aggiungi("Accedi con il tuo account Filen", AddressOf MostraCampiAccessoFilen)
+                m.aggiungi("Crea un account Filen", AddressOf MostraCampiRegistrazioneFilen)
+                m.aggiungi("Reinvia l'email di conferma dell'account", AddressOf MostraCampiConfermaFilen)
+            Else
+                m.aggiungi("Sincronizzazione con Filen", AddressOf MenuFilenSincronizzato)
+                m.aggiungi("Esci dall'account Filen", AddressOf EsciDaFilen)
+            End If
+            m.avvia("Filen")
+        Catch ex As Exception
+            logger.ScriviLog("MostraMenuFilen eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    Private Sub MenuFilenSincronizzato()
+        Try
+            Dim m As New WGMenu()
+            m.aggiungi("Attivata", Sub()
+                                       WGSincronizzazioneCloud.FilenInUso = True
+                                       MostraAvvisoSincronizzazione("Filen partecipa alla sincronizzazione.")
+                                   End Sub)
+            m.aggiungi("Disattivata", Sub()
+                                          WGSincronizzazioneCloud.FilenInUso = False
+                                          MostraAvvisoSincronizzazione("Filen non partecipa più alla sincronizzazione. L'account resta collegato per la gestione file.")
+                                      End Sub)
+            m.posiziona(If(WGSincronizzazioneCloud.FilenInUso, 0, 1))
+            m.avvia("Sincronizzazione con Filen", True)
+        Catch ex As Exception
+            logger.ScriviLog("MenuFilenSincronizzato eccezione: " & ex.Message)
+        End Try
+    End Sub
+
+    ' ---------- Dove vanno i backup ----------
+
+    Private Sub MenuServizioBackup()
+        Try
+            Dim servizi As List(Of ServizioCloud) = WGSincronizzazioneCloud.Servizi()
+            If servizi.Count = 0 Then
+                ChiediAggiuntaServizioCloud()
+                Return
+            End If
+            Dim attuale As ServizioCloud = WGSincronizzazioneCloud.ServizioBackup()
+            Dim m As New WGMenu()
+            Dim posizione As Integer = 0
+            For i As Integer = 0 To servizi.Count - 1
+                Dim s As ServizioCloud = servizi(i)
+                If attuale IsNot Nothing AndAlso s.Id = attuale.Id Then posizione = i
+                m.aggiungi(s.Descrizione, Sub()
+                                              WGSincronizzazioneCloud.IdServizioBackup = s.Id
+                                              MostraAvvisoSincronizzazione("I backup andranno su " & s.Descrizione & ".")
+                                          End Sub)
+            Next
+            m.posiziona(posizione)
+            m.avvia("Dove salvare i backup", True)
+        Catch ex As Exception
+            logger.ScriviLog("MenuServizioBackup eccezione: " & ex.Message)
         End Try
     End Sub
 
@@ -6369,7 +6915,7 @@ Public Class Impostazioni
     Private Sub SincronizzaCloudAdesso()
         Try
             If Not WGSincronizzazioneCloud.Attiva Then
-                MostraAvvisoSincronizzazione("Prima attiva la sincronizzazione.")
+                MostraAvvisoSincronizzazione("Prima si attiva la sincronizzazione.")
                 Return
             End If
             If _processoSincronizzazioneCloud IsNot Nothing Then
@@ -6436,11 +6982,15 @@ Public Class Impostazioni
         Dim contatti As CLSContatti = Nothing
         Try
             Dim testo As New StringBuilder()
-            If WGSincronizzazioneCloud.Collegato Then
-                testo.Append("Account Filen: " & WGSincronizzazioneCloud.Email & ". ")
+            If WGSincronizzazioneCloud.Pronto Then
+                Dim nomiServizi As New List(Of String)
+                For Each servizio As ServizioCloud In WGSincronizzazioneCloud.Servizi()
+                    nomiServizi.Add(servizio.Descrizione)
+                Next
+                testo.Append("Servizi: " & String.Join("; ", nomiServizi) & ". ")
                 testo.Append("Sincronizzazione tra computer: " & If(WGSincronizzazioneCloud.SincronizzazioneAbilitata, "attivata", "disattivata") & ". ")
             Else
-                testo.Append("Non è stato eseguito l'accesso a Filen, quindi la sincronizzazione tra computer è disattivata. ")
+                testo.Append("Non c'è nessun account collegato, quindi la sincronizzazione tra computer è disattivata. ")
             End If
 
             Dim chiaveRubrica As String = WGSincronizzazioneCloud.RubricaSincronizzata
@@ -6487,20 +7037,18 @@ Public Class Impostazioni
     Private Sub MostraMenuCloud()
         Try
             Dim m As New WGMenu()
-            If Not WGSincronizzazioneCloud.Collegato Then
-                m.aggiungi("Accedi con il tuo account Filen", AddressOf MostraCampiAccessoFilen)
-                m.aggiungi("Crea un account Filen", AddressOf MostraCampiRegistrazioneFilen)
-                m.aggiungi("Reinvia l'email di conferma dell'account", AddressOf MostraCampiConfermaFilen)
-            Else
+            m.aggiungi("Nextcloud", AddressOf MostraMenuNextcloud)
+            m.aggiungi("Filen", AddressOf MostraMenuFilen)
+            If WGSincronizzazioneCloud.Pronto Then
                 m.aggiungi("Sincronizzazione tra computer", AddressOf MostraMenuSincronizzazioneCloud)
                 m.aggiungi("Dati di WinGabriel", AddressOf MostraMenuDatiCloud)
                 m.aggiungi("Backup sul cloud", AddressOf MostraMenuBackupCloud)
+                m.aggiungi("Dove salvare i backup", AddressOf MenuServizioBackup)
                 m.aggiungi("Sincronizza adesso", AddressOf SincronizzaCloudAdesso)
             End If
             m.aggiungi("Backup e ripristino", AddressOf MostraMenuBackup)
             m.aggiungi("Spazio occupato", AddressOf MostraSpazioOccupatoCloud)
             m.aggiungi("Informazioni sul cloud", AddressOf InformazioniSincronizzazioneCloud)
-            If WGSincronizzazioneCloud.Collegato Then m.aggiungi("Esci dall'account Filen", AddressOf EsciDaFilen)
             m.avvia("Cloud")
         Catch ex As Exception
             logger.ScriviLog("MostraMenuCloud eccezione: " & ex.Message & Environment.NewLine & ex.StackTrace)

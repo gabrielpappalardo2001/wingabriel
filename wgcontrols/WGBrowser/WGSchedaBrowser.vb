@@ -644,6 +644,7 @@ Partial Public Class WGSchedaBrowser
         _cdp.LarghezzaVista = WGMotoreBrowser.LarghezzaVista
         _cdp.AltezzaVista = WGMotoreBrowser.AltezzaVista
         _cursore = New WGCursorVirtuale(pagina, _contenitore, _cdp, _albero)
+        _cursore.PaginaInCostruzione = Function() (Not paginaCostruita) OrElse (Not paginaPronta AndAlso _cursore.Righe.Count = 0)
         _navigatore = New WGNavigatoreDOM(pagina, _cursore, _cdp)
         _ariaMonitor = New WGAriaMonitor(pagina, _contenitore)
         _ariaMonitor.SchedaAttiva = Function() _attiva
@@ -1316,6 +1317,13 @@ Partial Public Class WGSchedaBrowser
                 Await Task.Delay(150)
                 If _chiusa OrElse _cursore Is Nothing Then Return
                 Dim riuscito As Boolean = Await _cursore.AggiornaAsync(True)
+                ' una pagina che costruisce il contenuto con JavaScript può essere ancora vuota: si riprova per qualche secondo
+                Dim tentativiVuoti As Integer = 0
+                While riuscito AndAlso Not _chiusa AndAlso navigazione = numeroNavigazione AndAlso _cursore.Righe.Count = 0 AndAlso tentativiVuoti < 12
+                    tentativiVuoti += 1
+                    Await Task.Delay(500)
+                    riuscito = Await _cursore.AggiornaAsync(True)
+                End While
                 If _chiusa OrElse navigazione <> numeroNavigazione Then Return
                 If Not riuscito Then
                     paginaCostruita = False
@@ -1561,7 +1569,14 @@ Partial Public Class WGSchedaBrowser
             Dim navigazione As Integer = numeroNavigazione
             Await Task.Delay(900)
             If _chiusa OrElse navigazione <> numeroNavigazione OrElse Not paginaPronta OrElse _cursore Is Nothing Then Return
-            If Await _cursore.AggiornaAsync(True) Then
+            Dim aggiornato As Boolean = Await _cursore.AggiornaAsync(True)
+            Dim tentativiVuoti As Integer = 0
+            While aggiornato AndAlso Not _chiusa AndAlso navigazione = numeroNavigazione AndAlso _cursore.Righe.Count = 0 AndAlso tentativiVuoti < 12
+                tentativiVuoti += 1
+                Await Task.Delay(500)
+                aggiornato = Await _cursore.AggiornaAsync(True)
+            End While
+            If aggiornato Then
                 RegistraNellaCronologia()
                 Await AttendiStabilitaPaginaAsync(navigazione)
                 If _chiusa OrElse navigazione <> numeroNavigazione OrElse _cursore Is Nothing Then Return

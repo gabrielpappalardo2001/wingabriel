@@ -187,12 +187,6 @@ Module iniziale
     End Function
 
     <MethodImpl(MethodImplOptions.NoInlining)>
-    Friend Function ControlloRapidoAggiornamento() As Boolean
-        Dim canale As String = RilascioFirmato.NormalizzaCanale(LeggiValoreConfigurazione("canale_aggiornamenti"))
-        Return RilascioFirmato.AggiornatoESano("wingabriel", canale, WGDb.WGPercorsiApplicazione.CartellaCache(), AppDomain.CurrentDomain.BaseDirectory, 6000)
-    End Function
-
-    <MethodImpl(MethodImplOptions.NoInlining)>
     Friend Sub ChiudiLettoriRimastiConWgControls()
         WGScreenReader.ChiudiAttivi()
     End Sub
@@ -204,6 +198,9 @@ Module iniziale
                     Try
                         processo.Kill()
                         processo.WaitForExit(3000)
+                    Catch exNegato As Win32Exception When exNegato.NativeErrorCode = 5
+                        ' Accesso negato: il lettore gira con privilegi più alti (NVDA come amministratore o con uiAccess). Non è un errore:
+                        ' subito dopo lo chiude il suo comando di uscita (ChiudiLettoriRimastiConWgControls).
                     Catch exChiusura As Exception
                         ScriviLogBootstrap("ChiudiProcessiPerNome (" & nomeProcesso & "): " & exChiusura.Message & Environment.NewLine & exChiusura.StackTrace)
                     End Try
@@ -447,7 +444,7 @@ Module iniziale
             Dim creataNuova As Boolean = False
 
             Try
-                appMutex = New Mutex(True, NOME_MUTEX_ISTANZA_UNICA, creataNuova)
+                appMutex = New Mutex(True, NOME_MUTEX_ISTANZA_UNICA & If(WGDb.WGScuolaNucleo.ProgrammaScuola, "Scuola", ""), creataNuova)
             Catch exMutex As Exception
                 ScriviLogBootstrap("VerificaIstanzaUnica (creazione mutex): " & exMutex.Message & Environment.NewLine & exMutex.StackTrace)
                 appMutex = Nothing
@@ -485,6 +482,12 @@ Module iniziale
             AvvioAmministratore.RegistraProfiloNuovo()
         Catch exProfilo As Exception
             ScriviLogBootstrap("main: lettura del profilo non riuscita: " & exProfilo.Message)
+        End Try
+        ' In modalità scuola, verifica e stretta internet è chiuso fin dall'inizio, per tutto il programma.
+        Try
+            WGScuolaRete.Applica()
+        Catch exScuolaRete As Exception
+            ScriviLogBootstrap("main: blocco di internet non applicato: " & exScuolaRete.Message)
         End Try
         WGReteEccezioni.Attiva()
         Try
@@ -611,12 +614,18 @@ Module iniziale
 
             Try
                 Dim verifica As New connessione()
-                If verifica.VerificaConnessione() Then
-                    AggiornaComponentiSilenti()
+                If Not WGDb.WGScuolaNucleo.Attiva Then
+                    If verifica.VerificaConnessione() Then
+                        AggiornaComponentiSilenti()
 
-                    If VerificaAggiornamentiAvvioAttiva() Then
-                        aggiornamentoTrovato = VerificaAggiornamentiDisponibili()
+                        If VerificaAggiornamentiAvvioAttiva() Then
+                            aggiornamentoTrovato = VerificaAggiornamentiDisponibili()
+                        End If
                     End If
+                ElseIf Not WGDb.WGScuolaNucleo.Ristretta AndAlso verifica.VerificaConnessione() Then
+                    ' In modalità scuola il controllo si fa sempre, con internet acceso o spento (i server degli aggiornamenti restano
+                    ' raggiungibili), ma senza aggiornamenti silenziosi: si installa solo dopo la domanda. In verifica e in stretta no.
+                    aggiornamentoTrovato = VerificaAggiornamentiDisponibili()
                 End If
             Catch exConnessione As Exception
                 ScriviLogAvvio("Errore verifica connessione in AvviaProgramma: " & exConnessione.Message & Environment.NewLine & exConnessione.StackTrace)
@@ -831,6 +840,19 @@ Module iniziale
             If WGNoStandby.Attivo Then WGNoStandby.Ferma()
         Catch exStandby As Exception
             ScriviLogAvvio("OnProcessExit (standby): " & exStandby.Message)
+        End Try
+
+        Try
+            Dim alla As Action = WGUtils.AlleUscita
+            If alla IsNot Nothing Then alla.Invoke()
+        Catch exUscita As Exception
+            ScriviLogAvvio("OnProcessExit (operazioni di uscita): " & exUscita.Message)
+        End Try
+
+        Try
+            WGTastiera.RiportaTastieraWindows()
+        Catch exTastiera As Exception
+            ScriviLogAvvio("OnProcessExit (tastiera): " & exTastiera.Message)
         End Try
 
         ChiudiProcessiAusiliari()
@@ -1242,7 +1264,11 @@ Module iniziale
             End Try
 
             Try
-                AssistenteVocale.AvviaSeAttivoEAttendi(New Action(AddressOf ApriMenuIniziale))
+                If WGDb.WGScuolaNucleo.Attiva Then
+                    ApriMenuIniziale()
+                Else
+                    AssistenteVocale.AvviaSeAttivoEAttendi(New Action(AddressOf ApriMenuIniziale))
+                End If
             Catch exAssistente As Exception
                 ScriviLogAvvio("AvviaMenuInizialeEServizi (assistente vocale): " & exAssistente.Message & Environment.NewLine & exAssistente.StackTrace)
                 ApriMenuIniziale()
@@ -1281,9 +1307,31 @@ Module iniziale
             End Try
 
             Try
-                WGCloudDati.Registra()
-                RegistraSezioniSincronizzazioneCloud()
-                WGSincronizzazioneCloud.Avvia()
+                ' La cartella Documenti\Scuola può arrivare da un altro computer: le scadenze della scuola ritrovano il loro promemoria nell'agenda.
+                If Not WGDb.WGScuolaNucleo.Ristretta Then
+                    System.Threading.Tasks.Task.Run(Sub()
+                                                        Try
+                                                            System.Threading.Thread.Sleep(8000)
+                                                            WinGabriel.ComponenteScuola.Esegui("Allinea")
+                                                        Catch exScuola As Exception
+                                                            ScriviLogAvvio("AvviaMenuInizialeEServizi (allineamento della scuola): " & exScuola.Message)
+                                                        End Try
+                                                    End Sub)
+                End If
+            Catch exAllineaScuola As Exception
+                ScriviLogAvvio("AvviaMenuInizialeEServizi (allineamento della scuola, avvio): " & exAllineaScuola.Message)
+            End Try
+
+            Try
+                ' In modalità scuola la sincronizzazione resta attiva con gli account scelti dallo studente, così il computer di casa e
+                ' quello di scuola restano allineati; in verifica e in stretta no.
+                If Not WGDb.WGScuolaNucleo.Ristretta Then
+                    WGCloudDati.Registra()
+                    RegistraSezioniSincronizzazioneCloud()
+                    WGSincronizzazioneCloud.Avvia()
+                    NotificheNextcloud.Avvia()
+                    CartelleSincronizzate.Avvia()
+                End If
             Catch exSincronizzazione As Exception
                 ScriviLogAvvio("AvviaMenuInizialeEServizi (sincronizzazione tra computer): " & exSincronizzazione.Message)
             End Try

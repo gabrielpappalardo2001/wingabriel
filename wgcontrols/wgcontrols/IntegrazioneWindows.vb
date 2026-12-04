@@ -1,4 +1,4 @@
-Imports System.ComponentModel
+﻿Imports System.ComponentModel
 Imports System.Diagnostics
 Imports System.IO
 Imports System.Security.Principal
@@ -14,7 +14,22 @@ Imports wgcontrols
 ''' </summary>
 Public NotInheritable Class IntegrazioneWindows
 
-    Public Const NomeAttivita As String = "WinGabriel"
+    ' Il prodotto: WinGabriel, o WinGabriel Scuola. Dà il nome all'attività pianificata, alla cartella in Programmi e alle icone.
+    Public Shared ReadOnly Property Prodotto As String
+        Get
+            Return WGDb.WGPercorsiApplicazione.NomeCartellaProgramma()
+        End Get
+    End Property
+
+    Public Shared ReadOnly Property NomeAttivita As String
+        Get
+            Return Prodotto
+        End Get
+    End Property
+
+    Private Shared Function AttivitaTra() As String
+        Return If(NomeAttivita.Contains(" "), Chr(34) & NomeAttivita & Chr(34), NomeAttivita)
+    End Function
     Private Const CodiceAnnullato As Integer = 1223
 
     Private Sub New()
@@ -79,7 +94,7 @@ Public NotInheritable Class IntegrazioneWindows
     End Function
 
     Public Shared Function CartellaInstallazione() As String
-        Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WinGabriel")
+        Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Prodotto)
     End Function
 
     ''' <summary>Vero se questo WinGabriel gira già dalla cartella di installazione.</summary>
@@ -108,7 +123,7 @@ Public NotInheritable Class IntegrazioneWindows
         For Each cartella As String In Directory.GetDirectories(origine)
             Dim nome As String = Path.GetFileName(cartella)
             ' i dati, la configurazione e i log sono di chi usa il programma: la copia installata non li porta con sé
-            If escludiDati AndAlso (String.Equals(nome, "dati", StringComparison.OrdinalIgnoreCase) OrElse String.Equals(nome, "config", StringComparison.OrdinalIgnoreCase) OrElse String.Equals(nome, "logs", StringComparison.OrdinalIgnoreCase)) Then Continue For
+            If escludiDati AndAlso (String.Equals(nome, "dati", StringComparison.OrdinalIgnoreCase) OrElse String.Equals(nome, "config", StringComparison.OrdinalIgnoreCase) OrElse String.Equals(nome, "logs", StringComparison.OrdinalIgnoreCase) OrElse String.Equals(nome, "scuola", StringComparison.OrdinalIgnoreCase)) Then Continue For
             CopiaCartella(cartella, Path.Combine(destinazione, nome), False, falliti)
         Next
     End Sub
@@ -169,7 +184,7 @@ Public NotInheritable Class IntegrazioneWindows
     ''' <summary>Avvia la copia installata tramite l'attività (dopo che questo programma è uscito, per via dell'istanza unica) ed esce.</summary>
     Public Shared Sub RiavviaDallaCopiaInstallata()
         Try
-            Dim info As New ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 >nul & schtasks.exe /Run /TN " & NomeAttivita)
+            Dim info As New ProcessStartInfo("cmd.exe", "/c ping -n 3 127.0.0.1 >nul & schtasks.exe /Run /TN " & AttivitaTra())
             info.UseShellExecute = False
             info.CreateNoWindow = True
             Process.Start(info)
@@ -228,14 +243,14 @@ Public NotInheritable Class IntegrazioneWindows
     ''' <summary>Vero se l'attività esiste.</summary>
     Public Shared Function AttivitaEsiste() As Boolean
         Dim uscita As String = ""
-        Return EseguiConUscita("schtasks.exe", "/Query /TN " & NomeAttivita, uscita) = 0
+        Return EseguiConUscita("schtasks.exe", "/Query /TN " & AttivitaTra(), uscita) = 0
     End Function
 
     ''' <summary>Vero se l'attività esiste e avvia proprio questo WinGabriel (non una copia che poi è stata spostata o cancellata).</summary>
     Public Shared Function AttivitaPuntaQui() As Boolean
         Try
             Dim xml As String = ""
-            If EseguiConUscita("schtasks.exe", "/Query /TN " & NomeAttivita & " /XML", xml) <> 0 Then Return False
+            If EseguiConUscita("schtasks.exe", "/Query /TN " & AttivitaTra() & " /XML", xml) <> 0 Then Return False
             Return xml.IndexOf(EseguibileCorrente(), StringComparison.OrdinalIgnoreCase) >= 0
         Catch
             Return False
@@ -250,14 +265,14 @@ Public NotInheritable Class IntegrazioneWindows
         Try
             If Not AvvioAmministratore.Elevato() Then Return
             Dim xml As String = ""
-            If EseguiConUscita("schtasks.exe", "/Query /TN " & NomeAttivita & " /XML", xml) <> 0 Then Return
+            If EseguiConUscita("schtasks.exe", "/Query /TN " & AttivitaTra() & " /XML", xml) <> 0 Then Return
             Dim inizio As Integer = xml.IndexOf("<Command>", StringComparison.OrdinalIgnoreCase)
             Dim fine As Integer = xml.IndexOf("</Command>", StringComparison.OrdinalIgnoreCase)
             If inizio < 0 OrElse fine <= inizio Then Return
             Dim comando As String = System.Net.WebUtility.HtmlDecode(xml.Substring(inizio + 9, fine - inizio - 9)).Trim().Trim(""""c)
             If WGDb.WGPercorsiApplicazione.InCartellaProtetta(comando) Then Return
             Dim uscita As String = ""
-            EseguiConUscita("schtasks.exe", "/Delete /TN " & NomeAttivita & " /F", uscita)
+            EseguiConUscita("schtasks.exe", "/Delete /TN " & AttivitaTra() & " /F", uscita)
             Dim log As New Logger()
             log.ScriviLog("IntegrazioneWindows: tolta l'attività che avviava come amministratore un programma fuori da Programmi: " & comando)
         Catch ex As Exception
@@ -269,7 +284,7 @@ Public NotInheritable Class IntegrazioneWindows
     ''' <summary>Fa partire WinGabriel tramite l'attività (elevato, senza conferma). Vero se Windows l'ha avviata.</summary>
     Public Shared Function AvviaTramiteAttivita() As Boolean
         Dim uscita As String = ""
-        Return EseguiConUscita("schtasks.exe", "/Run /TN " & NomeAttivita, uscita) = 0
+        Return EseguiConUscita("schtasks.exe", "/Run /TN " & AttivitaTra(), uscita) = 0
     End Function
 
     Public Shared Function Installata() As Boolean
@@ -286,7 +301,7 @@ Public NotInheritable Class IntegrazioneWindows
         Dim xml As New StringBuilder()
         xml.AppendLine("<?xml version=""1.0"" encoding=""UTF-16""?>")
         xml.AppendLine("<Task version=""1.2"" xmlns=""http://schemas.microsoft.com/windows/2004/02/mit/task"">")
-        xml.AppendLine("  <RegistrationInfo><Description>Avvia WinGabriel con i privilegi di amministratore, senza chiedere conferma.</Description></RegistrationInfo>")
+        xml.AppendLine("  <RegistrationInfo><Description>Avvia " & Prodotto & " con i privilegi di amministratore, senza chiedere conferma.</Description></RegistrationInfo>")
         xml.AppendLine("  <Triggers />")
         xml.AppendLine("  <Principals><Principal id=""Author""><UserId>" & Escape(utente) & "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>")
         xml.AppendLine("  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Enabled>true</Enabled><AllowStartOnDemand>true</AllowStartOnDemand></Settings>")
@@ -295,11 +310,11 @@ Public NotInheritable Class IntegrazioneWindows
         If Not WGDb.WGPercorsiApplicazione.InCartellaProtetta(eseguibile) Then Return False
         ' Il file per schtasks sta accanto al programma, in Programmi: nel %TEMP% dell'utente qualcuno potrebbe cambiarlo prima che
         ' schtasks lo legga, e l'attività avvierebbe come amministratore un altro programma.
-        Dim percorsoXml As String = Path.Combine(Path.GetDirectoryName(eseguibile), "wingabriel-attivita-" & Guid.NewGuid().ToString("N") & ".xml")
+        Dim percorsoXml As String = Path.Combine(Path.GetDirectoryName(eseguibile), "attivita-" & Guid.NewGuid().ToString("N") & ".xml")
         File.WriteAllText(percorsoXml, xml.ToString(), Encoding.Unicode)
         Try
             Dim uscita As String = ""
-            Return EseguiConUscita("schtasks.exe", "/Create /TN " & NomeAttivita & " /XML """ & percorsoXml & """ /F", uscita) = 0
+            Return EseguiConUscita("schtasks.exe", "/Create /TN " & AttivitaTra() & " /XML """ & percorsoXml & """ /F", uscita) = 0
         Finally
             Try
                 File.Delete(percorsoXml)
@@ -309,11 +324,11 @@ Public NotInheritable Class IntegrazioneWindows
     End Function
 
     Private Shared Function PercorsoIconaDesktop() As String
-        Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "WinGabriel.lnk")
+        Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Prodotto & ".lnk")
     End Function
 
     Private Shared Function PercorsoIconaStart() As String
-        Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "WinGabriel.lnk")
+        Return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Prodotto & ".lnk")
     End Function
 
     ''' <summary>Crea un'icona che avvia l'attività. Con l'attività, l'icona ha sempre i privilegi senza chiedere la conferma.</summary>
@@ -324,11 +339,11 @@ Public NotInheritable Class IntegrazioneWindows
             shell = CreateObject("WScript.Shell")
             collegamento = shell.CreateShortcut(percorso)
             collegamento.TargetPath = Path.Combine(Environment.SystemDirectory, "schtasks.exe")
-            collegamento.Arguments = "/Run /TN " & NomeAttivita
+            collegamento.Arguments = "/Run /TN " & AttivitaTra()
             collegamento.WorkingDirectory = Path.GetDirectoryName(EseguibileDaAvviare())
             collegamento.WindowStyle = 7
             collegamento.IconLocation = EseguibileDaAvviare() & ",0"
-            collegamento.Description = "WinGabriel"
+            collegamento.Description = Prodotto
             collegamento.Save()
         Finally
             If collegamento IsNot Nothing Then System.Runtime.InteropServices.Marshal.ReleaseComObject(collegamento)
@@ -349,7 +364,7 @@ Public NotInheritable Class IntegrazioneWindows
             collegamento = shell.CreateShortcut(percorso)
             Dim destinazione As String = Convert.ToString(collegamento.TargetPath)
             Dim argomenti As String = Convert.ToString(collegamento.Arguments)
-            Return destinazione.EndsWith("schtasks.exe", StringComparison.OrdinalIgnoreCase) AndAlso argomenti.IndexOf("/TN " & NomeAttivita, StringComparison.OrdinalIgnoreCase) >= 0
+            Return destinazione.EndsWith("schtasks.exe", StringComparison.OrdinalIgnoreCase) AndAlso argomenti.IndexOf("/TN " & AttivitaTra(), StringComparison.OrdinalIgnoreCase) >= 0
         Catch
             Return False
         Finally
@@ -442,7 +457,7 @@ Public NotInheritable Class IntegrazioneWindows
         If Not AvvioAmministratore.Elevato() Then Return AvvioAmministratore.EseguiComeAmministratore("/integrazione:rimuovi")
         Try
             Dim uscita As String = ""
-            EseguiConUscita("schtasks.exe", "/Delete /TN " & NomeAttivita & " /F", uscita)
+            EseguiConUscita("schtasks.exe", "/Delete /TN " & AttivitaTra() & " /F", uscita)
             RimuoviIcone()
             Return 0
         Catch
@@ -497,7 +512,7 @@ Public NotInheritable Class IntegrazioneWindows
         If Not AvvioAmministratore.Elevato() Then Return AvvioAmministratore.EseguiComeAmministratore("/integrazione:disinstalla")
         Try
             Dim uscita As String = ""
-            EseguiConUscita("schtasks.exe", "/Delete /TN " & NomeAttivita & " /F", uscita)
+            EseguiConUscita("schtasks.exe", "/Delete /TN " & AttivitaTra() & " /F", uscita)
             RimuoviIcone()
             Dim cartella As String = CartellaInstallazione()
             If Directory.Exists(cartella) AndAlso Not EInstallato() Then
@@ -530,11 +545,11 @@ Public NotInheritable Class IntegrazioneWindows
     Public Shared Function Esito(codice As Integer, comeInstallazione As Boolean) As String
         Select Case codice
             Case 0
-                Return If(comeInstallazione, "Fatto. WinGabriel è installato: le icone sul desktop e nel menu Start lo avviano con i privilegi di amministratore, senza altre richieste.", "Fatto. WinGabriel è stato disinstallato: l'attività e le icone sono state tolte.")
+                Return If(comeInstallazione, "Fatto. " & Prodotto & " è installato: le icone sul desktop e nel menu Start lo avviano con i privilegi di amministratore, senza altre richieste.", "Fatto. " & Prodotto & " è stato disinstallato: l'attività e le icone sono state tolte.")
             Case CodiceAnnullato
                 Return "L'operazione con i privilegi di amministratore non è stata confermata: non è cambiato niente."
             Case 3
-                Return "Non è stato possibile cancellare tutti i file di WinGabriel in Programmi, forse perché sono in uso. Chiudi WinGabriel e riprova."
+                Return "Non è stato possibile cancellare tutti i file di " & Prodotto & " in Programmi, forse perché sono in uso. Chiudi " & Prodotto & " e riprova."
             Case Else
                 Return "L'operazione non è riuscita. Codice " & codice.ToString() & "."
         End Select

@@ -149,6 +149,7 @@ public class PluginEsempio : WGPluginBase
   <li><code>Notifica(testo, azione)</code>: pubblica un messaggio nel centro notifiche. Se viene passata un'azione, questa viene eseguita selezionando la notifica.</li>
   <li><code>Leggi(chiave)</code> / <code>Scrivi(chiave, valore)</code>: leggono e scrivono impostazioni nella configurazione di WinGabriel. Le chiavi vengono salvate automaticamente con il prefisso <code>plugin_&lt;Id&gt;_</code>.</li>
   <li><code>RegistraErrore(origine, ex)</code>: scrive un'eccezione nel registro degli errori di WinGabriel.</li>
+  <li><code>NuovoSchermoGdi(titolo)</code>: crea uno schermo disegnato a mano con GDI (mappa, tavolo di gioco). Il plugin disegna con <code>IWGPennelloGdi</code>, senza usare <code>System.Drawing</code>.</li>
 </ul>
 
 <p>I metodi <code>Messaggio</code>, <code>ChiediAsync</code>, <code>ChiediTesto</code>, <code>ChiediTestoLungo</code> e i metodi <code>Mostra</code> dei vari controlli eseguono automaticamente il passaggio al thread dell'interfaccia e possono essere chiamati da qualsiasi thread. Al contrario, <code>EseguiConAttesaAsync</code> richiede di essere invocato dal thread dell'interfaccia.</p>
@@ -209,6 +210,29 @@ griglia.AlScelto = Sub(indice As Integer)
                    End Sub
 griglia.Mostra()</code></pre>
 
+<h4>Schermo GDI (IWGSchermoGdiPlugin)</h4>
+<p>Creato con <code>servizi.NuovoSchermoGdi(titolo)</code>. È uno schermo disegnato a mano con le funzioni GDI di Windows, come la mappa di Porto Franco. Il plugin non apre form proprie e non usa <code>System.Drawing</code> (restano vietati): disegna solo attraverso <code>IWGPennelloGdi</code>, che WinGabriel passa al delegato <code>AlDisegno</code> a ogni ridisegno. I colori sono rosso, verde e blu da 0 a 255.</p>
+<p>Il ciclo di gioco avanza in <code>AlPasso</code> (secondi dall'ultimo passo). I tasti arrivano in <code>AlTasto</code> (codice virtuale di Windows, vero se premuto); i tasti tenuti si leggono con <code>TastoTenuto</code>. <code>ParlaAnnuncio</code> mette le frasi nella coda della sintesi vocale dello schermo, senza contare nel limite di <code>Parla</code>. Alt apre le opzioni aggiunte con <code>AggiungiOpzione</code>, oppure chiama <code>AlOpzioni</code> se è impostata. Con <code>InPausa</code> il mondo si ferma, come quando un menu di Porto Franco è aperto.</p>
+<pre><code>Dim schermo As IWGSchermoGdiPlugin = _servizi.NuovoSchermoGdi("Il mio gioco")
+schermo.AlDisegno = Sub(p As IWGPennelloGdi)
+                        p.Sfondo(40, 70, 40)
+                        p.Rettangolo(20, 20, 80, 50, 180, 60, 40)
+                        p.Cerchio(p.Larghezza \ 2, p.Altezza \ 2, 12, 220, 180, 80)
+                        p.Testo("Piazza", 20, 20, 80, 50, 255, 255, 255, True)
+                    End Sub
+schermo.AlPasso = Sub(dt As Double)
+                      ' il mondo avanza di dt secondi
+                  End Sub
+schermo.AlTasto = Function(codice As Integer, premuto As Boolean) As Boolean
+                      If premuto AndAlso codice = 27 Then
+                          schermo.Chiudi()
+                          Return True
+                      End If
+                      Return False
+                  End Function
+schermo.AggiungiOpzione("Dove sono", Sub() schermo.ParlaAnnuncio("Sei in piazza."))
+schermo.Mostra()</code></pre>
+
 <h3>Aggiungere voci a qualsiasi menu di WinGabriel</h3>
 <p>Ogni menu a voci di WinGabriel (rappresentato dalla classe <code>WGMenu</code>) possiede un titolo identificativo. Un istante prima che un menu si apra, WinGabriel lo rende disponibile ai plugin: ogni menu costituisce quindi fin da subito un punto d'innesto, riconosciuto tramite il suo titolo. Questo meccanismo garantisce la compatibilità anche con i menu che verranno aggiunti a WinGabriel in futuro, senza la necessità di aggiornare elenchi predefiniti o modificare il codice del plugin. Il confronto tra i titoli dei menu non distingue tra maiuscole e minuscole.</p>
 <p>Tra i titoli dei menu vi sono, a titolo di esempio: "Multimedia", "Musica", "Menù Organizer", "Altre funzioni", "Menu Impostazioni" e "Aggiornamento". Il menu iniziale del programma è identificato dal titolo "Menu principale" (sono considerati equivalenti anche i titoli "Menu applicazioni" e "Menù iniziale").</p>
@@ -258,7 +282,7 @@ End Class</code></pre>
 
 <h3>6. Regole di interfaccia</h3>
 <ul>
-  <li><strong>Nessun controllo proprietario:</strong> non aprire mai form o finestre personalizzate. Usa esclusivamente i controlli forniti da <code>IWGServiziPlugin</code> per garantire la completa lettura da parte della sintesi vocale.</li>
+  <li><strong>Nessun controllo proprietario:</strong> non aprire mai form o finestre personalizzate. Usa esclusivamente i controlli forniti da <code>IWGServiziPlugin</code> (menu, elenchi, campi, griglia, schermo GDI) per garantire la completa lettura da parte della sintesi vocale.</li>
   <li><strong>Feedback costante:</strong> ogni informazione, esito o avviso all'utente deve passare da <code>Messaggio</code> (es. "Avviato", "Timer annullato").</li>
   <li><strong>Uso limitato di Parla:</strong> il metodo <code>Parla</code> pronuncia il testo immediatamente ma non lascia traccia da rileggere. Usalo solo per messaggi estemporanei e preferisci <code>Messaggio</code> per tutte le conferme.</li>
   <li><strong>Gestione delle attese:</strong> le operazioni lunghe devono essere avvolte in <code>EseguiConAttesaAsync</code>, in modo che WinGabriel mostri e annunci lo stato di caricamento.</li>
@@ -299,7 +323,7 @@ End Class</code></pre>
     <li><strong>Riflessione e caricamento dinamico:</strong> <code>System.Reflection</code>, <code>Type.GetType</code>, <code>Activator</code>, <code>System.Reflection.Assembly.Load</code>, late binding di Visual Basic (con <code>Option Strict Off</code>).</li>
     <li><strong>Codice nativo:</strong> P/Invoke con <code>DllImport</code>, <code>System.Runtime.InteropServices</code>, <code>System.Runtime.InteropServices.Marshal</code>.</li>
     <li><strong>Puntatori e codice non verificabile:</strong> Uso di puntatori, codice <code>unsafe</code>.</li>
-    <li><strong>Interfacce utente grafiche:</strong> <code>System.Windows.Forms</code>, <code>System.Drawing</code>, WPF (Windows Presentation Foundation).</li>
+    <li><strong>Interfacce utente grafiche:</strong> <code>System.Windows.Forms</code>, <code>System.Drawing</code>, WPF (Windows Presentation Foundation). Per disegnare si usa <code>NuovoSchermoGdi</code>, che offre GDI in modo sicuro.</li>
     <li><strong>Dati strutturati complessi:</strong> XML, database, serializzazione binaria.</li>
     <li><strong>Terminazione applicazione:</strong> <code>System.Environment.Exit</code>.</li>
     <li><strong>Uso di altri assembly di WinGabriel:</strong> Non puoi fare riferimento direttamente ad altri assembly interni di WinGabriel.</li>

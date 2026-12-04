@@ -1,0 +1,63 @@
+﻿Nextcloud: file, sincronizzazione e collaborazione
+
+Nextcloud è un servizio di archiviazione e condivisione di file in rete. Può essere quello di un'azienda, di un'associazione o di un fornitore. WinGabriel consente di usare uno o più account di Nextcloud per gestire i file, sincronizzare i dati di WinGabriel come la rubrica, l'agenda e le note, tenere sincronizzate le cartelle del computer, ricevere le notifiche e lavorare insieme ad altri su un documento Word.
+
+Aggiungere un account
+
+1. In Impostazioni, scegli la voce "Cloud", poi "Nextcloud" e infine "Account di Nextcloud".
+
+2. WinGabriel chiede "Indirizzo di Nextcloud". Inserisci l'indirizzo e premi Invio.
+
+3. Si apre la pagina di accesso di Nextcloud nel browser di WinGabriel. Inserisci la tua password, anche se il tuo account usa la verifica in due passaggi.
+
+4. Al termine, la voce sintetica legge il messaggio "Account Nextcloud salvato" seguito dal nome dell'account. Se Nextcloud non è raggiungibile o non consente l'accesso, la voce lo segnala con un messaggio. Puoi inserire più di un account.
+
+Impostazioni di Nextcloud
+
+Nel menu Impostazioni, Cloud, Nextcloud trovi cinque voci.
+
+"Account di Nextcloud": elenca gli account salvati.
+
+"Account usati per la sincronizzazione": per ogni account scegli se usarlo o no per sincronizzare i dati di WinGabriel. Puoi attivarne anche più d'uno insieme. La sincronizzazione dei dati di WinGabriel usa gli account scelti e il servizio Filen, se collegato.
+
+"Cartelle sincronizzate": mantiene uguali le cartelle del computer e le cartelle di Nextcloud. Scegli "Aggiungi una cartella" per selezionare l'account, la cartella del computer e la cartella di Nextcloud, che viene creata se manca. L'elenco mostra ogni cartella con il suo stato, attiva o sospesa, e l'ora dell'ultima sincronizzazione. Premendo Invio su una cartella si aprono le opzioni: "Sincronizza adesso", "Sospendi la sincronizzazione" (oppure "Riprendi la sincronizzazione") e "Togli la sincronizzazione". Quest'ultima chiede conferma, ma non cancella i file: restano sia sul computer sia su Nextcloud. La sincronizzazione delle cartelle si ripete automaticamente ogni pochi minuti.
+
+"Agenda e rubrica": per ogni account scegli se sincronizzare la rubrica e l'agenda con Nextcloud. Senti lo stato impostato come "Rubrica, sincronizzata" o "non sincronizzata", e "Agenda, sincronizzata" o "non sincronizzata". Quando l'agenda è attiva compare la voce "Calendari da sincronizzare", per scegliere quali calendari includere.
+
+"Notifiche": imposta lo stato su "attive" o "non attive". Quando sono attive, le notifiche di Nextcloud arrivano nel centro notifiche. Puoi consultarle in qualsiasi momento anche dalla gestione file.
+
+La gestione file
+
+Nella gestione file, quando selezioni le risorse, trovi una voce per ogni account Nextcloud. Entrando nell'account trovi i file, le sezioni "Condivisi con me", "Condivisi da me" e il cestino. Apri le cartelle premendo Invio.
+
+Premendo Alt accedi a tutte le opzioni disponibili: "Apri", "Aggiorna", "Aggiungi ai preferiti", "Cambia account", "Carica dal computer", "Cerca", "Condividi", "Copia", "Taglia", "Incolla", "Incolla nella cartella selezionata", "Elimina", "Elimina definitivamente", "Gestisci gli account", "Informazioni sull'account", "Nuova cartella", "Proprietà", "Rinomina", "Ripristina", "Scarica nel computer", "Svuota il cestino", "Versioni" e "Vai alla cartella".
+
+La voce "Elimina" sposta l'elemento nel cestino di Nextcloud, mentre "Ripristina" lo riporta fuori dal cestino. La voce "Versioni" ti fa ascoltare le versioni precedenti di un file. La voce "Condividi" consente di condividere un elemento con un altro utente e di creare un collegamento. La ricerca tramite "Cerca" e le viste "Notifiche" e "Attività" ti mostrano i risultati, le notifiche e le attività dell'account.
+
+I file si aprono come i file normali del computer: WinGabriel li scarica e li apre. I file audio e video si ascoltano subito, senza bisogno di scaricarli prima. Le operazioni di copia, taglia, incolla, carica e scarica lavorano in background nel centro di controllo, dove puoi metterle in pausa o annullarle. Puoi incollare anche file copiati direttamente dal computer.
+
+Se modifichi un file aperto da Nextcloud e lo salvi, le modifiche tornano su Nextcloud. Se nel frattempo il file è stato modificato anche su Nextcloud, WinGabriel non sovrascrive la versione online: salva la copia con le tue modifiche accanto all'originale, aggiungendo al nome del file la scritta "modifiche di PC" e la data.
+
+Collaborazione su documenti Word
+
+Nell'editor, quando lavori su un documento Word, premi Alt per entrare nel menu "Documento" e scegli "Collaborazione".
+
+Quando non c'è una collaborazione in corso, il menu propone queste tre voci.
+
+"Apri un documento di Nextcloud": consente di sfogliare i file di Nextcloud e scegliere un documento Word. Se hai già un documento aperto nell'editor, WinGabriel ti avverte che verrà sostituito e chiede di confermare prima di continuare. Se non ci sono documenti Word disponibili, la voce ti avvisa con un messaggio.
+
+"Carica questo documento su Nextcloud": chiede il nome del file e invia il documento aperto su Nextcloud, lasciandolo pronto per il lavoro condiviso. Al termine senti il messaggio "Documento caricato su Nextcloud".
+
+"Impostazioni di collaborazione": apre la configurazione della collaborazione per il documento.
+
+Quando invece la collaborazione è già attiva, il menu mostra altre tre voci.
+
+"Invita un utente": chiede di scrivere il nome dell'utente di Nextcloud da invitare a lavorare sul documento.
+
+"Sincronizza ora": aggiorna subito e unisce i cambiamenti.
+
+"Esci dalla collaborazione": consente di chiudere la sessione di lavoro condiviso sul documento.
+
+Durante la collaborazione il lavoro avviene in tempo reale: quando gli altri modificano il documento, le loro modifiche arrivano nel testo aperto sul tuo computer, e le tue modifiche arrivano a loro. Se la modalità in tempo reale non può partire, WinGabriel passa a una modalità di riserva: ogni pochi minuti legge il documento e, dopo una piccola pausa da quando smetti di digitare, unisce le tue modifiche a quelle degli altri, paragrafo per paragrafo. Se due persone modificano lo stesso paragrafo nello stesso momento, resta la versione inviata dagli altri e la tua viene inserita subito sotto. Puoi usare "Sincronizza ora" in qualsiasi momento per richiedere l'aggiornamento immediato.
+
+Chi lavora sullo stesso documento usando l'editor di Nextcloud dentro un browser web potrebbe non ricevere subito le modifiche inviate da WinGabriel quando è attiva la modalità di riserva, e al suo salvataggio successivo rischia di sovrascriverle.

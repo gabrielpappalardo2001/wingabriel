@@ -404,7 +404,6 @@ Friend NotInheritable Class WGBrailleHims
 
     ''' <summary>Apre il candidato e controlla che dall'altra parte ci sia una barra HIMS. Restituisce Nothing se non c'e'.</summary>
     Public Shared Function Prova(c As CandidatoBraille) As WGBrailleHims
-        Dim logS As New Logger()
         Dim barra As WGBrailleHims = Nothing
         Try
             Dim link As ICollegamentoByte
@@ -422,15 +421,14 @@ Friend NotInheritable Class WGBrailleHims
             End If
             Return barra
         Catch exOccupata As UnauthorizedAccessException
+            ' Porta occupata da un altro programma: succede, non si scrive niente nel registro.
             PortaOccupata = True
-            logS.ScriviLog("WGBrailleHims.Prova " & c.ToString() & ": porta occupata da un altro programma (" & exOccupata.Message & ")")
             Return Nothing
         Catch ex As Exception
-            logS.ScriviLog("WGBrailleHims.Prova " & c.ToString() & ": " & ex.Message)
+            ' Nessuna barra su questa porta (le porte Bluetooth non collegate scadono con un timeout): è normale, non si scrive niente.
             Try
                 If barra IsNot Nothing Then barra.Dispose()
             Catch ex2 As Exception
-                logS.ScriviLog("WGBrailleHims.Prova (chiusura): " & ex2.Message)
             End Try
             Return Nothing
         End Try

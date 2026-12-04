@@ -181,11 +181,7 @@ Public NotInheritable Class ConfigurazioneFotocamera
     ''' <summary>La scelta della videocamera (webcam) tra quelle collegate. Si cerca con un'attesa.</summary>
     Public Shared Async Sub ScegliVideocamera()
         Try
-            If FfmpegUtil.Percorso() = "" Then
-                AiutoMusica.Messaggio("Manca ffmpeg: il centro di controllo lo scarica da solo, riprova tra poco.")
-                Return
-            End If
-            Dim camere As List(Of String) = Await WGProcessoInCorso.EseguiAsync("Cerco le videocamere", Function() Task.Run(Function() FfmpegUtil.Videocamere()))
+            Dim camere As List(Of String) = Await WGProcessoInCorso.EseguiAsync("Cerco le videocamere", Function() Task.Run(Function() FotocameraWindows.Nomi()))
             If camere Is Nothing OrElse camere.Count = 0 Then
                 AiutoMusica.Messaggio("Non ho trovato nessuna videocamera.")
                 Return
@@ -225,7 +221,7 @@ Public NotInheritable Class ConfigurazioneFotocamera
     Private Shared Async Function FormatiDisponibiliAsync() As Task(Of List(Of FormatoCamera))
         Dim camera As String = NomeCamera()
         If camera = "" Then
-            Dim camere As List(Of String) = Await WGProcessoInCorso.EseguiAsync("Cerco le videocamere", Function() Task.Run(Function() FfmpegUtil.Videocamere()))
+            Dim camere As List(Of String) = Await WGProcessoInCorso.EseguiAsync("Cerco le videocamere", Function() Task.Run(Function() FotocameraWindows.Nomi()))
             If camere IsNot Nothing AndAlso camere.Count > 0 Then camera = camere(0)
         End If
         If camera = "" Then Return New List(Of FormatoCamera)()
@@ -310,7 +306,7 @@ Public NotInheritable Class ConfigurazioneFotocamera
         Try
             Dim camera As String = NomeCamera()
             If camera = "" Then
-                Dim camere As List(Of String) = Await WGProcessoInCorso.EseguiAsync("Cerco le videocamere", Function() Task.Run(Function() FfmpegUtil.Videocamere()))
+                Dim camere As List(Of String) = Await WGProcessoInCorso.EseguiAsync("Cerco le videocamere", Function() Task.Run(Function() FotocameraWindows.Nomi()))
                 If camere IsNot Nothing AndAlso camere.Count > 0 Then camera = camere(0)
             End If
             If camera = "" Then

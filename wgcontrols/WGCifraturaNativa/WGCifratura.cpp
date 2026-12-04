@@ -50,14 +50,60 @@ static const int LungSale = 16;
 static const int IterazioniPredefinite = 200000;
 static const int DimBlocco = 65536;
 
-// Segreto incorporato, spezzato in due parti che si ricompongono solo in memoria. Sta in WGSegreto.h, che non è nel
-// repository pubblico: chi compila da sé ne riceve uno nuovo a caso.
+// Il segreto incorporato sta in WGSegreto.h (non e nel repository pubblico: chi compila da se ne riceve uno nuovo a caso, lo
+// crea GeneraSegreto.ps1). Nel file non c'e mai intero: 96 byte, di cui 32 mascherati e 64 di esca, piu le posizioni di quelli
+// veri. Si ricompone una volta sola, alla prima richiesta, e da li resta in memoria mascherato con un valore casuale del
+// processo: solo il momento dell'uso lo vede in chiaro.
 #include "WGSegreto.h"
 
-static void Segreto(BYTE out[32])
+// Il segreto lo usa solo un programma di WinGabriel. Per esserlo, la libreria deve essere stata caricata dalla cartella del
+// programma che la usa, e in quella stessa cartella deve esserci caricata anche WGDb.dll, la libreria gestita di WinGabriel
+// che la chiama: un altro programma (PowerShell, uno strumento di prova, un'applicazione qualunque) che carichi questa dll da
+// fuori, o che la carichi senza WGDb.dll accanto, non riceve nessuna funzione. Non e una difesa contro chi smonta o modifica le
+// librerie, ma toglie l'uso comodo a chiunque abbia solo i file di dati o le dll.
+static bool OspiteAutorizzato()
 {
-    for (int i = 0; i < 32; i++) out[i] = (BYTE)(PA[i] ^ PB[i] ^ (BYTE)((i * 37 + 11) & 0xFF));
+    static LONG stato = 0; // 0 da controllare, 1 si, 2 no
+    if (stato != 0) return stato == 1;
+    bool ok = false;
+    wchar_t exe[MAX_PATH * 2];
+    wchar_t dll[MAX_PATH * 2];
+    wchar_t gestita[MAX_PATH * 2];
+    HMODULE io = NULL;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&OspiteAutorizzato, &io) &&
+        GetModuleFileNameW(NULL, exe, MAX_PATH * 2) > 0 && GetModuleFileNameW(io, dll, MAX_PATH * 2) > 0)
+    {
+        wchar_t* a = wcsrchr(exe, L'\\');
+        wchar_t* b = wcsrchr(dll, L'\\');
+        if (a && b)
+        {
+            *a = 0;
+            *b = 0;
+            if (_wcsicmp(exe, dll) == 0)
+            {
+                // WGDb.dll: se il sistema la elenca fra i moduli caricati deve venire dalla stessa cartella; altrimenti
+                // (le librerie gestite non sempre risultano fra i moduli) basta che sia li accanto.
+                HMODULE wg = GetModuleHandleW(L"WGDb.dll");
+                if (wg && GetModuleFileNameW(wg, gestita, MAX_PATH * 2) > 0)
+                {
+                    wchar_t* c = wcsrchr(gestita, L'\\');
+                    if (c) { *c = 0; ok = _wcsicmp(exe, gestita) == 0; }
+                }
+                else
+                {
+                    wcsncpy_s(gestita, MAX_PATH * 2, exe, _TRUNCATE);
+                    wcsncat_s(gestita, MAX_PATH * 2, L"\\WGDb.dll", _TRUNCATE);
+                    ok = GetFileAttributesW(gestita) != INVALID_FILE_ATTRIBUTES;
+                }
+            }
+        }
+    }
+    stato = ok ? 1 : 2;
+    return ok;
 }
+
+// Tutte le funzioni (tranne la versione e la descrizione dell'errore) la chiamano per prima cosa.
+#define RICHIEDI_OSPITE() do { if (!OspiteAutorizzato()) { Fallito("Uso non consentito: la libreria non e stata caricata da un programma di WinGabriel", 0); return -7; } } while (0)
 
 static void ScriviLe32(BYTE* p, unsigned int v)
 {
@@ -102,6 +148,50 @@ static int HmacSha256(const BYTE* chiave, int lungChiave, const BYTE* dati, int 
     return r;
 }
 
+// Chiave di mascheramento del segreto: nasce da una formula, non e scritta da nessuna parte. GeneraSegreto.ps1 usa la stessa.
+static void ChiaveBase(BYTE out[32])
+{
+    unsigned int x = 0x57474B31u;
+    for (int i = 0; i < 32; i++)
+    {
+        x = x * 1664525u + 1013904223u;
+        out[i] = (BYTE)((x >> 24) ^ (x >> 9) ^ (unsigned int)(i * 53));
+    }
+}
+
+static INIT_ONCE g_onceSegreto = INIT_ONCE_STATIC_INIT;
+static BYTE g_segretoMascherato[32];
+static BYTE g_maschera[32];
+static bool g_segretoPronto = false;
+
+static BOOL CALLBACK PreparaSegreto(PINIT_ONCE, PVOID, PVOID*)
+{
+    BYTE base[32], ks[32], s[32];
+    ChiaveBase(base);
+    if (HmacSha256(base, 32, (const BYTE*)"WG.seg.v2", 9, ks) == 0 && Casuali(g_maschera, 32) == 0)
+    {
+        for (int i = 0; i < 32; i++)
+        {
+            s[i] = (BYTE)(SEG_BLOB[SEG_POS[i]] ^ ks[i]);
+            g_segretoMascherato[i] = (BYTE)(s[i] ^ g_maschera[i]);
+        }
+        g_segretoPronto = true;
+    }
+    SecureZeroMemory(base, sizeof(base));
+    SecureZeroMemory(ks, sizeof(ks));
+    SecureZeroMemory(s, sizeof(s));
+    return TRUE;
+}
+
+// Il segreto in chiaro esiste solo nel buffer di chi lo chiede, e chi lo chiede lo azzera appena ha finito.
+static bool Segreto(BYTE out[32])
+{
+    InitOnceExecuteOnce(&g_onceSegreto, PreparaSegreto, NULL, NULL);
+    if (!g_segretoPronto) { Fallito("Segreto: preparazione non riuscita", 0); return false; }
+    for (int i = 0; i < 32; i++) out[i] = (BYTE)(g_segretoMascherato[i] ^ g_maschera[i]);
+    return true;
+}
+
 // Chiave per uno scopo: HMAC-SHA256(segreto incorporato, "WinGabriel.Scopo:" + scopo).
 static int ChiaveScopo(const char* scopo, BYTE out[32])
 {
@@ -111,11 +201,31 @@ static int ChiaveScopo(const char* scopo, BYTE out[32])
     size_t lp = strlen(prefisso);
     size_t ls = scopo ? strlen(scopo) : 0;
     if (ls > 200) return -1;
+    RICHIEDI_OSPITE();
     memcpy(msg, prefisso, lp);
     if (ls) memcpy(msg + lp, scopo, ls);
-    Segreto(segreto);
+    if (!Segreto(segreto)) return -3;
     int r = HmacSha256(segreto, 32, (const BYTE*)msg, (int)(lp + ls), out);
     SecureZeroMemory(segreto, sizeof(segreto));
+    return r;
+}
+
+static int Pbkdf2(const BYTE* pw, int pwLen, const BYTE* sale, int saleLen, int iter, BYTE* out, int outLen);
+
+// Chiave da una password. Con il pepe (formati WGP2 e WGFQ) la chiave e HMAC(segreto della libreria, PBKDF2(password)):
+// chi ruba il file deve prima estrarre il segreto dalla libreria, poi indovinare la password. Senza pepe (WGP1 e WGFP, i
+// file scritti finora) e solo PBKDF2. Anche con il pepe la protezione vera e la password: il segreto aggiunge solo un ostacolo.
+static int ChiavePassword(const BYTE* pw, int pwLen, const BYTE* sale, int iter, bool pepe, BYTE out[32])
+{
+    BYTE base[32];
+    int r = Pbkdf2(pw, pwLen, sale, LungSale, iter, base, 32);
+    if (r != 0) { SecureZeroMemory(base, sizeof(base)); return r; }
+    if (!pepe) { memcpy(out, base, 32); SecureZeroMemory(base, sizeof(base)); return 0; }
+    BYTE chiavePepe[32];
+    r = ChiaveScopo("pepe-password", chiavePepe);
+    if (r == 0) r = HmacSha256(chiavePepe, 32, base, 32, out);
+    SecureZeroMemory(base, sizeof(base));
+    SecureZeroMemory(chiavePepe, sizeof(chiavePepe));
     return r;
 }
 
@@ -176,7 +286,7 @@ static int Gcm(bool cifra, const BYTE* chiave, const BYTE* nonce, const BYTE* aa
 
 API WGC_Versione(void)
 {
-    return 1;
+    return 2;
 }
 
 // Descrive l'ultimo errore interno di questo thread ("passo; codice 0x..."). Restituisce i caratteri scritti.
@@ -191,6 +301,7 @@ API WGC_UltimoErrore(char* buf, int cap)
 
 API WGC_Casuali(BYTE* buf, int n)
 {
+    RICHIEDI_OSPITE();
     if (!buf || n < 0) return -1;
     return Casuali(buf, n);
 }
@@ -198,19 +309,40 @@ API WGC_Casuali(BYTE* buf, int n)
 // PBKDF2-HMAC-SHA256 (stessi risultati di Rfc2898DeriveBytes con SHA256).
 API WGC_Pbkdf2(const BYTE* pw, int pwLen, const BYTE* sale, int saleLen, int iter, BYTE* out, int outLen)
 {
+    RICHIEDI_OSPITE();
     if (!pw || pwLen <= 0 || !sale || saleLen <= 0 || iter < 1 || !out || outLen <= 0) return -1;
     return Pbkdf2(pw, pwLen, sale, saleLen, iter, out, outLen);
 }
 
-API WGC_ChiaveIncorporata(const char* scopo, BYTE* out32)
+// PBKDF2-HMAC-SHA256 "col pepe": ogni blocco di 32 byte del risultato passa da un HMAC con una chiave che nasce dal segreto
+// incorporato (stessa del formato WGP2) e dal numero del blocco. Serve a chi deriva da una password sia la chiave dei dati sia
+// il verificatore (agende, rubriche, dati riservati): i due valori restano distinti e senza il segreto di questa libreria,
+// cioe senza i programmi di WinGabriel, non si possono ricalcolare dalla sola password. outLen: multiplo di 32, fino a 128.
+API WGC_DerivaPassword(const BYTE* pw, int pwLen, const BYTE* sale, int saleLen, int iter, BYTE* out, int outLen)
 {
-    if (!out32) return -1;
-    return ChiaveScopo(scopo, out32);
+    RICHIEDI_OSPITE();
+    if (!pw || pwLen <= 0 || !sale || saleLen <= 0 || iter < 1 || !out || outLen <= 0 || outLen > 128 || (outLen % 32) != 0) return -1;
+    BYTE base[128];
+    BYTE chiavePepe[32];
+    BYTE blocco[33];
+    int r = Pbkdf2(pw, pwLen, sale, saleLen, iter, base, outLen);
+    if (r == 0) r = ChiaveScopo("pepe-derivazione", chiavePepe);
+    for (int b = 0; r == 0 && b < outLen / 32; b++)
+    {
+        blocco[0] = (BYTE)b;
+        memcpy(blocco + 1, base + 32 * b, 32);
+        r = HmacSha256(chiavePepe, 32, blocco, 33, out + 32 * b);
+    }
+    SecureZeroMemory(base, sizeof(base));
+    SecureZeroMemory(chiavePepe, sizeof(chiavePepe));
+    SecureZeroMemory(blocco, sizeof(blocco));
+    return r;
 }
 
 // Con una chiave di 32 byte gia pronta: out = nonce(12) | cifrato | tag(16). out deve avere inLen + 28 byte.
 API WGC_GcmCifra(const BYTE* chiave, const BYTE* in, int inLen, const BYTE* aad, int aadLen, BYTE* out, int outCap)
 {
+    RICHIEDI_OSPITE();
     if (!chiave || inLen < 0 || (inLen > 0 && !in) || !out || aadLen < 0) return -1;
     if (outCap < inLen + LungNonce + LungTag) return -2;
     if (Casuali(out, LungNonce) != 0) return -3;
@@ -220,6 +352,7 @@ API WGC_GcmCifra(const BYTE* chiave, const BYTE* in, int inLen, const BYTE* aad,
 
 API WGC_GcmDecifra(const BYTE* chiave, const BYTE* in, int inLen, const BYTE* aad, int aadLen, BYTE* out, int outCap)
 {
+    RICHIEDI_OSPITE();
     if (!chiave || !in || !out || aadLen < 0 || inLen < LungNonce + LungTag) return -1;
     int n = inLen - LungNonce - LungTag;
     if (outCap < n) return -2;
@@ -233,6 +366,7 @@ API WGC_GcmDecifra(const BYTE* chiave, const BYTE* in, int inLen, const BYTE* aa
 // out deve avere almeno inLen + 64 byte.
 API WGC_Proteggi(const char* scopo, const BYTE* pw, int pwLen, const BYTE* in, int inLen, BYTE* out, int outCap)
 {
+    RICHIEDI_OSPITE();
     if (inLen < 0 || (inLen > 0 && !in) || !out || pwLen < 0) return -1;
     BYTE chiave[LungChiave];
     BYTE intest[4 + 4 + LungSale];
@@ -244,11 +378,11 @@ API WGC_Proteggi(const char* scopo, const BYTE* pw, int pwLen, const BYTE* in, i
     if (pwLen > 0)
     {
         if (!pw) return -1;
-        memcpy(intest, "WGP1", 4);
+        memcpy(intest, "WGP2", 4);
         ScriviLe32(intest + 4, IterazioniPredefinite);
         if (Casuali(intest + 8, LungSale) != 0) return -3;
         lenIntest = 4 + 4 + LungSale;
-        r = Pbkdf2(pw, pwLen, intest + 8, LungSale, IterazioniPredefinite, chiave, LungChiave);
+        r = ChiavePassword(pw, pwLen, intest + 8, IterazioniPredefinite, true, chiave);
         memcpy(aad, intest, lenIntest);
         lenAad = lenIntest;
     }
@@ -273,19 +407,20 @@ API WGC_Proteggi(const char* scopo, const BYTE* pw, int pwLen, const BYTE* in, i
 
 API WGC_Rivela(const char* scopo, const BYTE* pw, int pwLen, const BYTE* in, int inLen, BYTE* out, int outCap)
 {
+    RICHIEDI_OSPITE();
     if (!in || !out || inLen < 4 || pwLen < 0) return -1;
     BYTE chiave[LungChiave];
     BYTE aad[8 + LungSale + 200];
     int lenIntest, lenAad, r;
 
-    if (memcmp(in, "WGP1", 4) == 0)
+    if (memcmp(in, "WGP1", 4) == 0 || memcmp(in, "WGP2", 4) == 0)
     {
         if (pwLen <= 0 || !pw) return -6;
         lenIntest = 4 + 4 + LungSale;
         if (inLen < lenIntest + LungNonce + LungTag) return -6;
         unsigned int iter = LeggiLe32(in + 4);
         if (iter < 1000 || iter > 10000000) return -6;
-        r = Pbkdf2(pw, pwLen, in + 8, LungSale, (int)iter, chiave, LungChiave);
+        r = ChiavePassword(pw, pwLen, in + 8, (int)iter, in[3] == '2', chiave);
         memcpy(aad, in, lenIntest);
         lenAad = lenIntest;
     }
@@ -318,12 +453,12 @@ static const int LungIntestFile = 4 + 4 + LungSale + 4;
 
 static int ChiaveFile(const BYTE* intest, const BYTE* pw, int pwLen, BYTE* chiave)
 {
-    if (memcmp(intest, "WGFP", 4) == 0)
+    if (memcmp(intest, "WGFP", 4) == 0 || memcmp(intest, "WGFQ", 4) == 0)
     {
         if (pwLen <= 0 || !pw) return -6;
         unsigned int iter = LeggiLe32(intest + 4);
         if (iter < 1000 || iter > 10000000) return -6;
-        return Pbkdf2(pw, pwLen, intest + 8, LungSale, (int)iter, chiave, LungChiave);
+        return ChiavePassword(pw, pwLen, intest + 8, (int)iter, intest[3] == 'Q', chiave);
     }
     if (memcmp(intest, "WGFN", 4) == 0)
     {
@@ -353,6 +488,7 @@ static bool Scrivi(HANDLE f, const BYTE* buf, DWORD n)
 
 API WGC_CifraFile(const wchar_t* origine, const wchar_t* destinazione, const BYTE* pw, int pwLen)
 {
+    RICHIEDI_OSPITE();
     if (!origine || !destinazione || pwLen < 0) return -1;
     HANDLE fin = CreateFileW(origine, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (fin == INVALID_HANDLE_VALUE) { Fallito("File: apertura del file di origine", (LONG)GetLastError()); return -5; }
@@ -373,7 +509,7 @@ API WGC_CifraFile(const wchar_t* origine, const wchar_t* destinazione, const BYT
     {
         if (pwLen > 0)
         {
-            memcpy(intest, "WGFP", 4);
+            memcpy(intest, "WGFQ", 4);
             ScriviLe32(intest + 4, IterazioniPredefinite);
             r = Casuali(intest + 8, LungSale);
         }
@@ -422,6 +558,7 @@ API WGC_CifraFile(const wchar_t* origine, const wchar_t* destinazione, const BYT
 
 API WGC_DecifraFile(const wchar_t* origine, const wchar_t* destinazione, const BYTE* pw, int pwLen)
 {
+    RICHIEDI_OSPITE();
     if (!origine || !destinazione || pwLen < 0) return -1;
     HANDLE fin = CreateFileW(origine, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (fin == INVALID_HANDLE_VALUE) { Fallito("File: apertura del file di origine", (LONG)GetLastError()); return -5; }

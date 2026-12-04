@@ -86,6 +86,7 @@ Public NotInheritable Class FlussoEventi
         Try
             ServicePointManager.SecurityProtocol = CType(3072, SecurityProtocolType)
             Dim r As HttpWebRequest = CType(WebRequest.Create(url), HttpWebRequest)
+            r.ServicePoint.ConnectionLimit = Math.Max(r.ServicePoint.ConnectionLimit, GiochiClient.LIMITE_CONNESSIONI)
             r.Method = metodo
             r.UserAgent = agente
             r.Accept = "text/event-stream"
@@ -148,6 +149,9 @@ Public NotInheritable Class FlussoEventi
                         Dim scaduto As Task = Task.Delay(inattivitaMs, orologio.Token)
                         Dim primo As Task = Await Task.WhenAny(lettura, scaduto).ConfigureAwait(False)
                         If primo Is scaduto Then
+                            ' La lettura lasciata in sospeso finisce in errore quando la richiesta si chiude: si osserva, altrimenti
+                            ' l'eccezione risale come «task non osservato».
+                            Dim abbandonata As Task = lettura.ContinueWith(Function(t) t.Exception, TaskContinuationOptions.OnlyOnFaulted Or TaskContinuationOptions.ExecuteSynchronously)
                             _richiesta.Abort()
                             Throw New GiochiErrore("Il collegamento non risponde.", 0)
                         End If
@@ -156,8 +160,9 @@ Public NotInheritable Class FlussoEventi
                     Try
                         riga = Await lettura.ConfigureAwait(False)
                     Catch ex As Exception
-                        RegistroErrori.Registra("FlussoEventi.LeggiAsync", ex)
+                        ' La chiusura voluta (annullamento) interrompe la richiesta: non è un errore.
                         If ct.IsCancellationRequested Then Throw New OperationCanceledException(ct)
+                        RegistroErrori.Registra("FlussoEventi.LeggiAsync", ex)
                         Throw New GiochiErrore("Collegamento interrotto.", 0)
                     End Try
                     If riga Is Nothing Then Return Nothing
@@ -589,6 +594,7 @@ Public NotInheritable Class GiochiClient
             If ELocale Then Return Await Task.Run(Function() MotoreLocale.Chiama(metodo, azione, corpo, query, Token)).ConfigureAwait(False)
             Dim url As String = Indirizzo & If(Indirizzo.Contains("?"), "&", "?") & "a=" & azione & If(String.IsNullOrEmpty(query), "", "&" & query)
             Dim richiesta As HttpWebRequest = CType(WebRequest.Create(url), HttpWebRequest)
+            richiesta.ServicePoint.ConnectionLimit = Math.Max(richiesta.ServicePoint.ConnectionLimit, LIMITE_CONNESSIONI)
             richiesta.Method = metodo
             richiesta.UserAgent = AgenteUtente
             richiesta.Accept = "application/json"
@@ -675,6 +681,10 @@ Public NotInheritable Class GiochiClient
     End Function
 
     Private Const DURATA_NORMALE_MS As Integer = 20000
+
+    ' Il limite predefinito è di 2 connessioni per server: il flusso di eventi e l'attesa della partita le occupano entrambe, la mossa resterebbe
+    ' in coda fino allo scadere del tempo e poi si direbbe "connessione assente" anche con la rete a posto.
+    Friend Const LIMITE_CONNESSIONI As Integer = 24
 
     ''' <summary>Entra con un nome utente e la password. Con nome o password sbagliati solleva GiochiErrore (codice 401; 429 se è bloccato per troppi errori). Se il nome non ha ancora una password, scriverla gliela assegna. Senza password non si entra.</summary>
     Public Function EntraAsync(nome As String, password As String) As Task

@@ -55,6 +55,8 @@ Public NotInheritable Class WGManuale
         Dim elenco As New List(Of CapitoloManuale)()
         Try
             For Each o As Tuple(Of String, String, String) In Originali()
+                ' WinGabriel Scuola ha un manuale suo: solo i capitoli che valgono per le sue funzioni.
+                If WGModalita.ProgrammaScuola AndAlso Not CapitoliScuola.Contains(o.Item1) Then Continue For
                 Dim righe As List(Of String) = o.Item3.Replace(vbCrLf, vbLf).Replace(vbCr, vbLf).Split(ChrW(10)).ToList()
                 Dim modo As String = If(righe.Count > 0, righe(0).Trim().ToLowerInvariant(), "")
                 If modo = "@smart" OrElse modo = "@classica" Then
@@ -86,6 +88,8 @@ Public NotInheritable Class WGManuale
         _capitoliSmart = smart
         Return elenco
     End Function
+
+    Private Shared ReadOnly CapitoliScuola As New HashSet(Of String)(New String() {"lettore", "manuale", "primi-passi", "tastiera", "menu-elenchi-campi", "attese-domande", "modalita", "applicazioni", "scrivania", "editor", "gestione-file", "scuola", "materie-diario", "calcolatrice-matematica", "registratore-vocale", "scanner", "impostazioni", "braille", "aggiornamento-informazioni", "problemi", "congedo"})
 
     Private Shared Function Sostituisci(testo As String, smart As Boolean) As String
         Return testo.Replace("{menu}", If(smart, "menu applicazioni", "menu iniziale")).Replace("{Menu}", If(smart, "Menu applicazioni", "Menu iniziale"))

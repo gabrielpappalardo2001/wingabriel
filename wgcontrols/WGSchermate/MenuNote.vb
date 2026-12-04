@@ -42,7 +42,6 @@ Friend Class MenuNote
 
     ' Supporto per l'editor Word delle note (scrittura/lettura/modifica in formato .docx)
     Private WithEvents campiNota As Campi
-    Private _percorsoTempNota As String = ""
 
     Public Sub New()
         Try
@@ -112,7 +111,6 @@ Catch ex As Exception
         End Try
     End Sub
 
-    
 private sub lettura()
 try
 dim letturamenu as new WGMenu()
@@ -194,7 +192,6 @@ Catch ex As Exception
             _logger.ScriviLog("Exception in impostazioninote: " & ex.Message & " StackTrace: " & ex.StackTrace)
         End Try
 end sub
-
 
     #End Region
 

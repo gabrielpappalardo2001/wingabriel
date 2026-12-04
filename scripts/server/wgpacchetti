@@ -443,6 +443,155 @@ gestisci_lettore() {
   return 0
 }
 
+# WinGabriel Scuola: due pacchetti, download/wgscuola-x86.zip e download/wgscuola-x64.zip, dal rilascio stabile di wgscuola. Ogni pacchetto
+# ha solo i file che servono a quell'architettura: niente cartella dell'altra architettura (x86 o x64), niente librerie native
+# dell'altra (runtimes/win-*, rubberband). libmpv e la libreria dell'OCR (leptonica e tesseract) si prendono dall'architettura
+# giusta della cartella di WinGabriel, perche' il rilascio della scuola non le porta.
+STATO_SCUOLA="$STATO_DIR/stato-scuola"
+
+origine_arch_scuola() {
+  # cartella di WinGabriel con libmpv-2.dll di quell'architettura
+  local A="$1"
+  local C
+  for C in "$SITO/wingabriel/$A"; do
+    if [ -f "$C/libmpv-2.dll" ]; then
+      echo "$C"
+      return 0
+    fi
+  done
+  return 1
+}
+
+impronta_scuola() {
+  local A
+  local C
+  {
+    find "$SCUOLA" -type f -printf '%P|%s|%T@\n' 2>>"$LOG"
+    for A in x86 x64; do
+      if C=$(origine_arch_scuola "$A"); then
+        stat -c "mpv-$A|%s|%Y" "$C/libmpv-2.dll" 2>>"$LOG"
+      fi
+    done
+  } | LC_ALL=C sort | sha256sum | cut -d' ' -f1
+}
+
+crea_pacchetto_scuola() {
+  local ARCH="$1"
+  local ALTRA=x86
+  local RUBBER_ALTRO="rubberband-dll-Win32.dll"
+  if [ "$ARCH" = "x86" ]; then
+    ALTRA=x64
+    RUBBER_ALTRO="rubberband-dll-x64.dll"
+  fi
+  local TEMPORANEO="$DESTINAZIONE/.wgscuola-$ARCH.zip.tmp"
+  local FINALE="$DESTINAZIONE/wgscuola-$ARCH.zip"
+  local ORIGINE
+  if ! ORIGINE=$(origine_arch_scuola "$ARCH"); then
+    errore "libmpv-2.dll di $ARCH non trovata, il pacchetto di WinGabriel Scuola $ARCH non viene creato"
+    return 1
+  fi
+  local LAVORO
+  if ! LAVORO=$(mktemp -d "$DESTINAZIONE/.scuola.XXXXXX" 2>>"$LOG"); then
+    errore "impossibile creare la cartella di lavoro per il pacchetto di WinGabriel Scuola $ARCH"
+    return 1
+  fi
+  # collegamenti fisici: non occupano spazio e il rilascio non si tocca
+  if ! cp -al "$SCUOLA/." "$LAVORO/" 2>>"$LOG"; then
+    errore "copia del rilascio di WinGabriel Scuola per il pacchetto $ARCH non riuscita"
+    rm -rf "$LAVORO"
+    return 1
+  fi
+  rm -rf "$LAVORO/x86" "$LAVORO/x64" "$LAVORO/runtimes/win-$ALTRA" "$LAVORO/runtimes/win-arm"
+  # le librerie ARM64 restano solo nel pacchetto a 64 bit: sui computer ARM64 si usa quello
+  if [ "$ARCH" = "x86" ]; then
+    rm -rf "$LAVORO/runtimes/win-arm64"
+  fi
+  rm -f "$LAVORO/$RUBBER_ALTRO" "$LAVORO/libmpv-2.dll"
+  find "$LAVORO" \( -iname '*.aspx' -o -iname '*.php' -o -iname '.htaccess' -o -iname 'web.config' -o -iname '*.pdb' \) -delete 2>>"$LOG"
+  cp -f "$ORIGINE/libmpv-2.dll" "$LAVORO/libmpv-2.dll" 2>>"$LOG" || { errore "copia di libmpv-2.dll ($ARCH) non riuscita"; rm -rf "$LAVORO"; return 1; }
+  local OCR
+  for OCR in leptonica-1.82.0.dll tesseract50.dll; do
+    if [ -f "$ORIGINE/$OCR" ]; then
+      mkdir -p "$LAVORO/$ARCH" 2>>"$LOG"
+      cp -f "$ORIGINE/$OCR" "$LAVORO/$ARCH/$OCR" 2>>"$LOG" || errore "copia di $OCR ($ARCH) non riuscita"
+    fi
+  done
+  rm -f "$TEMPORANEO" 2>>"$LOG"
+  (cd "$LAVORO" && zip -r -q -X -6 "$TEMPORANEO" .) 2>>"$LOG"
+  local ESITO=$?
+  rm -rf "$LAVORO"
+  if [ "$ESITO" -ne 0 ] && [ "$ESITO" -ne 12 ]; then
+    errore "creazione dello zip di WinGabriel Scuola $ARCH non riuscita (codice $ESITO)"
+    rm -f "$TEMPORANEO"
+    return 1
+  fi
+  if ! zip_lettore_valido "$TEMPORANEO"; then
+    errore "lo zip di WinGabriel Scuola $ARCH appena creato non supera la verifica, il vecchio resta al suo posto"
+    rm -f "$TEMPORANEO"
+    return 1
+  fi
+  chown "$(stat -c '%U:%G' "$SITO" 2>>"$LOG")" "$TEMPORANEO" 2>>"$LOG" || errore "impossibile assegnare lo zip di WinGabriel Scuola $ARCH"
+  chmod 644 "$TEMPORANEO" 2>>"$LOG" || errore "impossibile impostare i permessi dello zip di WinGabriel Scuola $ARCH"
+  if ! mv -f "$TEMPORANEO" "$FINALE" 2>>"$LOG"; then
+    errore "sostituzione di wgscuola-$ARCH.zip non riuscita"
+    rm -f "$TEMPORANEO"
+    return 1
+  fi
+  return 0
+}
+
+gestisci_scuola() {
+  if ! SCUOLA=$(cartella_stabile wgscuola); then
+    return 0
+  fi
+  if [ -z "$(find "$SCUOLA" -type f -print -quit 2>/dev/null)" ]; then
+    return 0
+  fi
+  local IMPRONTA_S
+  local VECCHIA_S=""
+  IMPRONTA_S=$(impronta_scuola)
+  if [ -z "$IMPRONTA_S" ]; then
+    errore "impossibile calcolare l'impronta dei file di WinGabriel Scuola"
+    return 0
+  fi
+  if [ "$1" = "--inizializza" ]; then
+    echo "$IMPRONTA_S" > "$STATO_SCUOLA" 2>>"$LOG" || errore "impossibile salvare lo stato in $STATO_SCUOLA"
+    return 0
+  fi
+  if [ -f "$STATO_SCUOLA" ]; then
+    VECCHIA_S=$(cat "$STATO_SCUOLA" 2>>"$LOG")
+  fi
+  local A
+  local RIFARE=0
+  if [ "$FORZA" -eq 1 ] || [ "$IMPRONTA_S" != "$VECCHIA_S" ]; then
+    RIFARE=1
+  else
+    for A in x86 x64; do
+      if [ ! -f "$DESTINAZIONE/wgscuola-$A.zip" ]; then
+        RIFARE=1
+      elif ! zip_lettore_valido "$DESTINAZIONE/wgscuola-$A.zip"; then
+        errore "wgscuola-$A.zip danneggiato, viene ricreato"
+        RIFARE=1
+      fi
+    done
+  fi
+  if [ "$RIFARE" -eq 0 ]; then
+    return 0
+  fi
+  if [ ! -d "$DESTINAZIONE" ]; then
+    mkdir -p "$DESTINAZIONE" 2>>"$LOG" || { errore "impossibile creare $DESTINAZIONE"; return 0; }
+    chown "$(stat -c '%U:%G' "$SITO" 2>>"$LOG")" "$DESTINAZIONE" 2>>"$LOG"
+  fi
+  local BUONO=1
+  for A in x86 x64; do
+    crea_pacchetto_scuola "$A" || BUONO=0
+  done
+  if [ "$BUONO" -eq 1 ]; then
+    echo "$IMPRONTA_S" > "$STATO_SCUOLA" 2>>"$LOG" || errore "impossibile salvare lo stato in $STATO_SCUOLA"
+  fi
+  return 0
+}
+
 FORZA=0
 if [ "$1" = "--forza" ]; then
   FORZA=1
@@ -464,6 +613,7 @@ if ! mkdir -p "$STATO_DIR" 2>>"$LOG"; then
 fi
 
 gestisci_lettore "$1"
+gestisci_scuola "$1"
 
 if [ -d "$SITO/wingabriel" ]; then
   SORGENTE="$SITO/wingabriel"

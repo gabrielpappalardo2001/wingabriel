@@ -79,8 +79,6 @@ Public Class CLSLuoghi
     Private ReadOnly _wikidata As CLSWikidata = CLSWikidata.GetInstance()
 
     Private Const URL_NOMINATIM As String = "https://nominatim.openstreetmap.org/search"
-    Private Const URL_OVERPASS As String = "https://overpass-api.de/api/interpreter"
-    Private Const URL_OVERPASS_ALTERNATIVO As String = "https://overpass.kumi.systems/api/interpreter"
 
     ' Piu' server di riserva: quando quello principale e' sovraccarico risponde 504,
     ' e avere una sola alternativa non basta nelle ore di punta.
@@ -1468,14 +1466,6 @@ Public Class CLSLuoghi
             ScriviLog("CLSLuoghi.CercaVicinoPiuCategorie: " & ex.ToString())
         End Try
         Return risultato
-    End Function
-
-    ''' <summary>
-    ''' Elenco completo delle categorie, senza raggruppamento, per chi preferisce
-    ''' scorrere una lista unica invece di passare dai gruppi.
-    ''' </summary>
-    Public Function TutteLeCategorie() As List(Of String)
-        Return CategorieDisponibili()
     End Function
 
     ''' <summary>

@@ -6,6 +6,7 @@ Imports System.Runtime.InteropServices
 <Assembly: AssemblyProduct("WinGabriel")>
 <Assembly: ComVisible(False)>
 <Assembly: InternalsVisibleTo("WGSupporto")>
+<Assembly: InternalsVisibleTo("WGScuola")>
 <Assembly: InternalsVisibleTo("WGContenuti")>
 <Assembly: InternalsVisibleTo("WGCloud")>
 <Assembly: InternalsVisibleTo("WGAssistente")>

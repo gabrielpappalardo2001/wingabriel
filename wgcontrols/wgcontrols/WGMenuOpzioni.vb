@@ -14,18 +14,15 @@ Public Class WGMenuOpzioni
     Inherits UserControl
 
     Private utils As WGFormUtils = WGFormUtils.GetInstance()
-    Private backnonconsentito As Boolean = False
 
     Private WithEvents Menuopzioni As WGListaView
 
     Private optionEventsOpzioni As New List(Of opzione)
     Private menuopzioniaperto As Boolean = False
     Private lettura As sintesivocale = sintesivocale.GetInstance()
-    Private writelog As New Logger
     Private ultimoelementoopzioni As Integer
     Private tastogiapremuto As Boolean = False
 
-    Private ultimoTempoTasto As DateTime = DateTime.MinValue
     Private formAttivo As Boolean = True
 
     Private Const WM_KEYDOWN As Integer = &H100
@@ -184,6 +181,7 @@ Public Class WGMenuOpzioni
     End Sub
 
     Public Sub New()
+        WGDb.WGAccessoNucleo.Richiedi()
         Try
             Me.SetStyle(ControlStyles.OptimizedDoubleBuffer Or ControlStyles.AllPaintingInWmPaint Or ControlStyles.UserPaint, True)
             Me.UpdateStyles()
