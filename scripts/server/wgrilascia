@@ -12,7 +12,12 @@
 #   wgrilascia prepara  <prodotto> <versione> <id>     crea il rilascio dalla base + i file caricati in staging/<id>
 #   wgrilascia pubblica <prodotto> <canale> <id>       mette il puntatore firmato (staging/<id>/puntatore.txt)
 #   wgrilascia stato    <prodotto>                     stampa i puntatori e le versioni presenti
-#   wgrilascia base     <prodotto> [radice]            i file di riferimento con dimensione e impronta
+#   wgrilascia base     <prodotto> [radice]            i file di riferimento con dimensione e impronta (e, in "condivisi", quelli
+#                                                      uguali dell'altro prodotto: WinGabriel e WinGabriel Scuola hanno quasi tutte le
+#                                                      librerie, eSpeak, braille, dizionario e suoni in comune)
+# Per i file in comune tra WinGabriel e WinGabriel Scuola non serve caricarli due volte: se in staging/<id>/condivisi.txt ci sono righe
+# "percorso<TAB>impronta", prepara li prende (collegamento fisico, nessuno spazio in più) dal rilascio attuale dell'altro prodotto,
+# controllando che l'impronta sia quella dichiarata.
 # Il vecchio sistema (le cartelle wingabriel/ e wglettore/ lette con DownloadFile.php) non si aggiorna più: i programmi scaricano solo
 # i file del rilascio indicato dal puntatore firmato. I pacchetti zip li fa wgpacchetti dal rilascio stabile.
 # Il puntatore può avere anche "nome": il nome della versione scelto da chi pubblica, che è quello che WinGabriel mostra.
@@ -32,6 +37,8 @@ SITO = '/var/www/html/wingabriel.net'
 RIL = SITO + '/rilasci'
 PRODOTTI = ('wingabriel', 'wglettore', 'wgscuola', 'wgyoutube', 'wgmail', 'wgbrowser', 'wggiochi', 'wgchat', 'wgradiotv', 'wgnelquotidiano', 'wgsalute', 'wgconnessioni', 'wgmediaplayer')
 CANALI = ('stable', 'beta')
+# I due prodotti che condividono i file (si copiano dall'uno all'altro invece di caricarli di nuovo)
+PARTNER = {'wingabriel': 'wgscuola', 'wgscuola': 'wingabriel'}
 
 # Nella cartella del rilascio non entrano i file del server del vecchio sistema.
 ESCLUSI_NOMI = {'downloadfile.php', 'downloadfile.php.bak-etag', '.htaccess', 'web.config', 'logwingabriel.txt', '.user.ini', 'downloadfile.aspx', 'global.asax'}
@@ -261,6 +268,52 @@ def cmd_prepara(prodotto, versione, id_):
         except Exception:
             manifest_precedente = None
 
+    # file in comune con l'altro prodotto: collegamenti fisici ai suoi file, dopo aver controllato l'impronta
+    condivisi = 0
+    elenco_condivisi = stage + '/condivisi.txt'
+    if os.path.isfile(elenco_condivisi):
+        altro = PARTNER.get(prodotto)
+        if not altro:
+            errore('%s non condivide file con altri prodotti' % prodotto)
+        _, vdir_altro, _ = cartelle(altro)
+        puntatore_altro = leggi_puntatore(altro, 'stable') or leggi_puntatore(altro, 'beta')
+        if not puntatore_altro:
+            errore('l\'altro prodotto (%s) non ha un rilascio' % altro)
+        radice_altro = '%s/%s/f' % (vdir_altro, puntatore_altro['versione'])
+        manifest_altro = {}
+        try:
+            with open('%s/%s/manifest.json' % (vdir_altro, puntatore_altro['versione']), 'rb') as f:
+                for voce in json.loads(f.read().decode('utf-8')).get('file', []):
+                    manifest_altro[voce['p']] = voce
+        except Exception:
+            manifest_altro = {}
+        with open(elenco_condivisi, 'r', encoding='utf-8') as f:
+            for riga in f:
+                riga = riga.rstrip('\r\n')
+                if not riga:
+                    continue
+                rel, _, h = riga.partition('\t')
+                rel = rel.replace('\\', '/')
+                if not rel or '..' in rel.split('/') or rel.startswith('/') or not h:
+                    errore('riga non valida in condivisi.txt: %s' % riga)
+                src = os.path.join(radice_altro, rel)
+                if not os.path.isfile(src):
+                    errore('il file condiviso %s non c\'è nel rilascio di %s' % (rel, altro))
+                st = os.stat(src)
+                voce = manifest_altro.get(rel)
+                if voce and voce.get('s') == st.st_size and voce.get('mt') == int(st.st_mtime):
+                    h_altro = voce['h']
+                else:
+                    h_altro = sha256_file(src)
+                if h_altro != h:
+                    errore('il file condiviso %s non ha l\'impronta attesa' % rel)
+                dest = os.path.join(tmp, 'f', rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                if os.path.lexists(dest):
+                    os.unlink(dest)
+                os.link(src, dest)
+                condivisi += 1
+
     # file caricati: sostituiscono (con un nuovo file, mai scrivendo su quello che altri rilasci condividono)
     caricati = 0
     sorgente = stage + '/f'
@@ -318,6 +371,7 @@ def cmd_prepara(prodotto, versione, id_):
         'sequenza': numero,
         'base': base_usata,
         'caricati': caricati,
+        'condivisi': condivisi,
         'tolti': tolti,
         'file': len(manifest['file']),
     }))
@@ -383,22 +437,20 @@ def cmd_pubblica(prodotto, canale, id_):
     print(json.dumps({'prodotto': prodotto, 'canale': canale, 'versione': versione, 'rimosse': rimosse, 'nome': dati.get('nome', '')}))
 
 
-def cmd_base(prodotto, solo_radice):
-    """I file del rilascio di riferimento (nessuno se non c'è ancora un rilascio) con dimensione e impronta."""
+def elenco_file(prodotto, solo_radice):
+    """(versione, {percorso: {s, h}}) del rilascio di riferimento di un prodotto; ('', {}) se non c'è ancora."""
     base, vdir, staging = cartelle(prodotto)
     precedente = leggi_puntatore(prodotto, 'stable') or leggi_puntatore(prodotto, 'beta')
+    if not (precedente and os.path.isdir('%s/%s/f' % (vdir, precedente['versione']))):
+        return '', {}
+    radice = '%s/%s/f' % (vdir, precedente['versione'])
+    versione = precedente['versione']
     manifest = None
-    if precedente and os.path.isdir('%s/%s/f' % (vdir, precedente['versione'])):
-        radice = '%s/%s/f' % (vdir, precedente['versione'])
-        versione = precedente['versione']
-        try:
-            with open('%s/%s/manifest.json' % (vdir, precedente['versione']), 'rb') as f:
-                manifest = json.loads(f.read().decode('utf-8'))
-        except Exception:
-            manifest = None
-    else:
-        print(json.dumps({'prodotto': prodotto, 'versione': '', 'file': {}}))
-        return
+    try:
+        with open('%s/%s/manifest.json' % (vdir, precedente['versione']), 'rb') as f:
+            manifest = json.loads(f.read().decode('utf-8'))
+    except Exception:
+        manifest = None
     cache = {}
     if manifest:
         for voce in manifest.get('file', []):
@@ -423,7 +475,21 @@ def cmd_base(prodotto, solo_radice):
             else:
                 h = sha256_file(p)
             risultato[rel] = {'s': st.st_size, 'h': h}
-    print(json.dumps({'prodotto': prodotto, 'versione': versione, 'file': risultato}, ensure_ascii=False))
+    return versione, risultato
+
+
+def cmd_base(prodotto, solo_radice):
+    """I file del rilascio di riferimento (nessuno se non c'è ancora un rilascio) con dimensione e impronta; in "condivisi" quelli
+    dell'altro prodotto (WinGabriel / WinGabriel Scuola) che questo non ha già uguali."""
+    versione, risultato = elenco_file(prodotto, solo_radice)
+    condivisi = {}
+    altro = PARTNER.get(prodotto)
+    if altro and not solo_radice:
+        _, file_altro = elenco_file(altro, False)
+        for rel, d in file_altro.items():
+            if rel not in risultato or risultato[rel]['h'] != d['h']:
+                condivisi[rel] = d
+    print(json.dumps({'prodotto': prodotto, 'versione': versione, 'file': risultato, 'condivisi': condivisi}, ensure_ascii=False))
 
 
 def cmd_stato(prodotto):
